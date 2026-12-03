@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import mimetypes
 import re
@@ -14,10 +15,12 @@ from urllib.parse import quote, unquote, urlsplit
 
 SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
+sys.path.insert(0, str(ENGINE))
 ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
 ASSET_ATTR = re.compile(r"(\s(?:src|poster)\s*=\s*)(['\"])(.*?)\2", re.I | re.S)
 CSS_URL = re.compile(r"\burl\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)'\"\s]+))\s*\)", re.I)
 CHART_MARKER = re.compile(r"\sdata-yf-native-chart\s*=\s*(['\"])([A-Za-z0-9_-]+)\1")
+CANVAS_MARKER = re.compile(r"\bdata-canvas\s*=\s*['\"](\d+x\d+)['\"]", re.I)
 
 
 def local_file(deck: Path, base: Path, raw: str) -> Path:
@@ -118,18 +121,24 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
 
 
 def add_editable_details(path: Path, meta: dict) -> None:
+    from html_to_pptx import EMU_PER_PX
     from pptx import Presentation
 
     pptx = Presentation(path)
     slides = meta["slides"]
     if len(pptx.slides) != len(slides):
         raise ValueError(f"PPTX 有 {len(pptx.slides)} 页，项目清单有 {len(slides)} 页。")
-    canvas = meta.get("canvas", [1920, 1080])
-    px, py = pptx.slide_width / canvas[0], pptx.slide_height / canvas[1]
+    canvas = meta.get("canvas")
+    if canvas is None:
+        canvas = (pptx.slide_width / EMU_PER_PX, pptx.slide_height / EMU_PER_PX)
+    width, height = canvas
+    if width <= 0 or height <= 0:
+        raise ValueError("画布宽高必须为正数。")
+    px, py = pptx.slide_width / width, pptx.slide_height / height
     for slide, entry in zip(pptx.slides, slides):
         for chart in entry.get("charts", []):
             x, y, w, h = chart["box"]
-            if x + w > canvas[0] or y + h > canvas[1]:
+            if x + w > width or y + h > height:
                 raise ValueError(f"图表超出画布：{chart['id']}")
             pptx_chart(slide, chart, px, py)
         notes = entry.get("notes", "")
@@ -140,12 +149,51 @@ def add_editable_details(path: Path, meta: dict) -> None:
     pptx.save(path)
 
 
-def review(deck: Path, meta: dict, entry: Path, *, html_only: bool) -> None:
+def pptx_input_digest(bundled: bytes, meta: dict) -> str:
+    digest = hashlib.sha256(bundled)
+    annotations = [{k: row.get(k) for k in ("notes", "sources", "charts")} for row in meta["slides"]]
+    digest.update(b"\0")
+    digest.update(json.dumps([meta.get("canvas"), annotations], sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def current_pptx(path: Path, input_digest: str | None) -> bool:
+    if input_digest is None or not path.is_file():
+        return False
+    try:
+        receipt = json.loads(path.with_suffix(".yf.json").read_text(encoding="utf-8"))
+        return (receipt["input"] == input_digest
+                and receipt["output"] == hashlib.sha256(path.read_bytes()).hexdigest())
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def review(deck: Path, meta: dict, entry: Path, bundled: bytes | None, *, ratio: str, html_only: bool) -> None:
     def url(rel: str) -> str:
         path = (deck / rel).resolve()
         if not path.is_file() or not path.is_relative_to(deck):
             return ""
         return quote(path.relative_to(deck).as_posix())
+
+    def shot(kind: str, number: int, origin: Path | None) -> str:
+        rel = f"verify/shots/{kind}-s{number}.png"
+        location = url(rel)
+        if origin is not None and location and (deck / rel).stat().st_mtime_ns >= origin.stat().st_mtime_ns:
+            return location
+        return ""
+
+    preview = entry.with_name(".yf-preview.html") if bundled is not None else None
+    html_path = deck / "dist/deck.html"
+    pptx_path = deck / "dist/deck.pptx"
+    html = url("dist/deck.html") if bundled is not None and html_path.is_file() and html_path.read_bytes() == bundled else ""
+    pptx = ""
+    if not html_only and bundled is not None and current_pptx(pptx_path, pptx_input_digest(bundled, meta)):
+        pptx = url("dist/deck.pptx")
+    pending = []
+    if html_path.is_file() and not html:
+        pending.append("HTML")
+    if not html_only and pptx_path.is_file() and not pptx:
+        pending.append("PPTX")
 
     slides = []
     for i, item in enumerate(meta["slides"], 1):
@@ -153,20 +201,20 @@ def review(deck: Path, meta: dict, entry: Path, *, html_only: bool) -> None:
                                   if url(f"assets/reference/s{i}.{ext}")), "")
         slides.append({
             "title": item["title"], "reference": url(item.get("reference", default_reference)),
-            "htmlShot": url(f"verify/shots/html-s{i}.png"),
-            "pptxShot": "" if html_only else url(f"verify/shots/pptx-s{i}.png"),
+            "htmlShot": shot("html", i, preview),
+            "pptxShot": shot("pptx", i, pptx_path if pptx else None),
             "sources": item.get("sources", []),
         })
     covers = [{"label": c["label"], "image": url(c["image"])} for c in meta.get("covers", [])]
     model = {
-        "title": meta["title"], "ratio": meta.get("ratio", "16:9"), "slides": slides, "covers": covers,
-        "chosen": meta.get("chosen_cover", 0), "entry": url("web/.yf-preview.html"),
+        "title": meta["title"], "ratio": ratio, "slides": slides, "covers": covers,
+        "chosen": meta.get("chosen_cover", 0), "entry": url("web/.yf-preview.html") if preview else "",
         "source": url(entry.relative_to(deck).as_posix()),
-        "html": url("dist/deck.html"), "pptx": "" if html_only else url("dist/deck.pptx"),
-        "images": url("dist/images.zip"),
+        "html": html, "pptx": pptx, "images": url("dist/images.zip"),
+        "exportNotice": f"{'、'.join(pending)} 待重新导出。历史成品仍保存在 dist 目录。" if pending else "",
     }
-    if model["html"]:
-        model["htmlDownload"] = base64.b64encode((deck / "dist" / "deck.html").read_bytes()).decode("ascii")
+    if html and bundled is not None:
+        model["htmlDownload"] = base64.b64encode(bundled).decode("ascii")
     safe_json = json.dumps(model, ensure_ascii=False).replace("<", "\\u003c")
     template = (SKILL / "assets" / "review.html").read_text(encoding="utf-8")
     (deck / "review.html").write_text(template.replace("__PROJECT_JSON__", safe_json, 1), encoding="utf-8")
@@ -186,22 +234,32 @@ def main() -> None:
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
     entry = deck / "web" / "index.html"
     parts = entry.parent / "slides"
+    ratio = str(meta.get("ratio", "16:9")).strip().replace("/", ":").replace("×", "x")
+    if ratio == "4:3":
+        ratio = "1440x1080"
     if parts.is_dir() and any(parts.iterdir()):
         tool(deck, "deck_shell.py", "--slides-dir", parts, "--theme", entry.parent / "theme.json",
-             "--ratio", meta.get("ratio", "16:9"), "--out", entry)
+             "--ratio", ratio, "--out", entry)
+    bundled = None
     if entry.is_file():
         source = entry.read_text(encoding="utf-8")
-        bundled = offline_html(deck, entry, source)
-        entry.with_name(".yf-preview.html").write_text(bundled, encoding="utf-8")
+        bundled = offline_html(deck, entry, source).encode("utf-8")
+        canvas = CANVAS_MARKER.search(source)
+        if canvas:
+            ratio = canvas[1].lower()
+        preview = entry.with_name(".yf-preview.html")
+        if not preview.is_file() or preview.read_bytes() != bundled:
+            preview.write_bytes(bundled)
     if args.action == "export":
-        if not entry.is_file():
+        if bundled is None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
         dist = deck / "dist"
         dist.mkdir(exist_ok=True)
         with TemporaryDirectory(prefix="yf-export-", dir=dist) as scratch:
             tmp = Path(scratch)
             offline = tmp / "deck.html"
-            offline.write_text(bundled, encoding="utf-8")
+            offline.write_bytes(bundled)
+            receipt = None
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
@@ -219,12 +277,17 @@ def main() -> None:
                     tool(deck, "html_to_pptx.py", "--html", native_source,
                          "--out", output, "--font-profile", "windows" if sys.platform == "win32" else "cross-platform", "--audit")
                     add_editable_details(output, meta)
+                    receipt = tmp / "deck.yf.json"
+                    receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta),
+                                                   "output": hashlib.sha256(output.read_bytes()).hexdigest()}), encoding="utf-8")
                     output.replace(dist / "deck.pptx")
                 finally:
                     if native_source != entry:
                         native_source.unlink(missing_ok=True)
             offline.replace(dist / "deck.html")
-    review(deck, meta, entry, html_only=args.html_only)
+            if receipt is not None:
+                receipt.replace(dist / "deck.yf.json")
+    review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only)
     print(deck / "review.html")
 
 

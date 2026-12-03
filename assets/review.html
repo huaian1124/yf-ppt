@@ -18,6 +18,7 @@ section.workspace{padding:21px clamp(14px,3vw,42px) 28px;min-width:0}.topline{di
 .gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.gallery button{display:block;width:100%;text-align:left;background:white;border:1px solid var(--line);border-radius:5px;padding:0;overflow:hidden}.gallery img{display:block;width:100%;aspect-ratio:var(--ratio,16/9);object-fit:contain;background:#dce3e9}.gallery span{display:block;padding:10px 12px}.gallery button[aria-pressed=true]{outline:3px solid #537e9f;outline-offset:1px}.cover-actions{margin-top:13px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 dialog{border:1px solid var(--line);border-radius:5px;background:var(--white);color:var(--ink);padding:12px;width:min(92vw,1000px);max-height:92vh}dialog::backdrop{background:#122634bd}dialog img{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--paper)}dialog form{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 0 9px}
 .status{padding-top:10px;color:#334f66;font-size:13px;min-height:1.9em}.clipboard{display:block;width:100%;margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:4px}
+.export-notice{margin-bottom:12px;color:#5a4825;font-size:14px}
 .workspace:fullscreen{background:var(--paper);overflow:auto}.workspace:fullscreen .stage{max-width:calc(78vh * var(--ratio,16/9))}
 @media(max-width:760px){header{padding:13px 14px}header div{gap:9px}main{grid-template-columns:minmax(0,1fr)}aside{order:2;border-right:0;border-top:1px solid var(--line);padding:12px 14px}.strip{display:flex;overflow-x:auto;scroll-snap-type:x proximity}.strip button{min-width:154px;scroll-snap-align:start}.gallery{gap:9px}.control{min-height:42px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
@@ -40,6 +41,7 @@ dialog{border:1px solid var(--line);border-radius:5px;background:var(--white);co
 <button class="control" type="button" data-mode="split">拉帘对照</button>
 <button class="control" type="button" data-mode="pptx">PPTX 渲染</button>
 </div><button class="control" id="full" type="button">全屏</button></div>
+<p id="export-notice" class="export-notice" role="status" hidden></p>
 <div class="stage" id="stage"><iframe id="frame" title="HTML 幻灯片" sandbox="allow-scripts" hidden></iframe>
 <img id="draft" class="draft" alt="当前页设计稿" hidden><img id="paper" alt="当前页 PPTX 渲染" hidden>
 <div id="edge" class="edge" hidden></div><p id="empty" hidden>当前页还没有预览。</p></div>
@@ -65,6 +67,11 @@ if (width > 0 && height > 0) {
 }
 byId('title').textContent = project.title;
 document.title = `${project.title} · yf-PPT`;
+if (project.exportNotice) {
+  const notice = byId('export-notice');
+  notice.textContent = project.exportNotice;
+  notice.hidden = false;
+}
 const buttons = Array.from(document.querySelectorAll('[data-mode]'));
 const available = {covers: project.covers.some(c => c.image), gallery: slides.some(s => s.reference),
   live: Boolean(project.entry), split: Boolean(project.entry) && slides.some(s => s.reference),

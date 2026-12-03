@@ -10,9 +10,12 @@
 4. 按[本地流程](codex-local.md)建立工程。以下命令组装网页、生成离线文件并逐页核验，路径均由当前技能和演示工程确定。
 
 ```sh
+python "<技能目录>/scripts/doctor.py" --html-only
 python "<技能目录>/scripts/build.py" export "<项目目录>" --html-only
 python "<技能目录>/engine/scripts/verify_deck.py" --html "<项目目录>/web/index.html" --out-dir "<项目目录>/verify" --skip-pptx
 ```
+
+单文件 HTML 导出可在只有 Python 的环境执行。逐页视觉验收需要浏览器及相应的 Python 依赖，以自检报告为准。
 
 ## 交付检查
 

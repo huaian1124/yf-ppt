@@ -9,13 +9,13 @@ $yfPython = (Get-Command python).Source
 $yfSkill = '<当前 SKILL.md 所在目录的绝对路径>'
 $yfDeck = (Get-Location).Path
 $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
-& $yfPython -c 'import PIL, pptx, playwright'
+& $yfPython "$yfSkill/scripts/doctor.py"
 & $yfPython "$yfSkill/scripts/build.py" preview $yfDeck
 ```
 
 - `yf-deck.json` 记录标题、画幅、各页标题及可选的 `notes`、`sources`。页序与 `web/slides/s01.html`、`s02.html` 一致。设计稿存 `assets/reference/s1.png`、`s2.png`，不连续或用其他名字时在对应页声明 `reference`。封面候选是 `covers` 数组，每项有 `label` 和项目内 `image`，`chosen_cover` 是选中的 1 起始序号。
 - `web/theme.json` 定义共享主题，`web/slides/sNN.html` 每页一个分片。构建后的 `web/index.html` 是实时预览入口。正式图片引用 `../assets/media/...` 等项目内路径，默认使用 HTML 的 `src` 属性或内联样式的 `url()`，便于单文件 HTML 嵌入。不要在项目中加载远程脚本、字体或样式，链接外部资料用普通超链接。
-- `prompts/sN.txt` 保存核对用文案与关键设计提示。`verify/` 保存报告和 `shots/` 中的各页实测截图。`dist/` 存上次导出的文件，更新分片后需重新导出该次成品。`review.html` 可直接打开或在 Codex 展示，生成设计稿后即可先看封面和总览，重建或核验后刷新即可看到新版本。实时预览专用的 `web/.yf-preview.html` 内嵌本地素材，支持沙箱和离线访问。预览台中的选稿、改稿和来源按钮可将文字复制回 Codex。
+- `prompts/sN.txt` 保存核对用文案与关键设计提示。`verify/` 保存报告和 `shots/` 中的各页实测截图。`dist/` 存上次导出的文件。`review.html` 可直接打开或在 Codex 展示，重建或核验后刷新即可看到新版本。预览台根据当前源码、素材和 PPTX 的图表与备注确认哪些下载仍有效。提示待重新导出时，用现有项目运行 `build.py export`。要在其他设备上重新构建，带走项目源码和素材。
 
 ```json
 {
@@ -31,7 +31,7 @@ $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
 }
 ```
 
-支持 `16:9`、`3:4`、`9:16`、`1:1`，典型画布分别为 `1920×1080`、`1080×1440`、`1080×1920`、`1440×1440`。给原生图表定位时把实用画布尺寸写入 `canvas`。横屏 `4:3` 等用户指定比例通过同一入口传给上游组装器，正式出图前检查长宽。
+常见画布有 `16:9`（1920×1080）、`4:3`（1440×1080）、`3:4`（1080×1440）、`9:16`（1080×1920）、`1:1`（1440×1440）。其他尺寸可用 `宽x高` 像素值。原生图表的 `box` 默认按实际输出画布定位。项目以另外一组像素坐标描述图表时，用 `canvas` 写明该坐标系的宽高。
 
 ## 复用已有 PPTX 和图片
 

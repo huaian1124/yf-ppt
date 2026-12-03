@@ -17,4 +17,16 @@ Codex 和 Claude Code 也支持各自的用户级目录。其他使用 Agent Ski
 - 原模板和旧稿编辑使用 [PPT Master](native-pptx.md) 作为单独的依赖。新建稿和普通网页路线可以直接使用分享包中的本地引擎。
 - 有生图工具时可生成封面和配图。提供参考图或自行使用现有素材时也能完成制作。浏览器、Python 和生图的可用性随工作台及本机环境而异。
 
+## 安装后自检
+
+在新工作台用实际制作时会用到的 Python 运行下面的命令。自检尝试启动本机浏览器，分别报告 HTML 构建、PPTX 导出与 PPTX 渲染能力。
+
+```sh
+python "<技能目录>/scripts/doctor.py"
+```
+
+只构建离线 HTML 时加 `--html-only`。命令还支持 `--json`，供工作台判断哪些流程可以运行。LibreOffice 或 Keynote 和 `pdftoppm` 的检测结果用于判断是否能做 PPTX 图像核验。
+
+升级时用新版 `yf-ppt` 文件夹替换原技能目录。原演示项目仍按原有目录使用。预览台遇到缺少本版导出记录的 PPTX 会显示待重新导出，原有文件仍可在项目的 `dist/` 打开。
+
 [Agent Skills 规范](https://agentskills.io/specification) · [Codex 技能目录](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [Claude Code 技能目录](https://code.claude.com/docs/en/skills#choose-where-skills-load) · [DeepSeek Harness 技能目录](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md#local-discovery-priority)
