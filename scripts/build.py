@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import mimetypes
+import re
+import subprocess
+import sys
+from html import unescape
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from urllib.parse import quote, unquote, urlsplit
+
+SKILL = Path(__file__).resolve().parents[1]
+ENGINE = SKILL / "engine" / "scripts"
+ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
+ASSET_ATTR = re.compile(r"(\s(?:src|poster)\s*=\s*)(['\"])(.*?)\2", re.I | re.S)
+CSS_URL = re.compile(r"\burl\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)'\"\s]+))\s*\)", re.I)
+CHART_MARKER = re.compile(r"\sdata-yf-native-chart\s*=\s*(['\"])([A-Za-z0-9_-]+)\1")
+
+
+def local_file(deck: Path, base: Path, raw: str) -> Path:
+    url = urlsplit(unescape(raw))
+    target = (base / unquote(url.path)).resolve()
+    if url.scheme or url.netloc or not target.is_relative_to(deck) or not target.is_file():
+        raise ValueError(f"找不到项目内素材或地址越过项目目录：{raw}")
+    return target
+
+
+def offline_html(deck: Path, entry: Path, source: str) -> str:
+    cache = {}
+
+    def embed(raw: str) -> str:
+        if not raw or raw.startswith(("data:", "#")):
+            return raw
+        file = local_file(deck, entry.parent, raw)
+        if file not in cache:
+            mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+            data = base64.b64encode(file.read_bytes()).decode("ascii")
+            cache[file] = f"data:{mime};base64,{data}"
+        return cache[file]
+
+    if re.search(r"<script\b[^>]*\ssrc\s*=|<link\b[^>]*\bstylesheet\b|@import\s", source, re.I):
+        raise ValueError("离线 HTML 需要内联脚本和样式，请先移除外链脚本、样式表和 CSS @import。")
+    source = ASSET_TAG.sub(
+        lambda tag: ASSET_ATTR.sub(lambda a: f"{a[1]}{a[2]}{embed(a[3])}{a[2]}", tag[0]), source
+    )
+    def inline_css(match: re.Match) -> str:
+        raw = next(v for v in match.groups() if v is not None)
+        embedded = embed(raw)
+        return match[0] if raw == embedded else f"url({embedded})"
+
+    return CSS_URL.sub(inline_css, source)
+
+
+def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_TICK_MARK
+    from pptx.util import Pt
+
+    kinds = {"column": XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
+             "bar": XL_CHART_TYPE.BAR_CLUSTERED}
+    x, y, w, h = spec["box"]
+    if min(x, y) < 0 or min(w, h) <= 0:
+        raise ValueError(f"图表边界无效：{spec['id']}")
+    categories = spec["categories"]
+    data = CategoryChartData()
+    data.categories = categories
+    for series in spec["series"]:
+        if len(series["values"]) != len(categories):
+            raise ValueError(f"图表 {spec['id']} 的类别数和数据点数需要一致。")
+        data.add_series(series["name"], series["values"])
+    kind = spec.get("type", "column")
+    frame = slide.shapes.add_chart(kinds[kind], round(x * px), round(y * py), round(w * px), round(h * py), data)
+    frame.name = spec.get("title", spec["id"])
+    chart = frame.chart
+    # 禁用 Office 从单一数据系列自动生成的图表标题。
+    chart._chartSpace.chart.get_or_add_autoTitleDeleted().set("val", "1")
+    chart.has_legend = len(spec["series"]) > 1
+    chart.font.name = spec.get("font", "Microsoft YaHei")
+    chart.font.size = Pt(spec.get("font_size", 17))
+    ink = RGBColor.from_string(spec.get("ink", "163F39").lstrip("#"))
+    chart.font.color.rgb = ink
+    for axis in (chart.category_axis, chart.value_axis):
+        axis.major_tick_mark = XL_TICK_MARK.NONE
+        axis.minor_tick_mark = XL_TICK_MARK.NONE
+        axis.tick_labels.font.name = chart.font.name
+        axis.tick_labels.font.size = chart.font.size
+        axis.tick_labels.font.color.rgb = ink
+    chart.value_axis.has_major_gridlines = True
+    chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string("A6BDB3")
+    for field in ("minimum_scale", "maximum_scale", "major_unit"):
+        if field in spec:
+            setattr(chart.value_axis, field, spec[field])
+    plot = chart.plots[0]
+    if kind != "line":
+        plot.gap_width = spec.get("gap_width", 38)
+    if spec.get("data_labels", True):
+        plot.has_data_labels = True
+        plot.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE if kind == "line" else XL_DATA_LABEL_POSITION.OUTSIDE_END
+        plot.data_labels.font.name = chart.font.name
+        plot.data_labels.font.size = chart.font.size
+        plot.data_labels.font.color.rgb = ink
+        plot.data_labels.font.bold = True
+    for style, series in zip(spec["series"], plot.series):
+        color = RGBColor.from_string(style.get("color", "357767").lstrip("#"))
+        if kind == "line":
+            series.format.line.color.rgb = color
+        else:
+            series.format.fill.solid()
+            series.format.fill.fore_color.rgb = color
+        for index, hex_color in style.get("point_colors", {}).items():
+            fill = series.points[int(index)].format.fill
+            fill.solid()
+            fill.fore_color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
+
+
+def add_editable_details(path: Path, meta: dict) -> None:
+    from pptx import Presentation
+
+    pptx = Presentation(path)
+    slides = meta["slides"]
+    if len(pptx.slides) != len(slides):
+        raise ValueError(f"PPTX 有 {len(pptx.slides)} 页，项目清单有 {len(slides)} 页。")
+    canvas = meta.get("canvas", [1920, 1080])
+    px, py = pptx.slide_width / canvas[0], pptx.slide_height / canvas[1]
+    for slide, entry in zip(pptx.slides, slides):
+        for chart in entry.get("charts", []):
+            x, y, w, h = chart["box"]
+            if x + w > canvas[0] or y + h > canvas[1]:
+                raise ValueError(f"图表超出画布：{chart['id']}")
+            pptx_chart(slide, chart, px, py)
+        notes = entry.get("notes", "")
+        if entry.get("sources"):
+            notes = "\n\n".join(filter(None, (notes, "资料来源\n" + "\n".join(entry["sources"]))))
+        if notes:
+            slide.notes_slide.notes_text_frame.text = notes
+    pptx.save(path)
+
+
+def review(deck: Path, meta: dict, entry: Path, *, html_only: bool) -> None:
+    def url(rel: str) -> str:
+        path = (deck / rel).resolve()
+        if not path.is_file() or not path.is_relative_to(deck):
+            return ""
+        return quote(path.relative_to(deck).as_posix())
+
+    slides = []
+    for i, item in enumerate(meta["slides"], 1):
+        default_reference = next((f"assets/reference/s{i}.{ext}" for ext in ("png", "webp", "jpg", "jpeg")
+                                  if url(f"assets/reference/s{i}.{ext}")), "")
+        slides.append({
+            "title": item["title"], "reference": url(item.get("reference", default_reference)),
+            "htmlShot": url(f"verify/shots/html-s{i}.png"),
+            "pptxShot": "" if html_only else url(f"verify/shots/pptx-s{i}.png"),
+            "sources": item.get("sources", []),
+        })
+    covers = [{"label": c["label"], "image": url(c["image"])} for c in meta.get("covers", [])]
+    model = {
+        "title": meta["title"], "ratio": meta.get("ratio", "16:9"), "slides": slides, "covers": covers,
+        "chosen": meta.get("chosen_cover", 0), "entry": url("web/.yf-preview.html"),
+        "source": url(entry.relative_to(deck).as_posix()),
+        "html": url("dist/deck.html"), "pptx": "" if html_only else url("dist/deck.pptx"),
+        "images": url("dist/images.zip"),
+    }
+    if model["html"]:
+        model["htmlDownload"] = base64.b64encode((deck / "dist" / "deck.html").read_bytes()).decode("ascii")
+    safe_json = json.dumps(model, ensure_ascii=False).replace("<", "\\u003c")
+    template = (SKILL / "assets" / "review.html").read_text(encoding="utf-8")
+    (deck / "review.html").write_text(template.replace("__PROJECT_JSON__", safe_json, 1), encoding="utf-8")
+
+
+def tool(deck: Path, script: str, *args: str | Path) -> None:
+    subprocess.run([sys.executable, str(ENGINE / script), *map(str, args)], cwd=deck, check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
+    parser.add_argument("action", choices=("preview", "export"))
+    parser.add_argument("deck", type=Path)
+    parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
+    args = parser.parse_args()
+    deck = args.deck.resolve()
+    meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
+    entry = deck / "web" / "index.html"
+    parts = entry.parent / "slides"
+    if parts.is_dir() and any(parts.iterdir()):
+        tool(deck, "deck_shell.py", "--slides-dir", parts, "--theme", entry.parent / "theme.json",
+             "--ratio", meta.get("ratio", "16:9"), "--out", entry)
+    if entry.is_file():
+        source = entry.read_text(encoding="utf-8")
+        bundled = offline_html(deck, entry, source)
+        entry.with_name(".yf-preview.html").write_text(bundled, encoding="utf-8")
+    if args.action == "export":
+        if not entry.is_file():
+            raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
+        dist = deck / "dist"
+        dist.mkdir(exist_ok=True)
+        with TemporaryDirectory(prefix="yf-export-", dir=dist) as scratch:
+            tmp = Path(scratch)
+            offline = tmp / "deck.html"
+            offline.write_text(bundled, encoding="utf-8")
+            if not args.html_only:
+                output = tmp / "deck.pptx"
+                charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
+                if sorted(charts) != sorted(m[2] for m in CHART_MARKER.finditer(source)) or len(set(charts)) != len(charts):
+                    raise ValueError("请给每份原生图表设置唯一 ID，并与网页上的 data-yf-native-chart 对应。")
+                # 临时隐藏网页绘制的图表，为可编辑原生图表留出同一位置。
+                native_source = entry
+                try:
+                    if charts:
+                        with NamedTemporaryFile(mode="w", suffix=".html", prefix=".yf-native-", dir=entry.parent,
+                                                encoding="utf-8", delete=False) as editable:
+                            native_source = Path(editable.name)
+                            editable.write(source.replace("</head>",
+                                "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style></head>", 1))
+                    tool(deck, "html_to_pptx.py", "--html", native_source,
+                         "--out", output, "--font-profile", "windows" if sys.platform == "win32" else "cross-platform", "--audit")
+                    add_editable_details(output, meta)
+                    output.replace(dist / "deck.pptx")
+                finally:
+                    if native_source != entry:
+                        native_source.unlink(missing_ok=True)
+            offline.replace(dist / "deck.html")
+    review(deck, meta, entry, html_only=args.html_only)
+    print(deck / "review.html")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"yf-PPT：{exc}")

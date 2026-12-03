@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yf-PPT 预览</title>
+<style>
+:root{color-scheme:light;--ink:#233541;--line:#d1dae0;--paper:#eef1f4;--white:#fff;--accent:#234e73;font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body{margin:0}button,a,input{font:inherit}button,a{color:inherit}button{cursor:pointer}button[disabled]{cursor:default;opacity:.36}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #8d6919;outline-offset:3px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;padding:17px 26px;background:var(--white);border-bottom:1px solid var(--line)}
+h1,h2,p{margin:0}h1{font-size:clamp(19px,3vw,26px);letter-spacing:.015em}h2{font-size:16px}header strong{font-family:Georgia,serif;font-weight:700;color:var(--accent);font-size:19px;white-space:nowrap}header div{display:flex;align-items:baseline;gap:17px}
+[hidden]{display:none!important}.actions,.modes,.paging{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.control{display:inline-flex;align-items:center;min-height:38px;padding:6px 11px;border:1px solid var(--line);border-radius:5px;background:white;text-decoration:none;font-size:14px;color:var(--ink)}.control:hover{border-color:var(--accent)}.primary,[aria-pressed=true].control{background:var(--accent);border-color:var(--accent);color:white}
+main{display:grid;grid-template-columns:minmax(164px,228px) minmax(0,1fr);min-height:calc(100vh - 75px)}
+aside{padding:22px 15px;background:#f7f9fb;border-right:1px solid var(--line)}aside h2{margin:0 0 13px 5px}.strip{display:grid;gap:8px}.strip button{display:grid;grid-template-columns:65px 1fr;align-items:center;text-align:left;gap:10px;width:100%;min-height:52px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ink);padding:5px;font-size:13px;line-height:1.3}.strip button[aria-current=true]{border-color:#7a9fbf;background:#e3edf5}.strip img{display:block;width:65px;max-height:64px;object-fit:contain;background:white}.strip .number{font-variant-numeric:tabular-nums;color:#3f617d;font-size:12px;margin-right:7px}
+section.workspace{padding:21px clamp(14px,3vw,42px) 28px;min-width:0}.topline{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.stage{position:relative;aspect-ratio:var(--ratio,16/9);width:min(100%,var(--stage-width,1170px));margin-inline:auto;overflow:hidden;background:#dce3e9;box-shadow:0 2px 12px #263e5126}.stage>*:not(.edge){position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:contain}.stage iframe{pointer-events:none}.stage p{display:grid;place-content:center;padding:18px;text-align:center}.edge{position:absolute;left:var(--split,50%);top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 6px #263e51;pointer-events:none}.stage .draft.cut{clip-path:inset(0 calc(100% - var(--split,50%)) 0 0)}
+.split{width:min(100%,var(--stage-width,1170px));margin:12px auto 0;display:grid;grid-template-columns:auto minmax(80px,1fr) auto;gap:12px;align-items:center;font-size:13px}.split input{width:100%;accent-color:var(--accent)}.footer{width:min(100%,var(--stage-width,1170px));margin:14px auto 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px}.counter{font-variant-numeric:tabular-nums;font-size:13px;min-width:64px;text-align:center;color:#40586b}
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.gallery button{display:block;width:100%;text-align:left;background:white;border:1px solid var(--line);border-radius:5px;padding:0;overflow:hidden}.gallery img{display:block;width:100%;aspect-ratio:var(--ratio,16/9);object-fit:contain;background:#dce3e9}.gallery span{display:block;padding:10px 12px}.gallery button[aria-pressed=true]{outline:3px solid #537e9f;outline-offset:1px}.cover-actions{margin-top:13px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+dialog{border:1px solid var(--line);border-radius:5px;background:var(--white);color:var(--ink);padding:12px;width:min(92vw,1000px);max-height:92vh}dialog::backdrop{background:#122634bd}dialog img{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--paper)}dialog form{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 0 9px}
+.status{padding-top:10px;color:#334f66;font-size:13px;min-height:1.9em}.clipboard{display:block;width:100%;margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:4px}
+.workspace:fullscreen{background:var(--paper);overflow:auto}.workspace:fullscreen .stage{max-width:calc(78vh * var(--ratio,16/9))}
+@media(max-width:760px){header{padding:13px 14px}header div{gap:9px}main{grid-template-columns:minmax(0,1fr)}aside{order:2;border-right:0;border-top:1px solid var(--line);padding:12px 14px}.strip{display:flex;overflow-x:auto;scroll-snap-type:x proximity}.strip button{min-width:154px;scroll-snap-align:start}.gallery{gap:9px}.control{min-height:42px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header><div><strong>yf-PPT</strong><h1 id="title"></h1></div><nav class="actions" aria-label="导出">
+<a id="open" class="control" target="_blank" rel="noopener" hidden>打开演示</a>
+<a id="html" class="control" download hidden>下载 HTML</a>
+<a id="images" class="control" download hidden>下载组图</a>
+<a id="pptx" class="control primary" download hidden>下载 PPTX</a>
+</nav></header>
+<main>
+<aside><h2>页码</h2><div id="strip" class="strip"></div></aside>
+<section class="workspace" id="workspace" aria-label="幻灯片预览">
+<div class="topline"><div class="modes" aria-label="预览方式">
+<button class="control" type="button" data-mode="covers">封面方向</button>
+<button class="control" type="button" data-mode="gallery">设计稿总览</button>
+<button class="control" type="button" data-mode="live">HTML 幻灯片</button>
+<button class="control" type="button" data-mode="split">拉帘对照</button>
+<button class="control" type="button" data-mode="pptx">PPTX 渲染</button>
+</div><button class="control" id="full" type="button">全屏</button></div>
+<div class="stage" id="stage"><iframe id="frame" title="HTML 幻灯片" sandbox="allow-scripts" hidden></iframe>
+<img id="draft" class="draft" alt="当前页设计稿" hidden><img id="paper" alt="当前页 PPTX 渲染" hidden>
+<div id="edge" class="edge" hidden></div><p id="empty" hidden>当前页还没有预览。</p></div>
+<label id="split" class="split" hidden><span>设计稿</span><input id="slider" type="range" min="0" max="100" value="50" aria-label="设计稿覆盖比例"><span>HTML 幻灯片</span></label>
+<div id="gallery" class="gallery" hidden></div>
+<div class="cover-actions" id="coverActions" hidden><button class="control primary" id="choose" type="button">复制选稿指令</button><button class="control" id="enlarge" type="button">查看所选大图</button></div>
+<div class="footer" id="footer"><div class="paging">
+<button class="control" id="previous" type="button">上一页</button><output class="counter" id="counter" aria-live="polite"></output><button class="control" id="next" type="button">下一页</button>
+</div><div class="actions"><button class="control" id="sources" type="button">复制来源</button><button class="control" id="revise" type="button">复制改稿指令</button></div></div>
+<p id="status" class="status" role="status"></p><textarea id="clipboard" class="clipboard" aria-label="要复制的文本" rows="2" hidden></textarea>
+</section>
+</main>
+<dialog id="lightbox"><form method="dialog"><span id="lighttitle"></span><button class="control">关闭大图</button></form><img id="lightimage" alt="设计稿大图"></dialog>
+<script type="application/json" id="project">__PROJECT_JSON__</script>
+<script>
+const byId = id => document.getElementById(id);
+const project = JSON.parse(byId('project').textContent);
+const slides = project.slides;
+const [width, height] = project.ratio.split(/[:x]/).map(Number);
+if (width > 0 && height > 0) {
+  document.documentElement.style.setProperty('--ratio', width / height);
+  document.documentElement.style.setProperty('--stage-width', `${Math.min(1170, 720 * width / height)}px`);
+}
+byId('title').textContent = project.title;
+document.title = `${project.title} · yf-PPT`;
+const buttons = Array.from(document.querySelectorAll('[data-mode]'));
+const available = {covers: project.covers.some(c => c.image), gallery: slides.some(s => s.reference),
+  live: Boolean(project.entry), split: Boolean(project.entry) && slides.some(s => s.reference),
+  pptx: slides.some(s => s.pptxShot)};
+const frame = byId('frame');
+let current = 0;
+let cover = Math.max(0, (project.chosen || 1) - 1);
+let mode = available.live ? 'live' : (available.covers ? 'covers' : 'gallery');
+for (const [id, path] of Object.entries({open: project.html || project.source, html: project.html,
+    images: project.images, pptx: project.pptx})) {
+  if (path) { const link = byId(id); link.href = path; link.hidden = false; }
+}
+if (project.htmlDownload) {
+  const htmlLink = byId('html');
+  htmlLink.download = 'deck.html';
+  htmlLink.addEventListener('click', () => {
+    htmlLink.href = `data:text/html;charset=utf-8;base64,${project.htmlDownload}`;
+  });
+}
+function setImage(img, path) {
+  if (img.getAttribute('src') === path) return;
+  if (path) img.src = path;
+  else img.removeAttribute('src');
+}
+function go(page) {
+  current = Math.max(0, Math.min(slides.length - 1, page));
+  if (mode === 'covers' || (mode === 'gallery' && available.live)) mode = available.live ? 'live' : 'gallery';
+  draw(false);
+}
+function popup(title, image) {
+  byId('lighttitle').textContent = title;
+  setImage(byId('lightimage'), image);
+  byId('lightbox').showModal();
+}
+function tile(label, path, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  if (path) {
+    const img = document.createElement('img');
+    img.loading = 'lazy'; img.alt = ''; img.src = path; button.append(img);
+  }
+  const text = document.createElement('span');
+  text.textContent = label; button.append(text);
+  button.addEventListener('click', onClick);
+  return button;
+}
+const strip = slides.map((slide, i) => {
+  const button = tile(slide.title, slide.htmlShot || slide.reference, () => go(i));
+  const label = button.lastElementChild;
+  const number = document.createElement('span');
+  number.className = 'number'; number.textContent = `${i + 1}`;
+  label.prepend(number); byId('strip').append(button); return button;
+});
+function showGallery() {
+  const grid = byId('gallery');
+  grid.replaceChildren();
+  if (mode === 'covers') project.covers.forEach((item, i) => {
+    if (!item.image) return;
+    const button = tile(item.label, item.image, () => { cover = i; draw(true); });
+    button.setAttribute('aria-pressed', String(cover === i));
+    button.dataset.cover = String(i);
+    grid.append(button);
+  });
+  if (mode === 'gallery') slides.forEach((item, i) => {
+    if (!item.reference) return;
+    grid.append(tile(`${i + 1}  ${item.title}`, item.reference, () => {
+      current = i; draw(false); popup(`第 ${i + 1} 页  ${item.title}`, item.reference);
+    }));
+  });
+}
+function sendPosition() {
+  frame.contentWindow?.postMessage({type: 'oil-deck:go', slide: current + 1, instant: true}, '*');
+}
+frame.addEventListener('load', sendPosition);
+function draw(rebuildGallery) {
+  const slide = slides[current] || {};
+  const grid = mode === 'covers' || (mode === 'gallery' && available.gallery);
+  const visibleLive = mode === 'live' || mode === 'split';
+  for (const button of buttons) {
+    button.hidden = !available[button.dataset.mode];
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  }
+  strip.forEach((button, i) => button.setAttribute('aria-current', String(i === current)));
+  byId('stage').hidden = grid; byId('gallery').hidden = !grid;
+  byId('coverActions').hidden = mode !== 'covers'; byId('footer').hidden = mode === 'covers';
+  if (grid && rebuildGallery) showGallery();
+  frame.hidden = !visibleLive;
+  if (visibleLive && !frame.getAttribute('src')) frame.src = `${project.entry}?slide=1`;
+  if (visibleLive) sendPosition();
+  const split = mode === 'split' && Boolean(slide.reference);
+  const draft = byId('draft'); const paper = byId('paper');
+  draft.hidden = !split; draft.classList.toggle('cut', split); setImage(draft, split ? slide.reference : '');
+  paper.hidden = mode !== 'pptx' || !slide.pptxShot; setImage(paper, paper.hidden ? '' : slide.pptxShot);
+  byId('empty').hidden = grid || visibleLive || !paper.hidden;
+  byId('split').hidden = !split; byId('edge').hidden = !split;
+  byId('counter').textContent = slides.length ? `${current + 1} / ${slides.length}` : '0 / 0';
+  byId('previous').disabled = current === 0; byId('next').disabled = current + 1 >= slides.length;
+  byId('sources').hidden = !slide.sources?.length; byId('revise').disabled = !slides.length;
+}
+async function copy(text) {
+  const box = byId('clipboard');
+  try {
+    await navigator.clipboard.writeText(text); box.hidden = true;
+    byId('status').textContent = '已复制。可以粘贴到当前 Codex 对话。';
+  } catch {
+    box.value = text; box.hidden = false; box.focus(); box.select();
+    byId('status').textContent = '文本已选中，可手动复制。';
+  }
+}
+for (const button of buttons) button.onclick = () => { mode = button.dataset.mode; draw(true); };
+byId('previous').onclick = () => go(current - 1);
+byId('next').onclick = () => go(current + 1);
+byId('slider').oninput = e => byId('stage').style.setProperty('--split', `${e.target.value}%`);
+byId('revise').onclick = () => copy(`用 $yf-ppt 修改《${project.title}》第 ${current + 1} 页（${slides[current].title}）。修改要求：`);
+byId('sources').onclick = () => copy(slides[current].sources.join('\n'));
+byId('choose').onclick = () => copy(`用 $yf-ppt 继续《${project.title}》，采用封面方向 ${cover + 1}「${project.covers[cover].label}」。`);
+byId('enlarge').onclick = () => popup(project.covers[cover].label, project.covers[cover].image);
+byId('full').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await byId('workspace').requestFullscreen();
+  } catch { byId('status').textContent = '浏览器未进入全屏，可使用浏览器的全屏快捷键。'; }
+};
+document.addEventListener('fullscreenchange', () => {
+  byId('full').textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+});
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea') || byId('lightbox').open || mode === 'covers' || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault(); go(current + (e.key === 'ArrowLeft' ? -1 : 1));
+  }
+});
+draw(true);
+</script>
+</body>
+</html>
