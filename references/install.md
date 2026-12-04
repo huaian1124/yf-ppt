@@ -11,11 +11,21 @@
 
 Codex 和 Claude Code 也支持各自的用户级目录。其他使用 Agent Skills 的工作台按其目录规则安装。技能载入和脚本执行是两个环节，工作台需能运行本地命令并访问演示项目目录。
 
+## 一次初始化
+
+在全新工作台选择可以运行本机终端的任务。使用 Python 3.10 或更新版本，从已安装的技能目录运行一次初始化。将路径替换为当前技能与演示项目的实际路径。
+
+```sh
+python -X utf8 "<技能目录>/scripts/setup_runtime.py" "<项目目录>"
+```
+
+首次运行需要连接 Python 包源、Playwright 浏览器下载源和 GitHub。命令会在项目内的 `.yf-ppt-runtime` 创建 Python 环境并校验固定版模板引擎。随后用输出的 Python 路径执行构建及验收命令，原模板路线直接使用输出的模板引擎目录。Windows 的运行 Python 位于 `Scripts/python.exe`，macOS 和 Linux 位于 `bin/python`。换到另一个项目时，也可复用已经准备好的运行环境。
+
 ## 运行依赖
 
 - 使用 Python 3.10 或更新版本。在当前项目的 Python 虚拟环境中运行 `python -m pip install pillow python-pptx playwright`。必要时将 `python` 改成 `python3` 或虚拟环境中的 Python 路径。
 - HTML 转 PPTX 或视觉核验需要浏览器。优先探测已安装的 Chrome 或 Edge，也可执行 `python -m playwright install chromium`。PPTX 渲染需要 LibreOffice 和 `pdftoppm`。
-- 原模板和旧稿编辑使用 [PPT Master](native-pptx.md) 作为单独的依赖。新建稿和普通网页路线可以直接使用分享包中的本地引擎。
+- 原模板和旧稿编辑在当前项目使用初始化命令提供的 [PPT Master 引擎](native-pptx.md)。新建稿和普通网页路线使用分享包中的本地引擎。
 - 有生图工具时可生成封面和配图。提供参考图或自行使用现有素材时也能完成制作。浏览器、Python 和生图的可用性随工作台及本机环境而异。
 
 ## 安装后自检
