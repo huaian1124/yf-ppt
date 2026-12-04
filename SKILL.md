@@ -3,7 +3,7 @@ name: yf-ppt
 description: 制作原生可编辑的 PowerPoint、改已有 PPTX 或填充模板、生成独立网页幻灯片。也可只读检查 PPTX 的可编辑对象和局部改稿范围。适用于答辩、汇报、课件、项目演示、AI 封面选稿、逐页改稿和 PPT 转网页。
 license: MIT
 metadata:
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # yf-PPT
@@ -21,11 +21,13 @@ metadata:
 
 旧稿的用途不明确且会改变成品时，只问是沿用原版式改稿还是重新设计。外部模板来源、需要保留的对象和发布位置遵循用户要求。在答辩、论文汇报或组会场景，把原始问题、方法、证据和结论组织进逐页大纲，保留公式、统计单位和图表出处。这一步适用于上述各路线。
 
-首次在新工作台制作，先用 `python <技能目录>/scripts/doctor.py` 检查能力。需要补齐依赖或原模板引擎时，从当前工作台用 [运行环境初始化](references/install.md#一次初始化)配置项目并复用它输出的 Python 和模板引擎目录。只交网页可用 `--html-only` 自检，只读结构验收只需 `python-pptx`。
+首次在新工作台制作，按[运行环境初始化](references/install.md#一次初始化)选择与任务匹配的模式。只读验收用 `--mode inspect`，从逐页网页分片导出新 PPTX 用 `--mode build`，原模板改稿用默认完整模式。后续运行使用初始化输出的 Python 和需要时的模板引擎路径。只交网页时可直接用 `build.py --html-only` 路线。
 
 在 DeepSeek Harness 中，先读[Harness 工作流](references/deepseek-harness.md)，其中有资源路径、终端工具、生图和成品交付方式。
 
 在 WorkBuddy 中，先读 [WorkBuddy 工作流](references/workbuddy.md)，使用当前任务的工作空间和产物面板。
+
+在 [Antigravity](references/install.md#antigravity) 或[豆包工作](references/install.md#豆包工作)中，先定位已加载技能的目录，并将原稿、素材和成品放在任务实际可访问的工作区。
 
 ## 新建与翻新
 

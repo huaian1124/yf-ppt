@@ -18,10 +18,12 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-1.4.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-1.5.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
+| Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
+| 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
 
-新工作台可以运行 `python "<技能目录>/scripts/setup_runtime.py" "<项目目录>"`。它会创建项目 Python 环境，安装 Chromium，校验固定版的 PPT Master 原模板引擎。之后用它输出的 Python 运行 `scripts/doctor.py`，检查可用的导出和渲染工具。只导出单文件网页时，用 `--html-only` 自检即可。 [首次使用与依赖](references/install.md)
+新工作台可以运行 `python "<技能目录>/scripts/setup_runtime.py" "<项目目录>"`。只验收 PPTX 时可加 `--mode inspect`，新建可编辑 PPTX 时可加 `--mode build`。默认完整模式也会准备原模板引擎。之后使用初始化输出的 Python。 [首次使用与依赖](references/install.md#一次初始化)
 
 可以说「用 yf-PPT 把这份材料做成可编辑的汇报 PPT，保留讲者备注和可改数据的图表」。原模板改稿时同时提供源 `.pptx` 和要修改的页码。
 
