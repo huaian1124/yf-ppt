@@ -23,12 +23,14 @@ class InspectPptxTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def inspect(self, deck, baseline=None):
+    def inspect(self, deck, baseline=None, *, allow_pages=None, returncode=0):
         args = [sys.executable, "-X", "utf8", str(SCRIPT), str(deck)]
         if baseline:
             args.extend(["--baseline", str(baseline)])
+        if allow_pages is not None:
+            args.extend(["--allow-pages", *map(str, allow_pages)])
         result = subprocess.run(args, capture_output=True, encoding="utf-8", timeout=20)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, returncode, result.stderr)
         return json.loads(result.stdout)
 
     def test_reports_grouped_text_native_objects_and_image_only_page(self):
@@ -80,6 +82,11 @@ class InspectPptxTests(unittest.TestCase):
         self.assertFalse(comparison["canvas_changed"])
         self.assertEqual([item["slide"] for item in comparison["changed_slides"]], [2])
         self.assertIn("/ppt/notesSlides/notesSlide1.xml", comparison["changed_slides"][0]["parts"])
+        allowed = self.inspect(result, baseline, allow_pages=[2])["scope_check"]
+        self.assertTrue(allowed["passed"])
+        blocked = self.inspect(result, baseline, allow_pages=[1], returncode=1)["scope_check"]
+        self.assertFalse(blocked["passed"])
+        self.assertEqual(blocked["unexpected_slides"], [2])
 
     def test_shared_layout_change_only_flags_pages_using_that_layout(self):
         deck = Presentation()
@@ -96,6 +103,32 @@ class InspectPptxTests(unittest.TestCase):
         revised.save(result)
         changed = self.inspect(result, baseline)["comparison"]["changed_slides"]
         self.assertEqual([item["slide"] for item in changed], [1, 2])
+
+    def test_insertion_removal_and_reordering_cannot_pass_a_local_edit_check(self):
+        deck = Presentation()
+        for page in ("首页", "内容", "结尾"):
+            slide = deck.slides.add_slide(deck.slide_layouts[6])
+            slide.shapes.add_textbox(0, 0, Inches(2), Inches(1)).text = page
+        baseline = self.root / "原顺序.pptx"
+        deck.save(baseline)
+
+        revised = Presentation(baseline)
+        added = revised.slides.add_slide(revised.slide_layouts[6])
+        added.shapes.add_textbox(0, 0, Inches(2), Inches(1)).text = "新增"
+        page_ids = revised.slides._sldIdLst
+        removed = page_ids[2]
+        revised.part.drop_rel(removed.rId)
+        page_ids.remove(removed)
+        page_ids.insert(0, page_ids[1])
+        result = self.root / "不同顺序.pptx"
+        revised.save(result)
+
+        report = self.inspect(result, baseline, allow_pages=[1, 2, 3], returncode=1)
+        self.assertEqual(report["comparison"]["added_slides"], [3])
+        self.assertEqual(report["comparison"]["removed_slides"], [3])
+        self.assertTrue(report["comparison"]["slide_order_changed"])
+        self.assertEqual(report["scope_check"]["unexpected_slides"], [])
+        self.assertFalse(report["scope_check"]["passed"])
 
 
 if __name__ == "__main__":

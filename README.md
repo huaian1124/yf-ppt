@@ -8,7 +8,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | --- | --- |
 | 从零做一份可编辑的答辩或汇报 PPT | 可先用 AI 做封面选稿，再逐页还原，导出原生文字、表格和数据图表。包含离线网页和设计稿对照预览。 |
 | 沿用学校模板，或只改旧 PPT 中指定的页 | 在副本上用 PPT Master 处理原生对象，并回读母版、布局、图表和未编辑页。 |
-| 检查别人交的 PPT 是否可编辑，或确认改稿动了哪些页 | 直接检查 PPTX。逐页统计原生对象和内嵌图表数据，也可读取原稿并列出有差异的页及相关文件。 |
+| 检查别人交的 PPT 是否可编辑，或确认改稿动了哪些页 | 逐页统计原生对象和内嵌图表数据。对照原稿可报告改动、增删和重排，并校验改稿是否超出约定页码。 |
 | 做浏览器里的演示 | 生成独立 HTML，支持翻页和放映。需要动效时按网页路线制作和验证。 |
 
 ## 安装和验证
@@ -18,7 +18,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-1.3.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-1.4.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 
 新工作台可以运行 `python "<技能目录>/scripts/setup_runtime.py" "<项目目录>"`。它会创建项目 Python 环境，安装 Chromium，校验固定版的 PPT Master 原模板引擎。之后用它输出的 Python 运行 `scripts/doctor.py`，检查可用的导出和渲染工具。只导出单文件网页时，用 `--html-only` 自检即可。 [首次使用与依赖](references/install.md)
@@ -30,7 +30,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 - 可用画幅包含 `16:9`、`4:3`、`3:4`、`9:16`、`1:1` 和自定义像素尺寸。竖屏图表可以直接使用实际画布上的像素坐标。
 - 预览台用当前源码、素材、图表和备注确认可下载版本。看到待重新导出提示时，重新构建目标格式。旧项目的 `dist/` 里仍可手工打开上次成品。
 - 承接同一份稿时保留 `yf-deck.json`、`web/` 和 `assets/`，换电脑后按需重新安装原字体。生图工具由各工作台提供，有已选封面和配图时可直接沿用。
-- 可用 `python -X utf8 "<技能目录>/scripts/inspect_pptx.py" "改稿.pptx" --baseline "原稿.pptx"` 导出结构报告。去掉 `--baseline` 可单独检查一份 PPTX。 [结构验收和页序约定](references/native-pptx.md#只读结构验收)
+- 可用 `python -X utf8 "<技能目录>/scripts/inspect_pptx.py" "改稿.pptx" --baseline "原稿.pptx" --allow-pages 2 5` 检查改动是否只涉及原稿第 2 和第 5 页。省去 `--allow-pages` 可查看全部差异，单独检查一份 PPTX 时也省去 `--baseline`。 [结构验收和页序约定](references/native-pptx.md#只读结构验收)
 - 维护者可以从源码目录运行 `python -m unittest discover -s tests -v` 和 `node --test tests/dsh_plugin.test.mjs`。原生图表测试使用 `python-pptx`。[发布验收与兼容范围](https://github.com/huaian1124/yf-ppt/releases/latest)会随版本更新。
 
 ## 许可与上游

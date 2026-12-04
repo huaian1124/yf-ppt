@@ -3,7 +3,7 @@ name: yf-ppt
 description: 制作原生可编辑的 PowerPoint、改已有 PPTX 或填充模板、生成独立网页幻灯片。也可只读检查 PPTX 的可编辑对象和局部改稿范围。适用于答辩、汇报、课件、项目演示、AI 封面选稿、逐页改稿和 PPT 转网页。
 license: MIT
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # yf-PPT
@@ -14,7 +14,7 @@ metadata:
 
 | 任务 | 执行路线 |
 | --- | --- |
-| 只检查现有 PPTX 是否可编辑，或验收改稿影响范围 | 用[只读结构验收](references/native-pptx.md#只读结构验收)核对文字、表格、图表、备注和新旧页差异。 |
+| 只检查现有 PPTX 是否可编辑，或验收改稿影响范围 | 用[只读结构验收](references/native-pptx.md#只读结构验收)核对文字、表格、图表、备注和新旧页差异。用户限定改动页码时使用 `--allow-pages`。 |
 | 只要网页、浏览器放映、动效网页或单文件 HTML。用户也可能提供旧 PPTX 作内容来源 | 读[网页演示](references/web-slides.md)，构建离线 HTML。 |
 | 要修改现有 `.pptx` 的一部分，或要沿用实物 PPTX 模板的母版、布局、备注或原生对象 | 读[原模板与原生改稿](references/native-pptx.md)，从已有 PPTX 的副本或原生模板制作。用户要求同时交 HTML 时，按网页路线单独制作浏览器版本，并分别核验。 |
 | 从资料、主题、设计截图或旧稿重新设计，要求交可编辑 PPTX，或只说“做 PPT” | 走下文的[新建与翻新](#新建与翻新)。已有 `yf-deck.json` 与分片源码时，逐页编辑项目源码后重编译。 |

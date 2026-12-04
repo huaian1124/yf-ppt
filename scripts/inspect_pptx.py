@@ -79,11 +79,19 @@ def compare_decks(current, baseline, baseline_path: Path) -> dict:
         parts = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
         if parts:
             changed.append({"slide": number, "parts": parts})
+
+    old_ids = [slide.slide_id for slide in baseline.slides]
+    new_ids = [slide.slide_id for slide in current.slides]
+    common_ids = set(old_ids).intersection(new_ids)
     return {
         "baseline": str(baseline_path),
         "baseline_slide_count": len(baseline.slides),
         "canvas_changed": (baseline.slide_width, baseline.slide_height) != (current.slide_width, current.slide_height),
         "changed_slides": changed,
+        "added_slides": [number for number, slide_id in enumerate(new_ids, 1) if slide_id not in common_ids],
+        "removed_slides": [number for number, slide_id in enumerate(old_ids, 1) if slide_id not in common_ids],
+        "slide_order_changed": ([slide_id for slide_id in old_ids if slide_id in common_ids]
+                                != [slide_id for slide_id in new_ids if slide_id in common_ids]),
     }
 
 
@@ -91,7 +99,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="只读检查 PPTX 的可编辑对象，并可与原稿逐页比对。")
     parser.add_argument("pptx", type=Path, help="待检查的 PPTX 文件")
     parser.add_argument("--baseline", type=Path, help="按相同页序比对的旧稿或模板")
+    parser.add_argument("--allow-pages", type=int, nargs="+", help="仅允许指定原稿页码发生变化，例如 2 4 7")
     args = parser.parse_args()
+    if args.allow_pages is not None and args.baseline is None:
+        parser.error("--allow-pages 需要同时提供 --baseline 原稿。")
+    exit_code = 0
     try:
         deck = Presentation(args.pptx)
         report = {
@@ -101,11 +113,26 @@ def main() -> int:
             "slides": [inspect_slide(slide, index) for index, slide in enumerate(deck.slides, 1)],
         }
         if args.baseline is not None:
-            report["comparison"] = compare_decks(deck, Presentation(args.baseline), args.baseline)
+            comparison = compare_decks(deck, Presentation(args.baseline), args.baseline)
+            report["comparison"] = comparison
+            if args.allow_pages is not None:
+                allowed = set(args.allow_pages)
+                if any(not 1 <= page <= comparison["baseline_slide_count"] for page in allowed):
+                    parser.error("--allow-pages 必须是原稿中存在的正整数页码。")
+                unexpected = [change["slide"] for change in comparison["changed_slides"]
+                              if change["slide"] not in allowed]
+                structure_changed = any(comparison[key] for key in (
+                    "canvas_changed", "added_slides", "removed_slides", "slide_order_changed",
+                ))
+                passed = not unexpected and not structure_changed
+                report["scope_check"] = {
+                    "allowed_slides": sorted(allowed), "unexpected_slides": unexpected, "passed": passed,
+                }
+                exit_code = 0 if passed else 1
     except (BadZipFile, InvalidXmlError, KeyError, OSError, PackageNotFoundError, ValueError, XMLSyntaxError) as exc:
         parser.exit(2, f"yf-PPT：无法读取 PPTX 结构。{exc}\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
