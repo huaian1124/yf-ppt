@@ -1957,7 +1957,8 @@ def render_pptx_to_pngs(pptx_path: Path, out_dir: Path) -> dict[str, Any]:
             proc = subprocess.run(
                 [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(tmp_dir), str(pptx_path)],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
             )
             pdfs = list(tmp_dir.glob("*.pdf"))
@@ -1966,7 +1967,8 @@ def render_pptx_to_pngs(pptx_path: Path, out_dir: Path) -> dict[str, Any]:
                 p2 = subprocess.run(
                     [pdftoppm, "-png", "-r", "144", str(pdfs[0]), str(prefix)],
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=90,
                 )
                 pages = sorted(tmp_dir.glob("slide-*.png"))

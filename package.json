@@ -1,0 +1,27 @@
+{
+  "name": "dsh-yf-ppt",
+  "version": "1.2.0",
+  "description": "yf-PPT skill for editable PowerPoint and offline slides in DeepSeek Harness",
+  "type": "module",
+  "main": "./dsh-plugin.mjs",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/huaian1124/yf-ppt.git"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0",
+    "node": ">=24.9.0"
+  },
+  "files": ["dsh-plugin.mjs", "cordis.patch.yml", "SKILL.md", "assets/", "engine/", "references/", "scripts/"],
+  "exports": {
+    ".": "./dsh-plugin.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

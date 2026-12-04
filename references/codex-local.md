@@ -1,4 +1,4 @@
-# Codex 本地流程
+# 本地构建与验收
 
 ## 运行与项目约定
 
@@ -43,7 +43,7 @@ $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
 & $yfPython "$yfSkill/engine/scripts/prepare_plate.py" stitch assets/reference/s1.png assets/reference/s2.png --cols 2 --out assets/design-overview.png
 ```
 
-图文模式直接运行 `export_images.py --deck <deck> --ratio 3:4`。背景净板、局部透明网格和真实品牌素材分别使用 `brand_ref.py`、`asset_sheet.py`、`crop_asset.py`，读[素材分层规范](../engine/references/restore-and-pptx.md)。生图时遵从 Codex `image_gen` 的输入和出图规范，不需要启用外部工作区连接。保留真实人物照片、版式底稿与模拟数据标识。
+图文模式直接运行 `export_images.py --deck <deck> --ratio 3:4`。背景净板、局部透明网格和真实品牌素材分别使用 `brand_ref.py`、`asset_sheet.py`、`crop_asset.py`，读[素材分层规范](../engine/references/restore-and-pptx.md)。生图时遵从当前工具的输入和出图规范。在 Codex 中可用 `image_gen`。保留真实人物照片、版式底稿与模拟数据标识。
 
 ## 数据图表、表格和备注
 
@@ -83,4 +83,4 @@ $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
 
 ## 上游
 
-版式与素材工具来自 MIT 授权的 [Oil Slide](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1)。`engine/` 里保留其[许可](../engine/LICENSE)和[原始通用流程](../engine/workflow.md)。本地导出继承图片的替代文字，并清理形状默认阴影。`yf-PPT` 使用 Codex 的生图、对话和本地文件交付，预览台对应作者[插件](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1/dsh-plugin)的设计稿画廊、播放画布、拉帘和下载操作。
+版式与素材工具来自 MIT 授权的 [Oil Slide](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1)。`engine/` 里保留其[许可](../engine/LICENSE)和[原始通用流程](../engine/workflow.md)。本地导出继承图片的替代文字，并清理形状默认阴影。预览台参考了上游[插件](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1/dsh-plugin)的设计稿画廊、播放画布、拉帘和下载操作。

@@ -46,6 +46,7 @@ class BuildTests(unittest.TestCase):
         original_pptx.write_bytes(b"previous-export")
         self.command("export", "--html-only")
         self.assertEqual(preview_data(self.deck)["html"], "dist/deck.html")
+        self.assertEqual(list((self.deck / "dist").glob("yf-export-*")), [])
 
         entry.write_text(entry.read_text(encoding="utf-8").replace("初版", "修改版"), encoding="utf-8")
         self.command("preview")

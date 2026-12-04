@@ -175,7 +175,7 @@ async function copy(text) {
   const box = byId('clipboard');
   try {
     await navigator.clipboard.writeText(text); box.hidden = true;
-    byId('status').textContent = '已复制。可以粘贴到当前 Codex 对话。';
+    byId('status').textContent = '已复制。可以粘贴到当前对话。';
   } catch {
     box.value = text; box.hidden = false; box.focus(); box.select();
     byId('status').textContent = '文本已选中，可手动复制。';
@@ -185,9 +185,9 @@ for (const button of buttons) button.onclick = () => { mode = button.dataset.mod
 byId('previous').onclick = () => go(current - 1);
 byId('next').onclick = () => go(current + 1);
 byId('slider').oninput = e => byId('stage').style.setProperty('--split', `${e.target.value}%`);
-byId('revise').onclick = () => copy(`用 $yf-ppt 修改《${project.title}》第 ${current + 1} 页（${slides[current].title}）。修改要求：`);
+byId('revise').onclick = () => copy(`用 yf-PPT 修改《${project.title}》第 ${current + 1} 页（${slides[current].title}）。修改要求：`);
 byId('sources').onclick = () => copy(slides[current].sources.join('\n'));
-byId('choose').onclick = () => copy(`用 $yf-ppt 继续《${project.title}》，采用封面方向 ${cover + 1}「${project.covers[cover].label}」。`);
+byId('choose').onclick = () => copy(`用 yf-PPT 继续《${project.title}》，采用封面方向 ${cover + 1}「${project.covers[cover].label}」。`);
 byId('enlarge').onclick = () => popup(project.covers[cover].label, project.covers[cover].image);
 byId('full').onclick = async () => {
   try {

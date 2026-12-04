@@ -6,7 +6,8 @@
 | --- | --- | --- |
 | Codex | `.agents/skills/yf-ppt/SKILL.md` | 说“用 `$yf-ppt` 把这份材料做成可编辑 PPT”。 |
 | Claude Code | `.claude/skills/yf-ppt/SKILL.md` | 选择 `/yf-ppt`。 |
-| DeepSeek Harness | `.dsh/skills/yf-ppt/SKILL.md` 或 `.agents/skills/yf-ppt/SKILL.md` | 在对话中调用 `yf-ppt`。 |
+| DeepSeek Harness | `.dsh/skills/yf-ppt/SKILL.md`、`.agents/skills/yf-ppt/SKILL.md` 或 [Harness 插件包](deepseek-harness.md) | 在对话中调用 `yf-ppt`。 |
+| WorkBuddy 桌面版 | 从[技能面板导入](workbuddy.md)，或使用用户目录 `~/.workbuddy/skills/yf-ppt/SKILL.md` | 在新任务选择 `yf-ppt`。 |
 
 Codex 和 Claude Code 也支持各自的用户级目录。其他使用 Agent Skills 的工作台按其目录规则安装。技能载入和脚本执行是两个环节，工作台需能运行本地命令并访问演示项目目录。
 

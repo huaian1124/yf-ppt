@@ -6,12 +6,15 @@ import hashlib
 import json
 import mimetypes
 import re
+import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from html import unescape
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote, unquote, urlsplit
+from uuid import uuid4
 
 SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
@@ -224,6 +227,17 @@ def tool(deck: Path, script: str, *args: str | Path) -> None:
     subprocess.run([sys.executable, str(ENGINE / script), *map(str, args)], cwd=deck, check=True)
 
 
+@contextmanager
+def export_stage(dist: Path):
+    # Windows 的 0o700 会屏蔽工作区沙箱的继承权限，暂存目录沿用 dist 的权限。
+    stage = dist / f"yf-export-{uuid4().hex}"
+    stage.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(stage)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
     parser.add_argument("action", choices=("preview", "export"))
@@ -255,8 +269,7 @@ def main() -> None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
         dist = deck / "dist"
         dist.mkdir(exist_ok=True)
-        with TemporaryDirectory(prefix="yf-export-", dir=dist) as scratch:
-            tmp = Path(scratch)
+        with export_stage(dist) as tmp:
             offline = tmp / "deck.html"
             offline.write_bytes(bundled)
             receipt = None
