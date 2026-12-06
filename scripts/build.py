@@ -7,7 +7,6 @@ import json
 import mimetypes
 import re
 import shutil
-import subprocess
 import sys
 from contextlib import contextmanager
 from html import unescape
@@ -216,15 +215,9 @@ def review(deck: Path, meta: dict, entry: Path, bundled: bytes | None, *, ratio:
         "html": html, "pptx": pptx, "images": url("dist/images.zip"),
         "exportNotice": f"{'、'.join(pending)} 待重新导出。历史成品仍保存在 dist 目录。" if pending else "",
     }
-    if html and bundled is not None:
-        model["htmlDownload"] = base64.b64encode(bundled).decode("ascii")
     safe_json = json.dumps(model, ensure_ascii=False).replace("<", "\\u003c")
     template = (SKILL / "assets" / "review.html").read_text(encoding="utf-8")
     (deck / "review.html").write_text(template.replace("__PROJECT_JSON__", safe_json, 1), encoding="utf-8")
-
-
-def tool(deck: Path, script: str, *args: str | Path) -> None:
-    subprocess.run([sys.executable, str(ENGINE / script), *map(str, args)], cwd=deck, check=True)
 
 
 @contextmanager
@@ -244,6 +237,9 @@ def main() -> None:
     parser.add_argument("deck", type=Path)
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     args = parser.parse_args()
+    from _runtime_utils import configure_utf8_stdio
+
+    configure_utf8_stdio()
     deck = args.deck.resolve()
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
     entry = deck / "web" / "index.html"
@@ -251,9 +247,12 @@ def main() -> None:
     ratio = str(meta.get("ratio", "16:9")).strip().replace("/", ":").replace("×", "x")
     if ratio == "4:3":
         ratio = "1440x1080"
-    if parts.is_dir() and any(parts.iterdir()):
-        tool(deck, "deck_shell.py", "--slides-dir", parts, "--theme", entry.parent / "theme.json",
-             "--ratio", ratio, "--out", entry)
+    assembled = parts.is_dir() and any(parts.iterdir())
+    if assembled:
+        from deck_shell import assemble_from_slides_dir
+
+        result = assemble_from_slides_dir(parts, entry, theme_path=entry.parent / "theme.json", ratio=ratio)
+        print(f"deck_shell: {result['slide_count']} 页，{entry}")
     bundled = None
     if entry.is_file():
         source = entry.read_text(encoding="utf-8")
@@ -287,8 +286,13 @@ def main() -> None:
                             native_source = Path(editable.name)
                             editable.write(source.replace("</head>",
                                 "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style></head>", 1))
-                    tool(deck, "html_to_pptx.py", "--html", native_source,
-                         "--out", output, "--font-profile", "windows" if sys.platform == "win32" else "cross-platform", "--audit")
+                    from html_to_pptx import compile_html_to_pptx
+
+                    result = compile_html_to_pptx(native_source, output, reuse_page=assembled,
+                                         font_profile="windows" if sys.platform == "win32" else "cross-platform")
+                    if not result["ok"]:
+                        issues = (result.get("audit") or {}).get("issues", [])
+                        raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
                     add_editable_details(output, meta)
                     receipt = tmp / "deck.yf.json"
                     receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta),
@@ -307,5 +311,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, ImportError) as exc:
         sys.exit(f"yf-PPT：{exc}")

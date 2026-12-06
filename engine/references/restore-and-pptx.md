@@ -1,5 +1,7 @@
 # 净板重绘、HTML 还原与原生 PPTX 交付
 
+可选的 Oil Slide 生图 CLI 从[固定版上游](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1/oil-slide)获取，在该目录执行相关命令。
+
 返回 [主入口](../workflow.md)。本页规定从定稿设计图到可交互 HTML、原生可编辑 `.pptx` 及双端并排验收的工程协议（画幅尺寸对照见 [主入口画幅表](../workflow.md#画幅比例与尺寸速查)）。
 
 ## 一、逐页看清原图 + 四路素材路由（严禁盲写、严禁拿粗糙 CSS 硬搓复杂插画）

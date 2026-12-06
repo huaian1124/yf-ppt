@@ -31,6 +31,11 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
+if __package__:
+    from ._runtime_utils import configure_utf8_stdio
+else:
+    from _runtime_utils import configure_utf8_stdio
+
 CANVAS_W = 1920
 CANVAS_H = 1080
 # Exact 1:4 working resolution -> every 1px maps cleanly to 4px at canvas resolution
@@ -895,18 +900,8 @@ def measure_slides(
     return report
 
 
-def _configure_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        if stream is not None:
-            try:
-                if not stream.isatty() and hasattr(stream, "reconfigure"):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
-
-
 def main() -> int:
-    _configure_utf8_stdio()
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Fast local pixel eyedropper & layout skeleton extractor for reference slides (16:9, 3:4, 9:16, 1:1)."
     )

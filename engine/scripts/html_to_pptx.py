@@ -3617,7 +3617,7 @@ def _attach_external_font_guard(context: Any) -> None:
         pass
 
 
-_WAIT_FOR_SLIDE_READY_JS = """async (slideIdx) => {
+_WAIT_FOR_SLIDE_READY_JS = """async ([slideIdx, reusePage]) => {
     if (document.fonts && document.fonts.ready) {
         await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]);
     }
@@ -3626,7 +3626,7 @@ _WAIT_FOR_SLIDE_READY_JS = """async (slideIdx) => {
         document.querySelector(`[data-slide="${slideIdx}"]`) ||
         document.querySelector('.slide.is-active, .slide.active');
     const slideImgs = activeSlide ? Array.from(activeSlide.querySelectorAll('img')) : [];
-    const docImgs = Array.from(document.images || []);
+    const docImgs = reusePage && activeSlide ? [] : Array.from(document.images || []);
     const allImgs = Array.from(new Set([...slideImgs, ...docImgs]));
     await Promise.all(allImgs.map(async (img) => {
         try {
@@ -3662,6 +3662,21 @@ _WAIT_FOR_SLIDE_READY_JS = """async (slideIdx) => {
         }
     }
 }"""
+
+
+def _select_slide(page, base_url: str, index: int, reuse_page: bool) -> None:
+    if index > 1:
+        selected = reuse_page and page.evaluate("""index => {
+            if (typeof window.deckApi?.goTo !== 'function') return false;
+            window.deckApi.goTo(index, {instant: true, revealAll: true});
+            return window.deckApi.current?.() === index;
+        }""", index)
+        if not selected:
+            reuse_page = False
+            page.goto(f"{base_url}?slide={index}", wait_until="domcontentloaded", timeout=20000)
+    page.evaluate(_WAIT_FOR_SLIDE_READY_JS, [index, reuse_page])
+    if not reuse_page:
+        page.wait_for_timeout(150)
 
 
 def extract_manifest_from_html(
@@ -3748,10 +3763,7 @@ def extract_manifest_from_html(
             )
 
             for s_idx in range(1, slide_count + 1):
-                if s_idx > 1:
-                    page.goto(f"{base_url}?slide={s_idx}", wait_until="domcontentloaded", timeout=20000)
-                page.evaluate(_WAIT_FOR_SLIDE_READY_JS, s_idx)
-                page.wait_for_timeout(150)
+                _select_slide(page, base_url, s_idx, False)
                 extracted = page.evaluate(_get_extract_slide_dom_js(), [s_idx, canvas_w, canvas_h])
                 slides_out.append(extracted)
 
@@ -3783,6 +3795,7 @@ def compile_html_to_pptx(
     height: int | None = None,
     font_profile: str = "auto",
     wrap_mode: str = "reflow",
+    reuse_page: bool = False,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -3882,10 +3895,7 @@ def compile_html_to_pptx(
                 prev_morph_ids: set[str] = set()
 
                 for s_idx in range(1, slide_count + 1):
-                    if s_idx > 1:
-                        page.goto(f"{base_url}?slide={s_idx}", wait_until="domcontentloaded", timeout=20000)
-                    page.evaluate(_WAIT_FOR_SLIDE_READY_JS, s_idx)
-                    page.wait_for_timeout(150)
+                    _select_slide(page, base_url, s_idx, reuse_page)
 
                     extracted = page.evaluate(_get_extract_slide_dom_js(), [s_idx, canvas_w, canvas_h])
                     stats, prev_morph_ids = _build_slide_from_extracted(

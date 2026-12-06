@@ -28,6 +28,11 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
+if __package__:
+    from ._runtime_utils import configure_utf8_stdio
+else:
+    from _runtime_utils import configure_utf8_stdio
+
 CANVAS_W = 1920.0
 CANVAS_H = 1080.0
 
@@ -1602,18 +1607,8 @@ def crop_asset(
     return result
 
 
-def _configure_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        if stream is not None:
-            try:
-                if not stream.isatty() and hasattr(stream, "reconfigure"):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
-
-
 def main() -> int:
-    _configure_utf8_stdio()
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Deterministic zero-credit Pillow cropper for extracting visual assets from reference slides."
     )

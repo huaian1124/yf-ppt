@@ -1,5 +1,7 @@
 # 提示词编译与生图纪律
 
+可选的 Oil Slide 生图 CLI 从[固定版上游](https://github.com/oil-oil/oil-slide/tree/42e50c9b5c32917e3413db98661834875c6aeac1/oil-slide)获取，在该目录执行相关命令。
+
 返回 [主入口](../workflow.md)。本页规定风格与版式解耦拓扑（无构图色卡 + 锁定 `style_dna`）、1K 分辨率策略、正向 6 段提示词写法与总览双轴验收。
 
 ## 一、母图派生拓扑：所有后续页都以定稿封面为母图，写明角色、换镜头
@@ -15,7 +17,7 @@ brand-ref.png / style-ref.png ──(--ref)──▶ s1.png (定稿封面 = 本�
 
 - **母图的角色句（每页逐字写）**：「图 1 是本套母图，只作参考：保留同一个世界、同一个主角、同一种画法、配色与光线；文字、版面和构图完全重新设计。这一张换成〈镜头〉：〈具体画面〉。」不写角色就传整张 `s1.png`，模型会把标题、页眉和卡片壳子原样复制，几页长成同一个模板。
 - **镜头**：全景、细节特写、正上方俯视、孤体留白、主角的一个动作、暗调或夜晚，相邻两页不重复，至少一页没有地平线（详见 [画风方向](art-directions.md)）。
-- **永远参考母图**：禁止链式接力（`s1 -> s2 -> s3`），画风会一页页漂走；每批并行 ≤4 路防限流。若使用随附 CLI，首次使用前运行 `node <skill>/scripts/oiloil-image.mjs login` 登录（生图消耗 Oil Slide 积分，新账号赠送 100 积分，余额与充值见 https://slide.oiloil.org/credits ；若宿主 Agent 自带生图工具则无需登录），生图命令按画幅传入 `--size`（如 `node scripts/oiloil-image.mjs image --size 1536x864 --ref assets/reference/s1.png --out assets/reference/s2.png --prompt "..."`）。
+- **永远参考母图**：禁止链式接力（`s1 -> s2 -> s3`），画风会一页页漂走；每批并行 ≤4 路防限流。若使用上游 CLI，首次使用前运行 `node <oil-slide>/scripts/oiloil-image.mjs login` 登录（生图消耗 Oil Slide 积分，新账号赠送 100 积分，余额与充值见 https://slide.oiloil.org/credits ；若宿主 Agent 自带生图工具则无需登录），生图命令按画幅传入 `--size`（如 `node scripts/oiloil-image.mjs image --size 1536x864 --ref assets/reference/s1.png --out assets/reference/s2.png --prompt "..."`）。
 - **背景锁（`bg-plate.png`，可选的图 2）**：封面背景有结构（一片柔光、渐变方向、网格或点阵、纸张肌理、角落的形状）时，以 `s1.png` 为参考图生成 `assets/reference/bg-plate.png`，提示词写：「图 1 是本套封面。只保留它的背景做成空白底图：去掉所有文字、线条、插画和卡片，被遮住的地方按周围背景自然补全；背景的颜色、光的位置和强弱、明暗过渡、纸张颗粒、网格或点阵的位置大小疏密都与原图完全一致，不新增任何元素。」和 `s1.png` 并排看一遍，多了或少了东西就重出一次。之后作为图 2 传入，写明「图 2 是本套的背景底图，整张原样沿用」。还原成网页时也用同一张 `bg-plate.png` 做背景。背景是纯色或整页饱和色时不需要底图。支持自动背景锁的宿主可以替你生成并传入底图。
 - **`style-swatch.png`（无构图色卡）**只在宿主一次只能传一张参考图、又不能传母图时作为退路使用。
 - **1K 分辨率与画幅尺寸表**：汉字清晰、单张 `< 2 MiB` 且成本低；若外部参考图超过 `2 MiB`，先执行 `<python> scripts/prepare_plate.py prepare-ref <in.png> --out <ref.jpg>`。社交图文帖子、手机竖屏阅读与小红书图文选 `3:4`：

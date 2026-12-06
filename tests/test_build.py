@@ -132,6 +132,14 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(status["pptx_export"])
         self.assertIn("python-pptx", status["missing_packages"])
 
+    def test_review_links_to_export_without_embedding_a_second_copy(self):
+        entry = self.deck / "web/index.html"
+        entry.write_text("<!doctype html><html><head></head><body>内容</body></html>", encoding="utf-8")
+        self.command("export", "--html-only")
+        data = preview_data(self.deck)
+        self.assertEqual(data["html"], "dist/deck.html")
+        self.assertNotIn("htmlDownload", data)
+
 
 if __name__ == "__main__":
     unittest.main()

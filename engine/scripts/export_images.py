@@ -12,6 +12,11 @@ from typing import Any
 
 from PIL import Image
 
+if __package__:
+    from ._runtime_utils import configure_utf8_stdio
+else:
+    from _runtime_utils import configure_utf8_stdio
+
 CANVAS_SIZES: dict[str, tuple[int, int]] = {
     "16:9": (1920, 1080),
     "3:4": (1080, 1440),
@@ -229,18 +234,8 @@ def export_deck_images(
     }
 
 
-def _configure_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        if stream is not None:
-            try:
-                if not stream.isatty() and hasattr(stream, "reconfigure"):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
-
-
 def main(argv: list[str] | None = None) -> int:
-    _configure_utf8_stdio()
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Export Stage-1 slide images to dist/images/01..NN.png at canvas size and dist/images.zip."
     )

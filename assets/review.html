@@ -84,13 +84,7 @@ for (const [id, path] of Object.entries({open: project.html || project.source, h
     images: project.images, pptx: project.pptx})) {
   if (path) { const link = byId(id); link.href = path; link.hidden = false; }
 }
-if (project.htmlDownload) {
-  const htmlLink = byId('html');
-  htmlLink.download = 'deck.html';
-  htmlLink.addEventListener('click', () => {
-    htmlLink.href = `data:text/html;charset=utf-8;base64,${project.htmlDownload}`;
-  });
-}
+if (project.html) byId('html').download = 'deck.html';
 function setImage(img, path) {
   if (img.getAttribute('src') === path) return;
   if (path) img.src = path;

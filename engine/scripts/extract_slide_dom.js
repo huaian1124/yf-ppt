@@ -20,7 +20,12 @@
         : (isObjArg && arg.document && arg.document.nodeType === 9 ? arg.document : null);
     const document = customDoc || globalThis.document;
     const win = (document && document.defaultView) || globalThis;
-    const getComputedStyle = (el, pseudo) => win.getComputedStyle(el, pseudo);
+    const computedStyles = new WeakMap();
+    const getComputedStyle = (el, pseudo) => {
+      if (pseudo) return win.getComputedStyle(el, pseudo);
+      if (!computedStyles.has(el)) computedStyles.set(el, win.getComputedStyle(el));
+      return computedStyles.get(el);
+    };
     const NodeFilter = win.NodeFilter || { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
 
     const stage =
