@@ -833,6 +833,7 @@ def assemble_deck_html(
           - bg_image (str, optional; deck-wide default backdrop image path)
           - tokens (dict of extra CSS custom properties)
           - global_css (str; shared CSS injected after shell defaults)
+          - wheel_navigation (bool; enable vertical wheel gestures for browser delivery)
           - header (dict; optional pixel-locked shared header config)
     title:
         Optional HTML <title> override.
@@ -867,6 +868,7 @@ def assemble_deck_html(
     deck_title = (title or theme_cfg.get("title") or "Presentation").strip()
     font_style = str(theme_cfg.get("font_style") or "sans").strip().lower()
     motion_preset = str(theme_cfg.get("motion") or "none").strip().lower()
+    wheel_navigation = theme_cfg.get("wheel_navigation") is True
     if motion_preset not in ("none", "refined", "cinematic"):
         motion_preset = "none"
 
@@ -2040,6 +2042,33 @@ def assemble_deck_html(
           else prev();
         }}
       }}, {{ passive: true }});
+
+      if ({json.dumps(wheel_navigation)}) {{
+        let lastWheelAt = -Infinity;
+        let wheelDistance = 0;
+        let wheelHandled = false;
+        window.addEventListener('wheel', (e) => {{
+          if (e.ctrlKey || e.metaKey || e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+          if (document.body.classList.contains('capture-mode') || document.body.classList.contains('studio-embed')) return;
+          for (let node = e.target; node instanceof Element && node !== document.body; node = node.parentElement) {{
+            if (node.matches('input, textarea, select, [contenteditable="true"]')) return;
+            if (node.scrollHeight > node.clientHeight + 1 && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return;
+          }}
+          const now = performance.now();
+          if (now - lastWheelAt > 240) {{
+            wheelDistance = 0;
+            wheelHandled = false;
+          }}
+          lastWheelAt = now;
+          if (wheelHandled) return;
+          const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+          wheelDistance += e.deltaY * factor;
+          if (Math.abs(wheelDistance) < 48) return;
+          wheelHandled = true;
+          if (wheelDistance > 0) next();
+          else prev();
+        }}, {{ passive: true }});
+      }}
 
       document.addEventListener('keydown', (e) => {{
         if (document.body.classList.contains('capture-mode') || document.body.classList.contains('studio-embed')) return;

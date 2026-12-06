@@ -1,20 +1,23 @@
 ---
 name: yf-ppt
-description: 制作原生可编辑的 PowerPoint、改已有 PPTX 或填充模板、生成独立网页幻灯片。也可只读检查 PPTX 的可编辑对象和局部改稿范围。适用于答辩、汇报、课件、项目演示、AI 封面选稿、逐页改稿和 PPT 转网页。
+description: 制作可双击离线播放的动态 HTML 演示、原生可编辑 PowerPoint，或按模板替换讲稿和数据。适用于观点汇报、技术方案、品牌路演、课程和旧 PPTX 局部改稿。支持检查可编辑对象和改稿范围。
 license: MIT
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # yf-PPT
 
-按交付物选流程。旧稿用途会改变成品时，确认是保留原版式还是重新设计。
+- 新做动态演示、网页放映或收到 HTML 模板，优先交单文件离线 HTML。先提炼讲稿并用下表选风格，再按[网页演示与模板填充](references/web-slides.md)制作和验收。
+- 用户指定新建可编辑 PPTX，走[设计、还原和验收](references/create-deck.md)。动态演示另需 PPTX 时，按同一讲稿另导出原生可编辑兜底版，说明具体降级的镜头、景深和转场。
+- 用户指定保留原 PPTX 母版、布局和对象，或局部改页，走[原生改稿](references/native-pptx.md)。只核对可编辑性或变更页时用[只读结构验收](references/native-pptx.md#只读结构验收)。
 
-- 检查对象可编辑性、改动页范围：用[只读结构验收](references/native-pptx.md#只读结构验收)，限定页码用 --allow-pages。
-- 修改已有 PPTX 或沿用母版、布局和原生对象：读[原生改稿](references/native-pptx.md)，从副本制作并逐页核对。
-- 仅交离线 HTML 或网页放映：读[网页演示](references/web-slides.md)，用 build.py --html-only。
-- 新建或翻新可编辑 PPTX：按[设计、还原和验收](references/create-deck.md)用逐页 HTML 分片与共享主题出稿。已有分片时只改指定页和同页数据。
+| 讲稿、设备与素材 | 网页风格 |
+| --- | --- |
+| 正式汇报、方法论、技术方案、客户提案。或设备未知、要求快速打开、页数超过 15 页 | **2D 界面演变**。观点与过程选几何切割重组，技术结构和尺寸选建筑图纸感。 |
+| 有高质量照片的故事、旅行、产品或情感叙事 | **2.5D 空间景深**。用平面素材、分层景深和浅网格；图质不足时用 2D。 |
+| 路演、品牌发布、强概念开场，页少且设备性能已知 | **3D 立体**。用实时模型、光影和镜头表现空间；把重运镜集中在关键页，沿用全篇的转场节奏。 |
 
-先选运行模式，首次见[初始化与工作台入口](references/install.md)。轻量检查与 HTML 可直接运行对应命令。DeepSeek Harness 和 WorkBuddy 另见[Harness](references/deepseek-harness.md)及[WorkBuddy](references/workbuddy.md)。
+一页一个结论。用实际讲稿替换标题、正文和数据节点。复用模板时保留结构、材质、镜头和转场。数据核对单位、来源与缺失值。交付前断网双击成品，在 **360 / 768 / 1280** 三种宽度核查版面和翻页，检查低亮度可读性与模板残留。
 
-按用户要求核对文案、原始数据、引用及改动范围。将文字、表格和图表重建为可编辑对象。比对设计、HTML 和最终 PPTX，再给出所需文件及点击路径。[本地构建和验收命令](references/codex-local.md)
+初次运行见[安装与初始化](references/install.md)。另有 [Harness](references/deepseek-harness.md) 和 [WorkBuddy](references/workbuddy.md) 的操作入口。

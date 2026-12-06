@@ -140,6 +140,39 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(data["html"], "dist/deck.html")
         self.assertNotIn("htmlDownload", data)
 
+    def test_enabled_wheel_moves_once_per_gesture_and_ignores_zoom(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("滚轮测试需要 Playwright。")
+        from _runtime_utils import launch_chromium
+
+        parts = self.deck / "web/slides"
+        parts.mkdir()
+        for i in range(1, 4):
+            (parts / f"s{i:02}.html").write_text(f"<main><h1>第 {i} 页</h1></main>", encoding="utf-8")
+        (self.deck / "web/theme.json").write_text('{"wheel_navigation":true}', encoding="utf-8")
+        self.command("export", "--html-only")
+        with sync_playwright() as playwright:
+            try:
+                browser = launch_chromium(playwright)
+            except RuntimeError as error:
+                self.skipTest(str(error))
+            with browser:
+                page = browser.new_page(offline=True)
+                page.goto((self.deck / "dist/deck.html").as_uri())
+                wheel = """settings => window.dispatchEvent(new WheelEvent('wheel', settings))"""
+                current = "() => window.deckApi.current()"
+                page.evaluate(wheel, {"deltaY": 100, "ctrlKey": True})
+                self.assertEqual(page.evaluate(current), 1)
+                page.evaluate(wheel, {"deltaX": 120, "deltaY": 10})
+                self.assertEqual(page.evaluate(current), 1)
+                page.evaluate(wheel, {"deltaY": 100})
+                page.evaluate(wheel, {"deltaY": 100})
+                self.assertEqual(page.evaluate(current), 2)
+                page.keyboard.press("ArrowDown")
+                self.assertEqual(page.evaluate(current), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
