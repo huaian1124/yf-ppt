@@ -64,5 +64,16 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('src="data:image/svg+xml;base64,', self.out.read_text(encoding="utf-8"))
 
 
+    def test_only_live_assets_are_bundled_and_slot_urls_remain_text(self):
+        template = '<h1 data-yf-slot="title">旧稿示例 url(不存在.png)</h1><img src="graphic.svg">'
+        (self.root / "graphic.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" />', encoding="utf-8")
+        result = self.run_fill(template, {"title": "CSS 的 url(仍不存在.png) & 文稿"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.out.read_text(encoding="utf-8")
+        self.assertNotIn("旧稿示例", output)
+        self.assertIn("url(仍不存在.png) &amp; 文稿", output)
+        self.assertIn('src="data:image/svg+xml;base64,', output)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,23 +1,24 @@
 ---
 name: yf-ppt
-description: 制作可双击离线播放的动态 HTML 演示、原生可编辑 PowerPoint，或按模板替换讲稿和数据。适用于观点汇报、技术方案、品牌路演、课程和旧 PPTX 局部改稿。支持检查可编辑对象和改稿范围。
+description: 制作离线动态 HTML、填充演示模板和生成原生可编辑 PPTX。支持旧稿保真改写、对象检查与改动页核验。
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # yf-PPT
 
-- 新做动态演示、网页放映或收到 HTML 模板，优先交单文件离线 HTML。先提炼讲稿并用下表选风格，再按[网页演示与模板填充](references/web-slides.md)制作和验收。
-- 用户指定新建可编辑 PPTX，走[设计、还原和验收](references/create-deck.md)。动态演示另需 PPTX 时，按同一讲稿另导出原生可编辑兜底版，说明具体降级的镜头、景深和转场。
-- 用户指定保留原 PPTX 母版、布局和对象，或局部改页，走[原生改稿](references/native-pptx.md)。只核对可编辑性或变更页时用[只读结构验收](references/native-pptx.md#只读结构验收)。
+- 新做动态演示、网页放映或填 HTML 模板，交单文件离线 HTML。按场景选风格，再用[网页与模板流程](references/web-slides.md)。
+- 新建或整稿翻新可编辑 PPTX，用[设计、还原与导出](references/create-deck.md)。动态稿另交 PPTX 时保留原生对象、页序和数据，说明动效降级。
+- 保留旧 PPTX 母版、版式、对象或只改指定页，用[原生改稿](references/native-pptx.md)。只检查对象和改动范围用[结构验收](references/native-pptx.md#只读结构验收)。
 
-| 讲稿、设备与素材 | 网页风格 |
+| 场景 | 网页风格 |
 | --- | --- |
-| 正式汇报、方法论、技术方案、客户提案。或设备未知、要求快速打开、页数超过 15 页 | **2D 界面演变**。观点与过程选几何切割重组，技术结构和尺寸选建筑图纸感。 |
-| 有高质量照片的故事、旅行、产品或情感叙事 | **2.5D 空间景深**。用平面素材、分层景深和浅网格；图质不足时用 2D。 |
-| 路演、品牌发布、强概念开场，页少且设备性能已知 | **3D 立体**。用实时模型、光影和镜头表现空间；把重运镜集中在关键页，沿用全篇的转场节奏。 |
+| 汇报、技术方案、设备未知或超过 15 页 | 2D 几何切割或图纸感 |
+| 有优质照片的故事、产品与旅行 | 2.5D 分层，图质不足时用 2D |
+| 照片上的封面、章节标题或关键数字需要液态玻璃质感 | 用[液态玻璃材质](references/web-slides.md#液态玻璃)衬托短文案 |
+| 强概念开场或路演，设备性能已知 | 关键页用 3D，全篇统一转场节奏 |
 
-一页一个结论。用实际讲稿替换标题、正文和数据节点。复用模板时保留结构、材质、镜头和转场。数据核对单位、来源与缺失值。交付前断网双击成品，在 **360 / 768 / 1280** 三种宽度核查版面和翻页，检查低亮度可读性与模板残留。
+一页一个结论，核准品牌素材、数字、单位与来源。填模板时以讲稿替换内容，保留原结构和动效。先读摘要并[修复问题](references/repair.md)，再查看实际成品。网页断网放映，检查 360、768、1280 宽度下的字、图及导航。
 
-初次运行见[安装与初始化](references/install.md)。另有 [Harness](references/deepseek-harness.md) 和 [WorkBuddy](references/workbuddy.md) 的操作入口。
+[安装与初始化](references/install.md) · [Harness](references/deepseek-harness.md) · [WorkBuddy](references/workbuddy.md)

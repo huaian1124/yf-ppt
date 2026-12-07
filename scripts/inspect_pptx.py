@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile
 
 from lxml.etree import XMLSyntaxError
@@ -95,12 +96,48 @@ def compare_decks(current, baseline, baseline_path: Path) -> dict:
     }
 
 
+def summarize(report: dict) -> dict:
+    summary = {key: report[key] for key in ("pptx", "canvas_emu", "slide_count")}
+    summary["picture_only_pages"] = [item["slide"] for item in report["slides"] if item["picture_only"]]
+    summary["totals"] = {
+        key: sum(item[key] for item in report["slides"])
+        for key in ("editable_text_shapes", "native_tables", "native_charts", "charts_with_embedded_data")
+    }
+    if comparison := report.get("comparison"):
+        summary["changed_pages"] = [item["slide"] for item in comparison["changed_slides"]]
+        for key in ("added_slides", "removed_slides", "slide_order_changed", "canvas_changed"):
+            summary[key] = comparison[key]
+    if "scope_check" in report:
+        summary["scope_check"] = report["scope_check"]
+    return summary
+
+
+def write_report(path: Path, report: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as stream:
+            staged = Path(stream.name)
+            json.dump(report, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+        staged.replace(path)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="只读检查 PPTX 的可编辑对象，并可与原稿逐页比对。")
     parser.add_argument("pptx", type=Path, help="待检查的 PPTX 文件")
     parser.add_argument("--baseline", type=Path, help="按相同页序比对的旧稿或模板")
     parser.add_argument("--allow-pages", type=int, nargs="+", help="仅允许指定原稿页码发生变化，例如 2 4 7")
+    parser.add_argument("--summary", action="store_true", help="只输出对象合计与异常页")
+    parser.add_argument("--report", type=Path, help="把完整 JSON 报告写到指定文件")
     args = parser.parse_args()
+    if args.report and args.report.resolve() in {path.resolve() for path in (args.pptx, args.baseline) if path}:
+        parser.error("报告文件必须与原稿和成品的路径不同。")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     if args.allow_pages is not None and args.baseline is None:
         parser.error("--allow-pages 需要同时提供 --baseline 原稿。")
     exit_code = 0
@@ -131,7 +168,16 @@ def main() -> int:
                 exit_code = 0 if passed else 1
     except (BadZipFile, InvalidXmlError, KeyError, OSError, PackageNotFoundError, ValueError, XMLSyntaxError) as exc:
         parser.exit(2, f"yf-PPT：无法读取 PPTX 结构。{exc}\n")
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.report:
+        try:
+            write_report(args.report, report)
+        except OSError as error:
+            parser.exit(2, f"yf-PPT：无法写入结构报告。{error}\n")
+    if args.summary:
+        report = summarize(report)
+        if args.report:
+            report["report"] = str(args.report)
+    print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     return exit_code
 
 

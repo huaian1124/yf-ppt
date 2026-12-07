@@ -31,5 +31,29 @@ class SetupRuntimeTests(unittest.TestCase):
                     self.assertIn("XlsxWriter>=3,<4", commands[0])
 
 
+    def test_repeated_setup_reuses_success_and_refreshes_after_dependency_removal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".yf-ppt-runtime"
+            binary = path / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            metadata = path / ("Lib/site-packages/fixture-1.dist-info" if sys.platform == "win32"
+                               else "lib/python3.12/site-packages/fixture-1.dist-info")
+            metadata.mkdir(parents=True)
+            (metadata / "METADATA").write_text("Name: Fixture", encoding="utf-8")
+            args = ["setup_runtime.py", folder, "--mode", "inspect"]
+            with (patch.object(sys, "argv", args), patch.object(setup_runtime.subprocess, "run") as run,
+                  redirect_stdout(StringIO())):
+                self.assertEqual(setup_runtime.main(), 0)
+                self.assertEqual(setup_runtime.main(), 0)
+                self.assertEqual(run.call_count, 1)
+                (metadata / "METADATA").unlink()
+                self.assertEqual(setup_runtime.main(), 0)
+                self.assertEqual(run.call_count, 2)
+                args.append("--refresh")
+                self.assertEqual(setup_runtime.main(), 0)
+                self.assertEqual(run.call_count, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

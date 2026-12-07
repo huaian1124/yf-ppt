@@ -20,6 +20,8 @@ python -X utf8 "<技能目录>/scripts/inspect_pptx.py" "改稿.pptx" --baseline
 
 检查通过返回 `0`，超出范围返回 `1`，参数或输入文件有问题返回 `2`。检查未通过时仍输出 JSON，用 `scope_check.unexpected_slides` 和 `comparison` 定位原因。检查通过后打开目标页确认要求的内容确实已更新，再复核版式与字体。
 
+可用 --summary 重点读取对象合计、异常页及范围结论。附 --report verify/structure.json 会保存完整逐页和关联部件明细。两个开关沿用检查结果的退出码。
+
 ## 准备引擎
 
 在新项目使用 [一次初始化](install.md#一次初始化) 准备固定版的 PPT Master，或者复用已经装好的官方引擎。将输出的模板引擎路径赋给 `$PptMaster`，运行下列命令时用初始化输出的 Python。该流程使用 PPT Master 的官方发行包并校验其 SHA-256。 [PPT Master v6.7.2](https://github.com/hugohe3/ppt-master/releases/tag/v6.7.2)

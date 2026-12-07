@@ -69,13 +69,13 @@ $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
 
 ```powershell
 & $yfPython "$yfSkill/scripts/build.py" preview $yfDeck
-& $yfPython "$yfSkill/engine/scripts/verify_deck.py" --html web/index.html --ref-dir assets/reference --out-dir verify --skip-pptx --json
+& $yfPython "$yfSkill/engine/scripts/verify_deck.py" --html web/index.html --ref-dir assets/reference --out-dir verify --skip-pptx --summary --crops
 & $yfPython "$yfSkill/scripts/build.py" export $yfDeck
-& $yfPython "$yfSkill/engine/scripts/verify_deck.py" --html web/index.html --pptx dist/deck.pptx --ref-dir assets/reference --out-dir verify --json
+& $yfPython "$yfSkill/engine/scripts/verify_deck.py" --html web/index.html --pptx dist/deck.pptx --ref-dir assets/reference --out-dir verify --summary --crops
 & $yfPython "$yfSkill/scripts/build.py" preview $yfDeck
 ```
 
-先用自动检查定位到页，再看 `compare-ref-vs-html.png` 和 `compare-html-vs-pptx.png` 的对应区块。特别核对浏览器与 PowerPoint 的中文断行、数据图表的值和字体、表格行高、右边缘、图片轮廓和备注。结构上重开 `.pptx`，核对 `shape.has_chart`、`shape.has_table`、选择可编辑文字和实际页数。自动报告结论与观察冲突时追查原因，注明任何保留的差异。未使用 PPTX 渲染器时说明只做了结构检查。
+先读摘要中的页码、局部证据和修复锚点。完整数据在 verify/audit-report.json。终验时再看 `compare-ref-vs-html.png` 和 `compare-html-vs-pptx.png` 的对应区块。特别核对浏览器与 PowerPoint 的中文断行、数据图表的值和字体、表格行高、右边缘、图片轮廓和备注。结构上重开 `.pptx`，核对 `shape.has_chart`、`shape.has_table`、选择可编辑文字和实际页数。自动报告结论与观察冲突时追查原因，注明任何保留的差异。未使用 PPTX 渲染器时说明只做了结构检查。
 
 改指定页时先记录待改页码与需要保留的要素。改 `web/slides/sNN.html` 和相应的 `yf-deck.json` 条目，先用 `verify_deck.py --skip-pptx --slides N` 校验该页。与原版比较其他页的源稿或渲染，确认内容和外观一致后重新导出。需要保留历史交付时先在项目目录创建版本副本。
 

@@ -11,7 +11,16 @@ ENGINE = Path(__file__).resolve().parents[1] / "engine" / "scripts"
 sys.path.insert(0, str(ENGINE))
 
 
-def check_environment() -> dict:
+def check_environment(*, html_only: bool = False) -> dict:
+    python_ok = sys.version_info >= (3, 10)
+    if html_only:
+        return {
+            "python": sys.version.split()[0], "python_path": sys.executable,
+            "missing_packages": [], "chromium_version": None, "chromium_error": "",
+            "html_export": python_ok, "pptx_export": False, "html_visual_check": False,
+            "pptx_renderer": None, "skipped": ["pptx", "chromium", "renderer"],
+        }
+
     packages = (("pillow", "PIL.Image"), ("python-pptx", "pptx"), ("playwright", "playwright.sync_api"))
     missing = []
     for label, module in packages:
@@ -31,7 +40,7 @@ def check_environment() -> dict:
                 browser = launch_chromium(playwright, args=["--disable-dev-shm-usage"])
                 browser_version = browser.version
                 browser.close()
-        except (Error, OSError) as exc:
+        except (Error, OSError, RuntimeError) as exc:
             browser_error = str(exc).split("\n", 1)[0]
 
     renderer = None
@@ -43,7 +52,6 @@ def check_environment() -> dict:
         elif sys.platform == "darwin" and Path("/Applications/Keynote.app").exists():
             renderer = "Keynote + pdftoppm"
 
-    python_ok = sys.version_info >= (3, 10)
     return {
         "python": sys.version.split()[0], "python_path": sys.executable,
         "missing_packages": missing, "chromium_version": browser_version, "chromium_error": browser_error,
@@ -58,12 +66,13 @@ def main() -> int:
     parser.add_argument("--html-only", action="store_true", help="只检查能否构建单文件网页")
     parser.add_argument("--json", action="store_true", help="输出供工作台读取的 JSON")
     args = parser.parse_args()
-    result = check_environment()
+    result = check_environment(html_only=args.html_only)
     if args.json:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
         print(f"Python {result['python']} · {result['python_path']}")
         print(f"离线 HTML {'可构建' if result['html_export'] else '需要 Python 3.10 或更高版本'}")
+    if not args.json and not args.html_only:
         print(f"可编辑 PPTX {'可导出' if result['pptx_export'] else '当前环境缺少依赖'}")
         print(f"Chromium {result['chromium_version'] or '未成功启动'}")
         print(f"PPTX 渲染 {result['pptx_renderer'] or '未检测到可用的渲染和转图工具'}")

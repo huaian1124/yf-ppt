@@ -67,7 +67,9 @@ class BuildTests(unittest.TestCase):
         (parts / "s01.html").write_text('<main><h1>一页示例</h1></main>', encoding="utf-8")
         result = self.command("export", "--html-only")
         self.assertIn("deck_shell", result.stdout)
-        self.assertIn('data-canvas="1440x1080"', (self.deck / "dist/deck.html").read_text(encoding="utf-8"))
+        content = (self.deck / "dist/deck.html").read_text(encoding="utf-8")
+        self.assertIn('data-canvas="1440x1080"', content)
+        self.assertNotIn("yf-glass-lens", content)
         self.assertEqual(preview_data(self.deck)["ratio"], "1440x1080")
 
     def test_notes_update_invalidates_pptx_only(self) -> None:
@@ -130,7 +132,9 @@ class BuildTests(unittest.TestCase):
         status = json.loads(web_run.stdout)
         self.assertTrue(status["html_export"])
         self.assertFalse(status["pptx_export"])
-        self.assertIn("python-pptx", status["missing_packages"])
+        self.assertIn("python-pptx", json.loads(pptx_run.stdout)["missing_packages"])
+        self.assertEqual(status["missing_packages"], [])
+        self.assertEqual(status["skipped"], ["pptx", "chromium", "renderer"])
 
     def test_review_links_to_export_without_embedding_a_second_copy(self):
         entry = self.deck / "web/index.html"
@@ -172,6 +176,58 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(page.evaluate(current), 2)
                 page.keyboard.press("ArrowDown")
                 self.assertEqual(page.evaluate(current), 3)
+
+    def test_liquid_glass_refracts_local_photo_offline_and_falls_back(self):
+        try:
+            from PIL import Image, ImageDraw
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("液态玻璃测试需要 Pillow 和 Playwright。")
+        from _runtime_utils import launch_chromium
+
+        parts = self.deck / "web/slides"
+        parts.mkdir()
+        photo = Image.new("RGB", (480, 270), (230, 20, 20))
+        ImageDraw.Draw(photo).rectangle((288, 0, 480, 270), fill=(20, 20, 230))
+        photo.save(self.deck / "web/photo.png")
+        (self.deck / "yf-deck.json").write_text(
+            '{"title":"材质测试","slides":[{"title":"首页"},{"title":"玻璃"}]}', encoding="utf-8"
+        )
+        (parts / "s01.html").write_text("<h1>首页</h1>", encoding="utf-8")
+        (parts / "s02.html").write_text(
+            '<img data-yf-glass-backdrop src="photo.png" alt="">'
+            '<section id="glass" data-yf-glass="clear" '
+            'style="position:absolute;left:600px;top:300px;width:570px;height:360px">'
+            '<h2>可编辑标题</h2></section><aside data-yf-glass="tinted">摘要</aside>',
+            encoding="utf-8",
+        )
+        self.command("export", "--html-only")
+        url = (self.deck / "dist/deck.html").as_uri()
+        with sync_playwright() as playwright:
+            try:
+                browser = launch_chromium(playwright, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            except RuntimeError as error:
+                self.skipTest(str(error))
+            with browser:
+                page = browser.new_page(offline=True)
+                page.goto(url)
+                self.assertEqual(page.locator(".yf-glass-lens").count(), 0)
+                page.keyboard.press("ArrowRight")
+                lens = page.locator("#glass > canvas.yf-glass-lens")
+                lens.wait_for(state="visible", timeout=5000)
+                red, _, blue, alpha = lens.evaluate(
+                    "el => Array.from(el.getContext('2d').getImageData(el.width - 3, el.height / 2, 1, 1).data)"
+                )
+                self.assertGreater(alpha, 200)
+                self.assertGreater(red, blue, "右侧玻璃边缘应向内取到红色区域")
+                self.assertTrue(page.get_by_role("heading", name="可编辑标题").is_visible())
+                self.assertEqual(page.locator('[data-yf-glass="tinted"] canvas').count(), 0)
+
+                reduced = browser.new_page(offline=True, reduced_motion="reduce")
+                reduced.goto(f"{url}?slide=2")
+                self.assertEqual(reduced.locator(".yf-glass-lens").count(), 0)
+                self.assertEqual(reduced.locator("#glass").evaluate("el => getComputedStyle(el).backdropFilter"), "none")
+                self.assertTrue(reduced.get_by_role("heading", name="可编辑标题").is_visible())
 
 
 if __name__ == "__main__":

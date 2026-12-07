@@ -1,0 +1,56 @@
+:where([data-yf-glass="clear"], [data-yf-glass="tinted"]) {
+  --yf-glass-base: #edf4fc;
+  --yf-glass-tint: #e3eefb;
+  --yf-glass-frost: rgb(237 244 252 / 81%);
+  --yf-glass-edge: #a9bad0;
+  --yf-glass-ink: #14253b;
+  --yf-glass-opacity: .31;
+  position: relative;
+  isolation: isolate;
+  background-color: var(--yf-glass-base);
+  border: 1px solid var(--yf-glass-edge);
+  border-radius: 36px;
+  color: var(--yf-glass-ink);
+}
+.slide[data-polarity="dark"] :where([data-yf-glass="clear"], [data-yf-glass="tinted"]) {
+  --yf-glass-base: #172733;
+  --yf-glass-tint: #203344;
+  --yf-glass-frost: rgb(23 39 51 / 80%);
+  --yf-glass-edge: #577181;
+  --yf-glass-ink: #f4f9ff;
+  --yf-glass-opacity: .34;
+}
+:where([data-yf-glass="tinted"]) { background-color: var(--yf-glass-tint); }
+:where(.slide > img[data-yf-glass-backdrop]) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+}
+.yf-glass-lens {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  z-index: -1;
+  opacity: var(--yf-glass-opacity);
+  pointer-events: none;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  :where([data-yf-glass="clear"], [data-yf-glass="tinted"]) {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 52%), 0 16px 48px rgb(10 25 45 / 19%);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    :where([data-yf-glass="clear"]:not(.yf-glass-refracted)) {
+      background-color: var(--yf-glass-frost);
+      -webkit-backdrop-filter: blur(6px) saturate(1.14);
+      backdrop-filter: blur(6px) saturate(1.14);
+    }
+  }
+  .yf-glass-refracted > .yf-glass-lens { display: block; }
+}

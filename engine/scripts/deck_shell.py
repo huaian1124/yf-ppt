@@ -994,6 +994,13 @@ def assemble_deck_html(
     global_css_section = f"\n    /* === Theme Global CSS === */\n{global_css}\n" if global_css else ""
     slides_css_section = ("\n    /* === Per-Slide CSS === */\n" + "\n\n".join(per_slide_css_blocks) + "\n") if per_slide_css_blocks else ""
     sections_html = "\n".join(slide_sections)
+    glass_css = glass_js = glass_activate = ""
+    if re.search(r"\bdata-yf-glass\s*=", sections_html, re.I):
+        assets = Path(__file__).resolve().parents[2] / "assets"
+        glass_css = (assets / "liquid-glass.css").read_text(encoding="utf-8") + "\n"
+        if re.search(r"<img\b[^>]*\sdata-yf-glass-backdrop\b", sections_html, re.I):
+            glass_js = (assets / "liquid-glass.js").read_text(encoding="utf-8") + "\n"
+            glass_activate = "        enhanceGlass(active);\n"
     escaped_title = html_lib.escape(deck_title)
     escaped_bg = html_lib.escape(default_bg_hex, quote=True)
     resolved_lang = resolve_deck_lang(slides, title=deck_title, theme=theme_cfg, lang=lang)
@@ -1344,7 +1351,7 @@ def assemble_deck_html(
         display: none !important;
       }}
     }}
-{global_css_section}{slides_css_section}  </style>
+{glass_css}{global_css_section}{slides_css_section}  </style>
 </head>
 <body data-polarity="{default_polarity}" data-bg="{escaped_bg}" data-motion="{motion_preset}" data-ratio="{ratio_str}" data-canvas="{canvas_w}x{canvas_h}">
   <main class="deck-viewport">
@@ -1706,7 +1713,7 @@ def assemble_deck_html(
         return {{ type: 'fade', dur: customDur || cfg.fade, pairs: [] }};
       }}
 
-      function applySlideChrome(active, clamped) {{
+{glass_js}      function applySlideChrome(active, clamped) {{
         const bg = active.getAttribute('data-bg') || getComputedStyle(active).background || '';
         const pol = active.getAttribute('data-polarity') || 'light';
         if (bg) {{
@@ -1714,7 +1721,7 @@ def assemble_deck_html(
           document.body.style.background = bg;
         }}
         document.body.setAttribute('data-polarity', pol);
-        if (counterEl) counterEl.textContent = formatCounter(clamped);
+{glass_activate}        if (counterEl) counterEl.textContent = formatCounter(clamped);
         if (window.parent && window.parent !== window && clamped !== lastNotifiedSlideIndex) {{
           lastNotifiedSlideIndex = clamped;
           try {{

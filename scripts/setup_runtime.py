@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 import venv
 from zipfile import BadZipFile, ZipFile
@@ -48,11 +49,35 @@ def ensure_template_engine(runtime: Path) -> Path:
     return engine
 
 
+
+def install_signature(python: Path, packages: tuple[str, ...], mode: str) -> str:
+    runtime = python.parent.parent
+    pattern = "Lib/site-packages" if sys.platform == "win32" else "lib/python*/site-packages"
+    installed = sorted(path.parent.name for site in runtime.glob(pattern)
+                       for path in site.glob("*.dist-info/METADATA") if path.is_file())
+    identity = (sys.executable, sys.version_info[:3], mode, packages, repr(os.environ.get("PLAYWRIGHT_BROWSERS_PATH")),
+                installed)
+    return sha256(repr(identity).encode("utf-8")).hexdigest()
+
+
+def save_stamp(path: Path, signature: str) -> None:
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, mode="w", encoding="ascii", delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(signature)
+        staged.replace(path)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="在项目内准备 PPTX、离线网页和原模板改稿的运行环境。")
     parser.add_argument("project", type=Path, nargs="?", default=Path.cwd(), help="演示项目目录")
     parser.add_argument("--mode", choices=tuple(PACKAGES_BY_MODE), default="all",
                         help="inspect 检查旧稿，build 从网页构建新稿，all 包含原模板改稿")
+    parser.add_argument("--refresh", action="store_true", help="重新检查并安装当前模式的依赖")
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         parser.error("初始化需要 Python 3.10 或更新版本。")
@@ -61,17 +86,26 @@ def main() -> int:
     if not runtime.is_relative_to(project):
         parser.error("运行环境须留在当前项目内。")
     python = runtime / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    packages = PACKAGES_BY_MODE[args.mode]
+    stamp = runtime / ".stamp"
+    key = args.mode + (NATIVE_SHA256 if args.mode == "all" else "")
     engine = None
     try:
-        if not python.is_file():
-            venv.create(runtime, with_pip=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                        *PACKAGES_BY_MODE[args.mode]], check=True)
-        if args.mode != "inspect":
-            subprocess.run([str(python), "-m", "playwright", "install", "chromium"], check=True)
+        runtime.mkdir(parents=True, exist_ok=True)
+        cached = (not args.refresh and python.is_file() and stamp.is_file()
+                  and stamp.read_bytes() == install_signature(python, packages, key).encode("ascii"))
+        if not cached:
+            stamp.unlink(missing_ok=True)
+            if not python.is_file():
+                venv.create(runtime, with_pip=True)
+            subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", *packages], check=True)
+            if args.mode != "inspect":
+                subprocess.run([str(python), "-m", "playwright", "install", "chromium"], check=True)
         if args.mode == "all":
             engine = ensure_template_engine(runtime)
             subprocess.run([str(python), "-X", "utf8", str(engine / "scripts" / "attribution_guard.py")], check=True)
+        if not cached:
+            save_stamp(stamp, install_signature(python, packages, key))
     except (BadZipFile, OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"yf-PPT 初始化失败：{exc}\n")
     print(f"Python：{python}")

@@ -20,6 +20,25 @@
 | 2D 几何切割 | 图形切割.html | 前后页共享背景色块及锚点，使用平移或形态过渡，让同一色块跨页重组。保留稳定文字列和单一转场节奏。 |
 | 2D 建筑图纸 | Drafting Room | 用细线、分层标尺、图注和可核对数据表示结构。对关键路径用线条描绘和淡入高亮。滚轮与方向键按既定页序或展示步骤推进。 |
 
+## 液态玻璃
+
+用于照片封面、章节标题和简短指标。正文、表格和密集数据页用实底。近照突出边缘折射，短文案放在卡片内部。先按照片明暗选单页 `data-polarity`，再在缩放后核对对比度。参考 [Liquid Glass UI 的 Card 文档](https://liquidglass.onemorethink.dev/docs/card)。
+
+在新建演示的 `web/slides/sNN.html` 写入以下标记。图片路径相对 `web/index.html`。把照片作为幻灯片直属节点并放在卡片前，使用内置居中铺满样式。每页首张 `clear` 卡片折射这张静态照片。用 `tinted` 给摘要卡添加实色材质。
+
+```html
+<style>
+  .cover-card { position: absolute; left: 120px; bottom: 100px; padding: 36px 48px; }
+</style>
+<img data-yf-glass-backdrop src="../assets/media/cover.webp" alt="">
+<section class="cover-card" data-yf-glass="clear">
+  <h1>校园微气候观测</h1>
+  <p>从布点到数据复核</p>
+</section>
+```
+
+按下文构建，玻璃代码和照片随成品嵌入单文件。放映时每页按需绘制一次折射。没有标记照片、WebGL2 不可用或照片无法取样时，浏览器用 CSS 磨砂回退，缺少磨砂支持时显示实底。保留照片的居中裁切和卡片的矩形布局，转场作用于整页。系统减弱动态效果、打印和导出 PPTX 时显示静态实底，文字仍可编辑。
+
 ## 已有 HTML 模板
 
 只改内容时先复制原文件，识别每页的标题、正文和数据槽。将数据写回它实际读取的位置，例如表格单元格、图表数据源或相机之外的内容配置。保留 CSS、结构、摄像机、渲染器、光源、材质及导航事件。对照不同页码的 DOM、素材、截图和变更差异，再验证填充结果。
@@ -47,7 +66,7 @@ python -X utf8 "<技能目录>/scripts/fill_template.py" template.html content.j
 ```sh
 python "<技能目录>/scripts/doctor.py" --html-only
 python "<技能目录>/scripts/build.py" export "<项目目录>" --html-only
-python "<技能目录>/engine/scripts/verify_deck.py" --html "<项目目录>/web/index.html" --out-dir "<项目目录>/verify" --skip-pptx
+python "<技能目录>/engine/scripts/verify_deck.py" --html "<项目目录>/web/index.html" --out-dir "<项目目录>/verify" --skip-pptx --summary --crops
 ```
 
 构建可用 Python 标准库。逐页视觉验收使用 Chromium 与[本地构建环境](codex-local.md)。如另外制作 PPTX，用[原生图表、表格和备注流程](codex-local.md#数据图表表格和备注)验证对象及数据。

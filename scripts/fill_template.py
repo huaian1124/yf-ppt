@@ -6,6 +6,7 @@ from html import escape
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 
 from build import offline_html
@@ -97,8 +98,16 @@ def main() -> None:
         if not isinstance(values, dict) or any(not isinstance(value, str) for value in values.values()):
             raise ValueError("讲稿必须是槽位名到纯文本字符串的 JSON 对象。")
         source = template.read_bytes().decode("utf-8")
-        bundled = offline_html(root, template, source)
-        rendered = TemplateSlots(bundled).fill(values)
+        marker = "\ue000yf-slot\ue001"
+        while marker in source:
+            marker += "_"
+        slots = TemplateSlots(source)
+        tokens = {key: f"{marker}{i}{marker}" for i, key in enumerate(values)}
+        bundled = offline_html(root, template, slots.fill(tokens))
+        # 讲稿中的 url(...) 属于可见文字，素材扫描完成后再把它注入。
+        escaped = [escape(value, quote=False) for value in values.values()]
+        token_pattern = f"{re.escape(marker)}([0-9]+){re.escape(marker)}"
+        rendered = re.sub(token_pattern, lambda match: escaped[int(match[1])], bundled)
         out.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=out.parent, delete=False) as stream:
             staged = Path(stream.name)

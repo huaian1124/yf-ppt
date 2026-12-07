@@ -698,6 +698,7 @@ def evaluate_text_card_containment(
                     "id": str(tb.get("id") or ""),
                     "card_id": tightest["id"],
                     "text": text[:60],
+                    "bbox": [tx, ty, tx + tw, ty + th],
                     "overflow_right_px": round(max(0.0, overflow_right), 1),
                     "overflow_bottom_px": round(max(0.0, overflow_bottom), 1),
                     "is_nowrap": is_nowrap,
@@ -2947,7 +2948,7 @@ def find_prompt_file(deck_dir: Path | None, idx: int) -> Path | None:
 
 def extract_prompt_text_lines(prompt_path: Path) -> list[str]:
     txt = prompt_path.read_text(encoding="utf-8", errors="ignore")
-    m = re.search(r"【(?:逐字)?文字[^】]*】(.*?)(?:【|$)", txt, re.S)
+    m = re.search(r"【(?:逐字)?文字[^】]*】(.*?)(?:^[ \t]*【[^】\n]+】|\Z)", txt, re.S | re.M)
     block = m.group(1) if m else txt
     lines: list[str] = []
     for raw in block.splitlines():
@@ -3085,6 +3086,8 @@ def evaluate_slide_fidelity(
                 "html_ink_density": round(h_nd, 4),
                 "ink_weight_ratio": den_ratio,
                 "headline_est_font_px": est_px,
+                "bbox": [min(r_box[0], h_box[0]), min(r_box[1], h_box[1]),
+                         max(r_box[2], h_box[2]), max(r_box[3], h_box[3])],
             }
             if h_ratio < HEADLINE_HEIGHT_RATIO_MIN:
                 pct = int(round(h_ratio * 100))
@@ -3211,6 +3214,94 @@ def _infer_slide_count(spec_path: Path | None, html_path: Path | None, pptx_path
     return 4
 
 
+FIX_ANCHORS = {
+    "background-mismatch", "headline-scale", "extra-text", "expensive-svg-filter", "residual-crop-text",
+    "baked-reference-embed", "image-only-slide", "floating-bleed-cutout", "low-contrast-text",
+    "text-overflows-card", "stage-overflow", "pptx-missing-image", "broken-images", "page-errors",
+}
+
+
+def describe_issues(report: dict) -> list[dict]:
+    html = report.get("html", {})
+    slides = {entry["slide"]: entry for entry in html.get("slides", [])}
+    boxes: dict[tuple, list] = {}
+    for number, entry in slides.items():
+        for hit in entry.get("contrast_issues", []):
+            boxes.setdefault((number, "low-contrast-text"), []).append(
+                [hit["x"], hit["y"], hit["x"] + hit["w"], hit["y"] + hit["h"]]
+            )
+        for hit in entry.get("card_overflow_issues", []):
+            boxes.setdefault((number, "text-overflows-card"), []).append(hit["bbox"])
+        if bbox := entry.get("fidelity", {}).get("headline", {}).get("bbox"):
+            boxes[(number, "headline-scale")] = [bbox]
+
+    issues = []
+    sections = (
+        ("html", html.get("issues", [])),
+        ("fidelity", report["fidelity_issues"]),
+        ("pptx", report.get("pptx_audit", {}).get("issues", [])),
+    )
+    for section, messages in sections:
+        for message in messages:
+            page_match = re.match(r"^Slide\s+(\d+)\b", message)
+            number = int(page_match[1]) if page_match else None
+            label = re.search(r"\b([a-z][a-z-]+)\s+—", message) or re.match(r"^([a-z][a-z-]+):", message)
+            code = label[1] if label else f"{section}-check"
+            if not label and " broken images" in message:
+                code = "broken-images"
+            elif not label and "page errors" in message:
+                code = "page-errors"
+            elif not label and "viewport overflow" in message:
+                code = "stage-overflow"
+            pending = boxes.get((number, code))
+            anchor = code if code in FIX_ANCHORS else "general"
+            issue = {"code": code, "page": number, "section": section, "message": message,
+                     "fix_ref": f"references/repair.md#{anchor}"}
+            if pending:
+                issue["bbox"] = pending.pop(0)
+            issues.append(issue)
+    return issues
+
+
+def write_issue_crops(issues, report, refs, out_dir):
+    screenshots = {entry["slide"]: Path(entry["screenshot"])
+                   for entry in report.get("html", {}).get("slides", [])}
+    width, height = report["canvas"]["width"], report["canvas"]["height"]
+    for i, issue in enumerate(issues, 1):
+        page = issue["page"]
+        screenshot = screenshots.get(page)
+        if not screenshot or "bbox" not in issue:
+            continue
+        x0, y0, x1, y1 = issue["bbox"]
+        left, top = max(0, x0 - 24), max(0, y0 - 24)
+        right, bottom = min(width, x1 + 24), min(height, y1 + 24)
+        if right <= left or bottom <= top:
+            continue
+        reference = refs[page - 1] if 0 < page <= len(refs) else None
+        chips = []
+        for path in (reference, screenshot):
+            if path is None or not path.is_file():
+                continue
+            with Image.open(path) as source:
+                scale_x, scale_y = source.width / width, source.height / height
+                crop = source.crop((math.floor(left * scale_x), math.floor(top * scale_y),
+                                    math.ceil(right * scale_x), math.ceil(bottom * scale_y))).convert("RGB")
+                crop.thumbnail(((512 - 4) // (2 if reference else 1), 512), Image.Resampling.LANCZOS)
+                chips.append(crop)
+        if not chips:
+            continue
+        sheet = Image.new("RGB", (sum(chip.width for chip in chips) + 4 * (len(chips) - 1),
+                                  max(chip.height for chip in chips)), "#818181")
+        offset = 0
+        for chip in chips:
+            sheet.paste(chip, (offset, 0))
+            offset += chip.width + 4
+        path = out_dir / "crops" / f"s{page}-{i:03d}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(path)
+        issue["crop"] = str(path.resolve())
+
+
 def main() -> int:
     _configure_utf8_stdio()
     parser = argparse.ArgumentParser(
@@ -3228,6 +3319,8 @@ def main() -> int:
     parser.add_argument("--slides", type=str, default=None, help="Optional comma-separated 1-based slide numbers for fast incremental HTML verification (e.g. --slides 4 or --slides 2,4)")
     parser.add_argument("--no-render", action="store_true", help="Skip PPTX-to-PNG visual rendering (audit only)")
     parser.add_argument("--json", action="store_true", help="Print full JSON report to stdout")
+    parser.add_argument("--summary", action="store_true", help="输出精简 JSON，明细仍写入 audit-report.json")
+    parser.add_argument("--crops", action="store_true", help="有边界框的阻断项附局部截图")
     args = parser.parse_args()
 
     if args.spec is not None and not args.spec.is_file():
@@ -3462,11 +3555,22 @@ def main() -> int:
     report["fidelity_ok"] = len(fidelity_issues) == 0
     report["verification_ok"] = all_ok
     report["ok"] = all_ok
+    details = describe_issues(report)
+    if args.crops:
+        write_issue_crops(details, report, ref_paths, out_dir)
+    report["issue_details"] = details
     report_path = out_dir / "audit-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.summary:
+        limit = 20
+        summary = {"verification_ok": all_ok, "slide_count": slide_count,
+                   "report": str(report_path.resolve()), "issue_count": len(details), "issues": details[:limit]}
+        if len(details) > limit:
+            summary["truncated"] = len(details) - limit
+        print(json.dumps(summary, ensure_ascii=False, separators=(",", ":")))
+    elif args.json:
+        print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     else:
         print(f"verify_deck: ok={all_ok} verification_ok={all_ok} slides={slide_count} report={report_path}")
         if not all_ok:

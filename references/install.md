@@ -39,7 +39,7 @@ python -X utf8 "<技能目录>/scripts/setup_runtime.py" "<项目目录>"
 | 从 HTML 分片和素材导出新 PPTX | `--mode build` | 新稿导出依赖与 Chromium。 |
 | 改现有 PPTX 模板，或准备全部能力 | `--mode all`，也可省略 | 新稿导出依赖、Chromium 与经 SHA-256 校验的 PPT Master。 |
 
-首次运行需要访问所选模式对应的包或下载源。命令在项目内建立 `.yf-ppt-runtime`，再次以其他模式初始化同一项目会在原环境补齐依赖。随后用命令输出的 Python，旧模板路线也使用输出的模板引擎目录。Windows 对应 `Scripts/python.exe`，macOS 和 Linux 对应 `bin/python`。只交离线 HTML 时可直接用标准库构建，无需上述初始化。
+首次运行需要访问所选模式对应的包或下载源。同一项目、模式、解释器和依赖清单可以复用安装结果。手工清理浏览器缓存或需要补装组件时传 --refresh。命令在项目内建立 `.yf-ppt-runtime`，再次以其他模式初始化同一项目会在原环境补齐依赖。随后用命令输出的 Python，旧模板路线也使用输出的模板引擎目录。Windows 对应 `Scripts/python.exe`，macOS 和 Linux 对应 `bin/python`。只交离线 HTML 时可直接用标准库构建，无需上述初始化。
 
 ## 运行依赖
 

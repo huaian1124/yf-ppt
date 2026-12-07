@@ -131,5 +131,28 @@ class InspectPptxTests(unittest.TestCase):
         self.assertFalse(report["scope_check"]["passed"])
 
 
+    def test_summary_keeps_failed_scope_and_writes_full_report(self):
+        initial = Presentation()
+        initial.slides.add_slide(initial.slide_layouts[6])
+        initial.slides.add_slide(initial.slide_layouts[6])
+        baseline = self.root / "原稿.pptx"
+        initial.save(baseline)
+        initial.slides[1].notes_slide.notes_text_frame.text = "改动"
+        revised = self.root / "改稿.pptx"
+        initial.save(revised)
+        full = self.inspect(revised, baseline, allow_pages=[1], returncode=1)
+        report = self.root / "明细.json"
+        run = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPT), str(revised),
+                              "--baseline", str(baseline), "--allow-pages", "1",
+                              "--summary", "--report", str(report)],
+                             capture_output=True, encoding="utf-8", timeout=20)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        summary = json.loads(run.stdout)
+        self.assertEqual(summary["scope_check"], full["scope_check"])
+        self.assertEqual(summary["changed_pages"], [2])
+        self.assertNotIn("comparison", summary)
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8")), full)
+
+
 if __name__ == "__main__":
     unittest.main()
