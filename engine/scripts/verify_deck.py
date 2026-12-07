@@ -1945,7 +1945,9 @@ def capture_html_slides(
     }
 
 
-def render_pptx_to_pngs(pptx_path: Path, out_dir: Path) -> dict[str, Any]:
+def render_pptx_to_pngs(
+    pptx_path: Path, out_dir: Path, *, include_hidden: bool = False,
+) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("pptx-s*.png"):
         old.unlink()
@@ -1955,8 +1957,11 @@ def render_pptx_to_pngs(pptx_path: Path, out_dir: Path) -> dict[str, Any]:
     if soffice:
         with tempfile.TemporaryDirectory(prefix="pptx-pdf-") as tmp:
             tmp_dir = Path(tmp)
+            pdf_format = ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+                          if include_hidden else "pdf")
+            profile = [f"-env:UserInstallation={(tmp_dir / 'profile').as_uri()}"] if include_hidden else []
             proc = subprocess.run(
-                [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(tmp_dir), str(pptx_path)],
+                [soffice, *profile, "--headless", "--convert-to", pdf_format, "--outdir", str(tmp_dir), str(pptx_path)],
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
@@ -1972,7 +1977,7 @@ def render_pptx_to_pngs(pptx_path: Path, out_dir: Path) -> dict[str, Any]:
                     errors="replace",
                     timeout=90,
                 )
-                pages = sorted(tmp_dir.glob("slide-*.png"))
+                pages = sorted(tmp_dir.glob("slide-*.png"), key=lambda path: int(path.stem.rsplit("-", 1)[-1]))
                 if p2.returncode == 0 and pages:
                     saved = []
                     for i, src in enumerate(pages, start=1):

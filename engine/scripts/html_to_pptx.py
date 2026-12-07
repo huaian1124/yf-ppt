@@ -1742,25 +1742,26 @@ def _insert_slide_motion_node(slide: Any, node: Any, slot: str) -> None:
             sld.append(node)
 
 
-def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int) -> str:
+def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, native_morph: bool = False) -> str:
     """Inject native OOXML <p:transition> (or <mc:AlternateContent> p159:morph with fade fallback)."""
     kind = (transition_kind or "none").strip().lower()
     if kind == "none" or dur_ms <= 0:
         return "none"
-    dur = max(150, min(2000, int(dur_ms)))
-    spd = "fast" if dur <= 500 else ("med" if dur <= 1050 else "slow")
+    dur = int(dur_ms) if native_morph else max(150, min(2000, int(dur_ms)))
+    spd = "slow" if native_morph or dur > 1050 else ("fast" if dur <= 500 else "med")
 
     if kind == "morph":
+        fallback = 'spd="slow"' if native_morph else 'spd="fast" p14:dur="360"'
         xml = (
             f'<mc:AlternateContent xmlns:mc="{_NS_MC}" xmlns:p="{_NS_P}" '
-            f'xmlns:p14="{_NS_P14}" xmlns:p159="{_NS_P159}">'
-            f'<mc:Choice Requires="p159">'
+            f'xmlns:p14="{_NS_P14}">'
+            f'<mc:Choice xmlns:p159="{_NS_P159}" Requires="p159">'
             f'<p:transition spd="{spd}" p14:dur="{dur}">'
             f'<p159:morph option="byObject"/>'
             f"</p:transition>"
             f"</mc:Choice>"
             f"<mc:Fallback>"
-            f'<p:transition spd="fast" p14:dur="360"><p:fade/></p:transition>'
+            f'<p:transition {fallback}><p:fade/></p:transition>'
             f"</mc:Fallback>"
             f"</mc:AlternateContent>"
         )
@@ -1790,6 +1791,8 @@ def _build_entrance_effect_xml(
     delay_ms: int,
     dur_ms: int,
     next_id: Any,
+    *,
+    native_morph: bool = False,
 ) -> str:
     """Build a valid OOXML <p:par> entrance node for a single shape spid."""
     kind = (anim_kind or "float-up").strip().lower()
@@ -1837,15 +1840,25 @@ def _build_entrance_effect_xml(
         )
         extra_xml = ""
         if kind == "float-up":
+            offset, decel = ("0.03", "100000") if native_morph else ("0.024", "80000")
+            if native_morph:
+                extra_xml = (
+                    f'<p:anim calcmode="lin" valueType="num">'
+                    f'<p:cBhvr><p:cTn id="{next_id()}" dur="{dur}" fill="hold"/>'
+                    f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+                    f'<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst></p:cBhvr>'
+                    f'<p:tavLst><p:tav tm="0"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
+                    f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav></p:tavLst></p:anim>'
+                )
             id_move = next_id()
-            extra_xml = (
+            extra_xml += (
                 f'<p:anim calcmode="lin" valueType="num">'
-                f'<p:cBhvr><p:cTn id="{id_move}" dur="{dur}" decel="80000" fill="hold"/>'
+                f'<p:cBhvr><p:cTn id="{id_move}" dur="{dur}" decel="{decel}" fill="hold"/>'
                 f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
                 f"<p:attrNameLst><p:attrName>ppt_y</p:attrName></p:attrNameLst>"
                 f"</p:cBhvr>"
                 f"<p:tavLst>"
-                f'<p:tav tm="0"><p:val><p:strVal val="#ppt_y+0.024"/></p:val></p:tav>'
+                f'<p:tav tm="0"><p:val><p:strVal val="#ppt_y+{offset}"/></p:val></p:tav>'
                 f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_y"/></p:val></p:tav>'
                 f"</p:tavLst>"
                 f"</p:anim>"
@@ -1886,9 +1899,12 @@ def _build_entrance_effect_xml(
     )
 
 
-def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_cfg: dict[str, int]) -> int:
+def _apply_slide_timing(
+    slide: Any, anim_entries: list[dict[str, Any]], preset_cfg: dict[str, int], *,
+    native_morph: bool = False, fade_out_spid: int | None = None,
+) -> int:
     """Inject native OOXML <p:timing> for auto-staggered and optional click-step entrance builds."""
-    if not anim_entries or preset_cfg.get("enter", 0) <= 0:
+    if preset_cfg.get("enter", 0) <= 0:
         return 0
 
     dedup: list[dict[str, Any]] = []
@@ -1899,7 +1915,7 @@ def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_c
             continue
         seen_spids.add(spid)
         dedup.append(ent)
-    if not dedup:
+    if not dedup and fade_out_spid is None:
         return 0
 
     auto_items = [e for e in dedup if e.get("trigger") != "click"]
@@ -1915,7 +1931,7 @@ def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_c
     default_dur = preset_cfg["enter"]
     stagger_ms = preset_cfg["stagger"]
 
-    if auto_items:
+    if auto_items or fade_out_spid is not None:
         auto_sorted = sorted(auto_items, key=lambda e: (int(e.get("order") or 1), int(e.get("seq") or 0)))
         id_grp_outer = _next_id()
         id_grp_inner = _next_id()
@@ -1934,7 +1950,18 @@ def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_c
                     delay_ms=delay,
                     dur_ms=dur,
                     next_id=_next_id,
+                    native_morph=native_morph,
                 )
+            )
+        if fade_out_spid is not None:
+            children_xml.append(
+                f'<p:par><p:cTn id="{_next_id()}" presetID="10" presetClass="exit" '
+                f'presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect">'
+                f'<p:stCondLst><p:cond delay="600"/></p:stCondLst><p:childTnLst>'
+                f'<p:animEffect transition="out" filter="fade"><p:cBhvr>'
+                f'<p:cTn id="{_next_id()}" dur="600" fill="hold"/>'
+                f'<p:tgtEl><p:spTgt spid="{fade_out_spid}"/></p:tgtEl>'
+                f'</p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>'
             )
         seq_groups_xml.append(
             f"<p:par>"
@@ -1972,6 +1999,7 @@ def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_c
                         delay_ms=delay,
                         dur_ms=dur,
                         next_id=_next_id,
+                        native_morph=native_morph,
                     )
                 )
             seq_groups_xml.append(
@@ -1991,15 +2019,19 @@ def _apply_slide_timing(slide: Any, anim_entries: list[dict[str, Any]], preset_c
     sp_tree = slide._element.find(f".//{{{_NS_P}}}cSld/{{{_NS_P}}}spTree")
     if sp_tree is not None:
         for sp_el in sp_tree.findall(f".//{{{_NS_P}}}sp"):
-            if sp_el.find(f"{{{_NS_P}}}txBody") is None:
+            text_body = sp_el.find(f"{{{_NS_P}}}txBody")
+            if text_body is None or (native_morph and not any(
+                (text.text or "").strip() for text in text_body.iter(qn("a:t"))
+            )):
                 continue
             c_nv_pr = sp_el.find(f"{{{_NS_P}}}nvSpPr/{{{_NS_P}}}cNvPr")
             if c_nv_pr is not None and (c_nv_pr.get("id") or "").isdigit():
                 text_sp_ids.add(int(c_nv_pr.get("id")))
 
     bld_spids = [int(e["spid"]) for e in dedup if int(e["spid"]) in text_sp_ids]
+    anim_bg = ' animBg="1"' if native_morph else ""
     bld_lst_xml = (
-        f"<p:bldLst>{''.join(f'<p:bldP spid=\"{sid}\" grpId=\"0\"/>' for sid in bld_spids)}</p:bldLst>"
+        f"<p:bldLst>{''.join(f'<p:bldP spid=\"{sid}\" grpId=\"0\"{anim_bg}/>' for sid in bld_spids)}</p:bldLst>"
         if bld_spids
         else ""
     )

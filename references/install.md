@@ -36,6 +36,7 @@ python -X utf8 "<技能目录>/scripts/setup_runtime.py" "<项目目录>"
 | 任务 | 初始化选项 | 安装内容 |
 | --- | --- | --- |
 | 只读检查 PPTX、限制改稿范围 | `--mode inspect` | `python-pptx` 及其依赖。 |
+| 给现有 PPTX 重做原生平滑动效 | `--mode morph` | `python-pptx`、Pillow、NumPy。 |
 | 从 HTML 分片和素材导出新 PPTX | `--mode build` | 新稿导出依赖与 Chromium。 |
 | 改现有 PPTX 模板，或准备全部能力 | `--mode all`，也可省略 | 新稿导出依赖、Chromium 与经 SHA-256 校验的 PPT Master。 |
 

@@ -1,15 +1,16 @@
 ---
 name: yf-ppt
-description: 制作离线动态 HTML、填充演示模板和生成原生可编辑 PPTX。支持旧稿保真改写、对象检查与改动页核验。
+description: 制作离线动态 HTML、填充模板和生成可编辑 PPTX。支持旧稿保真、原生 Morph 平滑改版、对象检查与改动页核验。
 license: MIT
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # yf-PPT
 
 - 新做动态演示、网页放映或填 HTML 模板，交单文件离线 HTML。按场景选风格，再用[网页与模板流程](references/web-slides.md)。
 - 新建或整稿翻新可编辑 PPTX，用[设计、还原与导出](references/create-deck.md)。动态稿另交 PPTX 时保留原生对象、页序和数据，说明动效降级。
+- 既有 PPTX 要做丝滑翻页、跨页元素连动、发布会式 Morph 或重做零碎动画，用[原生平滑改版](references/morph-dynamic.md)。先诊断再另存成品。单纯改字、换色、静态排版或导出视频按各自路线处理。
 - 保留旧 PPTX 母版、版式、对象或只改指定页，用[原生改稿](references/native-pptx.md)。只检查对象和改动范围用[结构验收](references/native-pptx.md#只读结构验收)。
 
 | 场景 | 网页风格 |

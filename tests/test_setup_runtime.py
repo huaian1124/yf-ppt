@@ -11,7 +11,8 @@ from scripts import setup_runtime
 
 class SetupRuntimeTests(unittest.TestCase):
     def test_modes_only_prepare_the_components_the_workflow_uses(self) -> None:
-        for mode, browser, templates in (("inspect", False, False), ("build", True, False), (None, True, True)):
+        for mode, browser, templates in (("inspect", False, False), ("morph", False, False),
+                                         ("build", True, False), (None, True, True)):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 args = ["setup_runtime.py", folder] + (["--mode", mode] if mode else [])
                 with (patch.object(sys, "argv", args), patch.object(setup_runtime.venv, "create"),
@@ -25,8 +26,10 @@ class SetupRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(commands), 1 + browser + templates)
                 self.assertEqual(any("playwright" in cmd and "chromium" in cmd for cmd in commands), browser)
                 self.assertEqual(engine.call_count, int(templates))
-                if not browser:
+                if mode == "inspect":
                     self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2"])
+                if mode == "morph":
+                    self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2", "Pillow>=10,<14", "numpy>=1.26,<3"])
                 if browser:
                     self.assertIn("XlsxWriter>=3,<4", commands[0])
 
