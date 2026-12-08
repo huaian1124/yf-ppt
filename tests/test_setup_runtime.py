@@ -12,6 +12,7 @@ from scripts import setup_runtime
 class SetupRuntimeTests(unittest.TestCase):
     def test_modes_only_prepare_the_components_the_workflow_uses(self) -> None:
         for mode, browser, templates in (("inspect", False, False), ("morph", False, False),
+                                         ("cinematic", False, False),
                                          ("build", True, False), (None, True, True)):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 args = ["setup_runtime.py", folder] + (["--mode", mode] if mode else [])
@@ -30,6 +31,9 @@ class SetupRuntimeTests(unittest.TestCase):
                     self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2"])
                 if mode == "morph":
                     self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2", "Pillow>=10,<14", "numpy>=1.26,<3"])
+                if mode == "cinematic":
+                    self.assertIn("PyMuPDF>=1.24.4,<2", commands[0])
+                    self.assertIn("opencv-python-headless>=4.8,<5", commands[0])
                 if browser:
                     self.assertIn("XlsxWriter>=3,<4", commands[0])
 

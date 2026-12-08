@@ -18,10 +18,11 @@ NATIVE_URL = f"https://github.com/hugohe3/ppt-master/releases/download/v{NATIVE_
 NATIVE_SHA256 = "b93c5ef3a52ae1f0d1412aa9b85aae6706b769ed3e8cf5b1682dec1cbbf2860f"
 INSPECT_PACKAGES = ("python-pptx>=1.0,<2",)
 MORPH_PACKAGES = (*INSPECT_PACKAGES, "Pillow>=10,<14", "numpy>=1.26,<3")
+CINEMATIC_PACKAGES = (*MORPH_PACKAGES, "scipy>=1.11,<2", "opencv-python-headless>=4.8,<5", "PyMuPDF>=1.24.4,<2")
 BUILD_PACKAGES = (*INSPECT_PACKAGES, "Pillow>=10,<14", "playwright>=1.50,<2", "XlsxWriter>=3,<4")
 TEMPLATE_PACKAGES = ("PyYAML>=6,<7", "skia-pathops>=0.9.2,<1", "uharfbuzz>=0.50,<1")
 PACKAGES_BY_MODE = {
-    "inspect": INSPECT_PACKAGES, "morph": MORPH_PACKAGES, "build": BUILD_PACKAGES,
+    "inspect": INSPECT_PACKAGES, "morph": MORPH_PACKAGES, "cinematic": CINEMATIC_PACKAGES, "build": BUILD_PACKAGES,
     "all": BUILD_PACKAGES + TEMPLATE_PACKAGES + ("numpy>=1.26,<3",),
 }
 
@@ -80,7 +81,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="在项目内准备 PPTX、离线网页和原模板改稿的运行环境。")
     parser.add_argument("project", type=Path, nargs="?", default=Path.cwd(), help="演示项目目录")
     parser.add_argument("--mode", choices=tuple(PACKAGES_BY_MODE), default="all",
-                        help="inspect 检查旧稿，morph 改原生动效，build 从网页构建，all 准备全部能力")
+                        help="inspect 检查旧稿，morph 改平滑动效，cinematic 做电影级改版，build 从网页构建，all 准备模板引擎")
     parser.add_argument("--refresh", action="store_true", help="重新检查并安装当前模式的依赖")
     args = parser.parse_args()
     if sys.version_info < (3, 10):

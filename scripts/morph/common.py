@@ -13,6 +13,7 @@ from lxml import etree
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
@@ -112,7 +113,8 @@ def rels(parts, owner):
 def referenced_ids(root):
     prefixes = ("{" + NS["r"] + "}", "{http://purl.oclc.org/ooxml/officeDocument/relationships}")
     return {value for node in root.iter() for key, value in node.attrib.items()
-            if key.startswith(prefixes) or key == "{urn:schemas-microsoft-com:office:office}relid"}
+            if (key.startswith(prefixes) or key == "{urn:schemas-microsoft-com:office:office}relid")
+            and not (value == "" and node.tag == tag("a:hlinkClick") and node.get("action"))}
 
 
 @dataclass
@@ -129,6 +131,48 @@ class Slide:
     @property
     def tree(self):
         return self.root.find("p:cSld/p:spTree", NS)
+
+
+def reset_motion(slide):
+    namespaces = dict(slide.root.nsmap)
+    for key in ("mc", "p14"):
+        if key in namespaces and namespaces[key] != NS[key]:
+            raise ValueError(f"第 {slide.number} 页的 {key} 命名空间前缀冲突。")
+        namespaces[key] = NS[key]
+    root = etree.Element(slide.root.tag, nsmap=namespaces)
+    root.attrib.update(slide.root.attrib)
+    ignorable = root.get(tag("mc:Ignorable"), "").split()
+    if "p14" not in ignorable:
+        root.set(tag("mc:Ignorable"), " ".join([*ignorable, "p14"]))
+    root.extend(list(slide.root))
+    motion = {tag("p:transition"), tag("p:timing")}
+    for node in list(root):
+        if node.tag in motion:
+            root.remove(node)
+        elif node.tag == tag("mc:AlternateContent"):
+            changed = False
+            for branch in node:
+                for item in list(branch):
+                    if item.tag in motion:
+                        branch.remove(item)
+                        changed = True
+            if changed and all(len(branch) == 0 for branch in node):
+                root.remove(node)
+    slide.root = root
+
+
+def set_background(slide, rid):
+    content = slide.root.find("p:cSld", NS)
+    previous = content.find("p:bg", NS)
+    if previous is not None:
+        content.remove(previous)
+    bg = etree.Element(tag("p:bg"))
+    props = child(bg, "p:bgPr")
+    fill = child(props, "a:blipFill")
+    child(fill, "a:blip").set(tag("r:embed"), rid)
+    child(child(fill, "a:stretch"), "a:fillRect")
+    child(props, "a:effectLst")
+    content.insert(0, bg)
 
 
 def slides_in_order(parts):

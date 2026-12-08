@@ -14,7 +14,8 @@ from lxml import etree
 
 from common import (
     ENGINE, NS, box, child, emit, is_full_canvas, json_in, protect_output, read_package, relationships_part, rels,
-    shape_meta, shape_name, shape_transform, shapes, slides_in_order, tag, write_package, xml_bytes,
+    reset_motion, set_background, shape_meta, shape_name, shape_transform, shapes, slides_in_order, tag,
+    write_package, xml_bytes,
 )
 from native_shapes import (
     ANCHOR_CARD, ANCHOR_LINE, ANCHOR_PAGE, ANCHOR_PILL, ANCHOR_PROGRESS, ANCHOR_RING, ANCHOR_RULE,
@@ -33,34 +34,6 @@ def page_value(mapping, number, default=None):
 
 def page_map(mapping, number):
     return {**mapping.get("default", {}), **mapping.get(str(number), {})}
-
-
-def reset_motion(slide):
-    namespaces = dict(slide.root.nsmap)
-    for key in ("mc", "p14"):
-        if key in namespaces and namespaces[key] != NS[key]:
-            raise ValueError(f"第 {slide.number} 页的 {key} 命名空间前缀冲突。")
-        namespaces[key] = NS[key]
-    root = etree.Element(slide.root.tag, nsmap=namespaces)
-    root.attrib.update(slide.root.attrib)
-    ignorable = root.get(tag("mc:Ignorable"), "").split()
-    if "p14" not in ignorable:
-        root.set(tag("mc:Ignorable"), " ".join([*ignorable, "p14"]))
-    root.extend(list(slide.root))
-    motion = {tag("p:transition"), tag("p:timing")}
-    for node in list(root):
-        if node.tag in motion:
-            root.remove(node)
-        elif node.tag == tag("mc:AlternateContent"):
-            changed = False
-            for branch in node:
-                for item in list(branch):
-                    if item.tag in motion:
-                        branch.remove(item)
-                        changed = True
-            if changed and all(len(branch) == 0 for branch in node):
-                root.remove(node)
-    slide.root = root
 
 
 def footer_anchors(slide, group_ref):
@@ -134,20 +107,6 @@ def bind_anchors(slide, config):
         child(geom, "a:avLst")
         shape.find("p:nvSpPr/p:cNvSpPr", NS).attrib.pop("txBox", None)
     return bindings
-
-
-def set_background(slide, rid):
-    content = slide.root.find("p:cSld", NS)
-    previous = content.find("p:bg", NS)
-    if previous is not None:
-        content.remove(previous)
-    bg = etree.Element(tag("p:bg"))
-    props = child(bg, "p:bgPr")
-    fill = child(props, "a:blipFill")
-    child(fill, "a:blip").set(tag("r:embed"), rid)
-    child(child(fill, "a:stretch"), "a:fillRect")
-    child(props, "a:effectLst")
-    content.insert(0, bg)
 
 
 def apply_assets(slide, config, base, link, canvas):

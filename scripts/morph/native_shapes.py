@@ -168,6 +168,10 @@ class Media:
             image.verify()
         if not ext:
             raise ValueError("替换素材须为 PNG 或 JPEG。")
+        rid = self.link_asset(owner, relationships, data, ext, f"image/{ext}", NS["r"] + "/image")
+        return rid, size
+
+    def link_asset(self, owner, relationships, data, ext, mime, rel_type):
         digest = sha256(data).digest()
         name = self.assets.get(digest)
         if name is None:
@@ -175,21 +179,21 @@ class Media:
             self.parts[name] = data
             self.assets[digest] = name
             if not any(node.get("Extension", "").lower() == ext for node in self.types):
-                self.types.insert(0, etree.Element(tag("ct:Default"), Extension=ext, ContentType=f"image/{ext}"))
+                self.types.insert(0, etree.Element(tag("ct:Default"), Extension=ext, ContentType=mime))
         for rel in relationships:
-            if rel.get("Type", "").endswith("/image"):
+            if rel.get("Type") == rel_type:
                 try:
                     target = internal_target(owner, rel, self.parts)
                 except ValueError:
                     continue
                 if target == name:
-                    return rel.attrib["Id"], size
+                    return rel.attrib["Id"]
         current = [int(rel.attrib["Id"][3:]) for rel in relationships
                    if re.fullmatch(r"rId[0-9]+", rel.get("Id", ""))]
         rid = f"rId{max(current, default=0) + 1}"
         child(relationships, "rel:Relationship",
-              Id=rid, Type=NS["r"] + "/image", Target=posixpath.relpath(name, posixpath.dirname(owner)))
-        return rid, size
+              Id=rid, Type=rel_type, Target=posixpath.relpath(name, posixpath.dirname(owner)))
+        return rid
 
     def clean(self):
         used_media = set()

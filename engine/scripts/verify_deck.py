@@ -1946,7 +1946,7 @@ def capture_html_slides(
 
 
 def render_pptx_to_pngs(
-    pptx_path: Path, out_dir: Path, *, include_hidden: bool = False,
+    pptx_path: Path, out_dir: Path, *, include_hidden: bool = False, use_mupdf: bool = False,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("pptx-s*.png"):
@@ -1968,6 +1968,22 @@ def render_pptx_to_pngs(
                 timeout=90,
             )
             pdfs = list(tmp_dir.glob("*.pdf"))
+            if proc.returncode == 0 and pdfs and use_mupdf:
+                import pymupdf
+                from PIL import Image
+
+                saved = []
+                with pymupdf.open(pdfs[0]) as document:
+                    for i, page in enumerate(document, 1):
+                        matrix = pymupdf.Matrix(1920 / page.rect.width, 1080 / page.rect.height)
+                        raster = page.get_pixmap(matrix=matrix, alpha=False, annots=False)
+                        image = Image.frombytes("RGB", (raster.width, raster.height), raster.samples)
+                        if image.size != (1920, 1080):
+                            image = image.resize((1920, 1080), Image.Resampling.LANCZOS)
+                        dst = out_dir / f"pptx-s{i}.png"
+                        image.save(dst)
+                        saved.append(str(dst))
+                return {"renderer": "libreoffice+pymupdf", "ok": bool(saved), "images": saved}
             if proc.returncode == 0 and pdfs and pdftoppm:
                 prefix = tmp_dir / "slide"
                 p2 = subprocess.run(
@@ -1994,7 +2010,7 @@ def render_pptx_to_pngs(
 
     # macOS Keynote PDF export + pdftoppm fallback (avoids qlmanage PDF-in-<img> broken shapes)
     keynote_app = Path("/Applications/Keynote.app")
-    if sys.platform == "darwin" and keynote_app.exists() and pdftoppm:
+    if not use_mupdf and sys.platform == "darwin" and keynote_app.exists() and pdftoppm:
         import fcntl
         import time as _time
 
