@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,7 +34,7 @@ def series(root):
                    for node in root.iter(tag("c:ser")))
 
 
-def inspect_movie(parts, slide, ffprobe, ffmpeg):
+def inspect_movie(parts, slide, ffprobe, ffmpeg, verified_media=None):
     pic = select_shape(slide, VIDEO_NAME)
     spid = shape_meta(pic).get("id")
     media = slide.root.find(".//p:video/p:cMediaNode", NS)
@@ -58,6 +59,9 @@ def inspect_movie(parts, slide, ffprobe, ffmpeg):
             or video_rel.get("Type") != NS["r"] + "/video" or embed_rel.get("Type") != MEDIA_TYPE
             or poster_rel.get("Type") != NS["r"] + "/image"):
         raise ValueError(f"第 {slide.number} 页的内嵌视频与首帧关系不正确。")
+    media_pair = clip, png
+    if verified_media is not None and media_pair in verified_media:
+        return deepcopy(verified_media[media_pair])
     with TemporaryDirectory(prefix="yf-ppt-media-") as tmp:
         clip_path, frame_path = Path(tmp) / "clip.mp4", Path(tmp) / "frame.png"
         clip_path.write_bytes(parts[clip])
@@ -68,7 +72,10 @@ def inspect_movie(parts, slide, ffprobe, ffmpeg):
                 frame.convert("RGB"), decoded.convert("RGB")
             ).getbbox() is not None:
                 raise ValueError(f"第 {slide.number} 页的 1080p Poster 与内嵌视频首帧不一致。")
-    return {**video_report, "poster_px": list(POSTER), "poster_matches_first_frame": True}
+    result = {**video_report, "poster_px": list(POSTER), "poster_matches_first_frame": True}
+    if verified_media is not None:
+        verified_media[media_pair] = deepcopy(result)
+    return result
 
 
 def verify_deck(source_parts, output_parts, output, plan, ffprobe, ffmpeg):
@@ -104,6 +111,7 @@ def verify_deck(source_parts, output_parts, output, plan, ffprobe, ffmpeg):
 
     reopened = Presentation(output)
     pages = {}
+    verified_media = {}
     for slide in slides:
         entry = plan.get(slide.number)
         if entry is None:
@@ -149,7 +157,7 @@ def verify_deck(source_parts, output_parts, output, plan, ffprobe, ffmpeg):
             errors.append(f"第 {slide.number} 页的入场组数量或缓动参数不正确。")
         receipt["entrance_groups"] = len(groups)
         if entry.get("video"):
-            receipt["video"] = inspect_movie(output_parts, slide, ffprobe, ffmpeg)
+            receipt["video"] = inspect_movie(output_parts, slide, ffprobe, ffmpeg, verified_media)
         for selector in entry.get("tables", []):
             table = select_shape(slide, selector).find(".//a:tbl", NS)
             if table.find("a:tblPr/a:tableStyleId", NS) is not None or any(
