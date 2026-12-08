@@ -13,13 +13,15 @@ from tempfile import TemporaryDirectory
 sys.path.append(str(Path(__file__).resolve().parents[1] / "morph"))
 from common import emit, protect_output
 
-SIZE = (1280, 720)
+DEFAULT_PRESET = "720p60"
+PRESETS = {
+    DEFAULT_PRESET: ((1280, 720), 60, 40, 2000),
+    "1080p120": ((1920, 1080), 120, 51, 3000),
+}
 POSTER = (1920, 1080)
 MAX_BYTES = 1500000
-MAX_RATE = 2000000
 ENCODER = ("-c:v", "libx264", "-preset", "medium", "-tune", "fastdecode",
-           "-profile:v", "main", "-level:v", "4.0", "-pix_fmt", "yuv420p", "-crf", "23",
-           "-maxrate", "2000k", "-bufsize", "4000k", "-g", "30", "-bf", "0",
+           "-profile:v", "main", "-pix_fmt", "yuv420p", "-crf", "23", "-bf", "0",
            "-weightp", "1", "-x264-params", "vbv-init=0.1",
            "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
            "-movflags", "+faststart", "-an")
@@ -71,20 +73,24 @@ def inspect_video(path, ffprobe):
     if len(streams) != 1 or streams[0].get("codec_type") != "video":
         raise ValueError("背景视频须只有一条视频流。")
     stream = streams[0]
+    size = (stream.get("width"), stream.get("height"))
+    preset = next((name for name, settings in PRESETS.items() if settings[0] == size), None)
+    if preset is None:
+        raise ValueError(f"不支持 {size[0]}×{size[1]} 背景视频，可用档位为 {', '.join(PRESETS)}。")
+    _, fps, level, max_kbps = PRESETS[preset]
     rate = int(stream.get("bit_rate") or report["format"].get("bit_rate") or 0)
-    required = {"codec_name": "h264", "profile": "Main", "level": 40, "pix_fmt": "yuv420p",
-                "width": SIZE[0], "height": SIZE[1], "has_b_frames": 0}
+    required = {"codec_name": "h264", "profile": "Main", "level": level, "pix_fmt": "yuv420p", "has_b_frames": 0}
     wrong = [field for field, value in required.items() if stream.get(field) != value]
-    if (Fraction(stream["avg_frame_rate"]) != 60 or Fraction(stream["r_frame_rate"]) != 60):
+    if Fraction(stream["avg_frame_rate"]) != fps or Fraction(stream["r_frame_rate"]) != fps:
         wrong.append("fps")
-    if not 0 < rate <= MAX_RATE:
+    if not 0 < rate <= max_kbps * 1000:
         wrong.append("bit_rate")
     if "mp4" not in report["format"]["format_name"].split(",") or not faststart(path.read_bytes()):
         wrong.append("mp4_faststart")
     if wrong:
-        raise ValueError(f"视频编码不符合限码率配置：{', '.join(wrong)}")
-    return {"bytes": length, "video_bit_rate": rate, "fps": 60, "size": list(SIZE),
-            "profile": "Main", "level": 40, "b_frames": 0, "audio_streams": 0, "faststart": True}
+        raise ValueError(f"视频不符合 {preset} 编码要求（{', '.join(wrong)}）。请用 video.py 重新转码。")
+    return {"preset": preset, "bytes": length, "video_bit_rate": rate, "fps": fps, "size": list(size),
+            "profile": "Main", "level": level, "b_frames": 0, "audio_streams": 0, "faststart": True}
 
 
 def first_frame(clip, frame, ffmpeg):
@@ -92,7 +98,7 @@ def first_frame(clip, frame, ffmpeg):
             "scale=1920:1080:flags=lanczos", frame)
 
 
-def prepare(source, out, poster, ffmpeg, ffprobe, raw=False):
+def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET):
     if source != "-" and not Path(source).is_file():
         raise ValueError("源视频须为本地文件。")
     if source == "-" and not raw:
@@ -102,14 +108,17 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False):
     protect_output(poster, input_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     poster.parent.mkdir(parents=True, exist_ok=True)
-    raw_flags = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1280x720", "-r", "60"] if raw else []
+    (width, height), fps, level, max_kbps = PRESETS[preset]
+    raw_flags = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps)] if raw else []
+    format_flags = ("-level:v", f"{level // 10}.{level % 10}", "-maxrate", f"{max_kbps}k",
+                    "-bufsize", f"{2 * max_kbps}k", "-g", str(fps // 2))
     with TemporaryDirectory(dir=out.parent, prefix=".yf-video-") as scratch:
         scratch = Path(scratch)
         clip, frame = scratch / "video.mp4", scratch / "poster.png"
-        filters = ("fps=60,scale=1280:720:force_original_aspect_ratio=increase:out_range=tv:"
-                   "out_color_matrix=bt709,crop=1280:720,setsar=1")
+        filters = (f"fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:out_range=tv:"
+                   f"out_color_matrix=bt709,crop={width}:{height},setsar=1")
         command(ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-map", "0:v:0",
-                "-vf", filters, *ENCODER, clip)
+                "-vf", filters, *ENCODER, *format_flags, clip)
         receipt = inspect_video(clip, ffprobe)
         first_frame(clip, frame, ffmpeg)
         shutil.copyfile(frame, poster)
@@ -124,12 +133,14 @@ def main():
     parser.add_argument("--poster", type=Path, required=True)
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
-    parser.add_argument("--raw", action="store_true", help="输入为 RGB24 1280×720 60fps 原始帧")
+    parser.add_argument("--preset", choices=PRESETS, default=DEFAULT_PRESET,
+                        help="视频档位，默认 720p60")
+    parser.add_argument("--raw", action="store_true", help="输入为所选档位对应尺寸及帧率的 RGB24 原始帧")
     args = parser.parse_args()
     try:
         encoder = binary("ffmpeg", args.ffmpeg)
         probe = binary("ffprobe", args.ffprobe, encoder)
-        emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw))
+        emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset))
     except (OSError, KeyError, ValueError, ZeroDivisionError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"无法准备视频：{exc}\n")
 

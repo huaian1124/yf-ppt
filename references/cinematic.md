@@ -17,11 +17,18 @@
 python -X utf8 "<skill>/scripts/cinematic/assets.py" cutout --in 硬件暗底.png --out 主体.png
 python -X utf8 "<skill>/scripts/cinematic/assets.py" glass --size 1680x880 --number 02 --out 镂空卡预览.png
 python -X utf8 "<skill>/scripts/cinematic/video.py" --in 暗调源片.mp4 --out 封面.mp4 --poster 封面首帧.png
+python -X utf8 "<skill>/scripts/cinematic/video.py" --preset 1080p120 --in 高刷源片.mp4 --out 封面高刷.mp4 --poster 封面高刷首帧.png
 ```
 
+| 档位 | 内嵌分辨率与帧率 | H.264 Main 级别 | 最大平均码率 | VBV 缓冲 | GOP |
+| --- | --- | --- | --- | --- | --- |
+| `720p60`（默认） | 1280×720，60 fps | 4.0 | 2 Mbps | 4 Mb | 30 帧 |
+| `1080p120` | 1920×1080，120 fps | 5.1 | 3 Mbps | 6 Mb | 60 帧 |
+
 - 暗底抠图从四边扩张，保留内部闭合暗部，再提取外轮廓、腐蚀后最大连通体，并通过距离变换给边缘去黑边。主体贴边、与外部暗底连通或有多个分开的部件时，先整理输入暗底或提供人工修好的透明 PNG。使用蒙版合成到明暗两种底色，检查是否误抠内部和漏掉外轮廓。
-- 视频可读源片，也可用 `--in - --raw` 从标准输入读取 RGB24 1280×720 60fps 帧。脚本使用 `libx264` 与 `fastdecode`，配置 H.264 Main、Level 4.0、yuv420p、CRF 23、VBV 2000/4000 kbps、GOP 30、零 B 帧、faststart、无音轨。保留轻量加权预测令码流实际为 Main，限制初始 VBV 占用以控制短片平均码率。禁止用 OpenCV MSMF 直接编码背景。
-- 视频须实际通过 FFprobe 检查。平均视频码率不超过 2 Mbps，单段小于 1500 KB。四秒素材优先控制在约 700 KB 内，超出时降低画面运动与纹理复杂度。脚本从已编码视频解出 1920×1080 的静态首帧。
+- 视频可读源片，也可用 `--in - --raw` 从标准输入读取与所选档位尺寸、帧率一致的 RGB24 帧。两个档位均用 `libx264`、`fastdecode`、yuv420p、CRF 23、零 B 帧和 faststart，无音轨。轻量加权预测保留 Main 码流，较低的初始 VBV 占用有助于控制短片平均码率。
+- 想保留原生 120 fps 运动细节，使用原生 120 fps 或更高帧率的素材。FFmpeg 会为低帧率输入复制帧来达到设定帧率。 [FFmpeg 帧率转换](https://ffmpeg.org/ffmpeg-filters.html#fps-1)
+- FFprobe 核验码流、帧率和码率，两个档位的单段文件均须小于 1500 KB。默认档的四秒素材优先控制在约 700 KB，超出预算可缩短片长或减少画面运动与纹理。脚本从已编码视频解出 1920×1080 首帧。构建时从 MP4 实际规格识别档位，可在同一份 PPTX 中按页混用。
 
 ## 配置对象与放映
 
@@ -73,6 +80,6 @@ python -X utf8 "<skill>/scripts/cinematic/build.py" --in 原稿.pptx --config �
 
 构建前保留源包，成品换名。脚本核对文本顺序及内容、表格、图表数据、嵌入工作簿、备注、页序与隐藏状态，并回读媒体的尺寸、帧率、码率、首帧和时序。需要完整的 Office 2021 Schema 核验时，在 Windows 用 `--schema-dll` 传入 Open XML SDK 2.20.0 包内的 `lib/net46/DocumentFormat.OpenXml.dll`。 [Open XML SDK](https://www.nuget.org/packages/DocumentFormat.OpenXml/2.20.0)
 
-`--render-dir` 使用 LibreOffice 导出包含隐藏页的临时 PDF，再以 PyMuPDF 转成 1920×1080 PNG。成品保留原来 `show="0"` 的隐藏标记。交给独立视觉审查者逐页看遮挡、对齐、底层细节、视频海报、表格与图表，并记录 `PASS` 或 `FIX`。对 `FIX` 在源稿或配置中改动后重新生成并复检。交付前另外在目标 PowerPoint 的放映模式核对 Prism、Morph、自动循环和掉帧情况。报告中的 60 fps 是媒体码流帧率，静态预览用于看排版。
+`--render-dir` 使用 LibreOffice 导出包含隐藏页的临时 PDF，再以 PyMuPDF 转成 1920×1080 PNG。成品保留原来 `show="0"` 的隐藏标记。交给独立视觉审查者逐页看遮挡、对齐、底层细节、视频海报、表格与图表，并记录 `PASS` 或 `FIX`。对 `FIX` 在源稿或配置中改动后重新生成并复检。报告中的 `video.fps` 是内嵌码流帧率。交付前在目标 PowerPoint 的放映模式核对转场、循环和掉帧情况。选择高刷档需核对目标机器的 H.264 Level 5.1 解码能力与显示器刷新率。 [PowerPoint 播放兼容建议](https://support.microsoft.com/en-us/powerpoint/tips-for-improving-audio-and-video-playback-and-compatibility-in-powerpoint)
 
 转场与原生视频结构依据 [Microsoft Prism](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/79f003b6-811b-4225-a0f6-30a3b58d663d)、[Microsoft Morph](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/68d26d78-f7f5-47ab-835d-4e6c82ff39f0) 和 [python-pptx 视频对象规范](https://github.com/scanny/python-pptx/blob/master/docs/dev/analysis/shp-movie.rst)。

@@ -111,6 +111,18 @@ class CinematicTests(unittest.TestCase):
                        check=True, timeout=25)
         self.cli("video.py", "--in", input_clip, "--out", clip, "--poster", poster,
                  "--ffmpeg", ffmpeg, "--ffprobe", ffprobe)
+        high_input, high_clip, high_poster = (self.root / name for name in ("高刷源.mp4", "高刷.mp4", "高刷首帧.png"))
+        subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=1920x1080:rate=120", "-frames:v", "24", "-c:v", "libx264",
+                        "-preset", "ultrafast", str(high_input)], check=True, timeout=30)
+        high = self.cli("video.py", "--in", high_input, "--out", high_clip, "--poster", high_poster,
+                        "--preset", "1080p120", "--ffmpeg", ffmpeg, "--ffprobe", ffprobe)
+        self.assertEqual((high["preset"], high["size"], high["fps"], high["level"]),
+                         ("1080p120", [1920, 1080], 120, 51))
+        decoded = subprocess.check_output([ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0",
+                                           "-show_entries", "stream=nb_read_frames", "-of", "json", str(high_clip)],
+                                          encoding="utf-8", timeout=25)
+        self.assertEqual(json.loads(decoded)["streams"][0]["nb_read_frames"], "24")
         scene = self.root / "场景.png"
         Image.new("RGB", (320, 180), "#0F2942").save(scene)
         config = self.root / "配置.json"
@@ -121,6 +133,8 @@ class CinematicTests(unittest.TestCase):
                   "opaque_panel": "容器", "kicker": "题头"},
             "2": {**content, "tables": ["数据表"], "charts": {"双轴图": {"secondary": [1], "hide_legend": True}}},
             "3": content,
+            "4": {"chapter": "收束", "video": high_clip.name, "poster": high_poster.name,
+                  "opaque_panel": "容器", "kicker": "题头"},
         }}, ensure_ascii=False), encoding="utf-8")
         sdk = os.environ.get("YF_PPT_SCHEMA_DLL")
         schema_args = ["--schema-dll", sdk] if sdk else []
@@ -129,6 +143,9 @@ class CinematicTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["hidden_pages"], [4])
         self.assertEqual(report["text_mismatch_parts"], [])
+        self.assertEqual(report["pages"]["1"]["video"]["preset"], "720p60")
+        self.assertEqual(report["pages"]["4"]["video"]["preset"], "1080p120")
+        self.assertTrue(report["pages"]["4"]["video"]["poster_matches_first_frame"])
         with ZipFile(output) as archive:
             first, second, third = (etree.fromstring(archive.read(f"ppt/slides/slide{i}.xml")) for i in (1, 2, 3))
             self.assertEqual(first.xpath("string(.//p:cMediaNode/@mute)", namespaces=NS), "1")
