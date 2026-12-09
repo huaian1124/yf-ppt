@@ -71,6 +71,8 @@ python "<技能目录>/engine/scripts/verify_deck.py" --html "<项目目录>/web
 
 构建可用 Python 标准库。逐页视觉验收使用 Chromium 与[本地构建环境](codex-local.md)。如另外制作 PPTX，用[原生图表、表格和备注流程](codex-local.md#数据图表表格和备注)验证对象及数据。
 
+小组汇报可用[圆窗章节和双段收尾](group-report.md)规划页序。网页里的同一圆窗用同名的 `data-morph-id` 配对。收尾复用同一文字区，保持两个画面和两条短句独立可读。
+
 ## 交付检查
 
 1. 把 `dist/deck.html` 单独复制到空目录，断网用 `file://` 打开。逐页核对文字、图片、字体和图表。记录网页报错、失败的素材请求及是否依赖外部地址。

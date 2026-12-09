@@ -1,14 +1,15 @@
 ---
 name: yf-ppt
-description: 制作离线动态 HTML、填充模板和生成可编辑 PPTX。支持旧稿保真、原生 Morph、电影级镂空与最高 1080p 120fps 的内嵌视频、对象检查与改动页核验。
+description: 制作离线动态 HTML、填充模板和生成可编辑 PPTX。支持动态小组汇报、双段收尾、旧稿保真、原生 Morph、电影级镂空与最高 1080p 120fps 的内嵌视频、对象检查与改动页核验。
 license: MIT
 metadata:
-  version: "1.11.0"
+  version: "1.12.0"
 ---
 
 # yf-PPT
 
 - 新做动态演示、网页放映或填 HTML 模板，交单文件离线 HTML。按场景选风格，再用[网页与模板流程](references/web-slides.md)。
+- 新做小组汇报或答辩，需要圆窗目录、章节衔接和双段收尾，用[动态小组汇报](references/group-report.md)。可直接生成原生 PPTX。
 - 新建或整稿翻新可编辑 PPTX，用[设计、还原与导出](references/create-deck.md)。动态稿另交 PPTX 时保留原生对象、页序和数据，说明动效降级。
 - 用户明确要电影级高刷、60fps 或 120fps 视频封面、镂空章节卡或棱柱分章时，用[电影级原生改版](references/cinematic.md)。先做可编辑宽屏底稿，再套用素材、放映时序和逐页验收。
 - 既有 PPTX 要做丝滑翻页、跨页元素连动、发布会式 Morph 或重做零碎动画，用[原生平滑改版](references/morph-dynamic.md)。先诊断再另存成品。单纯改字、换色、静态排版或导出视频按各自路线处理。
