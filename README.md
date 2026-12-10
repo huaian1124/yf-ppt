@@ -11,7 +11,8 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | 做动态小组汇报，或把封底做成结论与下一步 | 生成原生分瓣圆窗、同章 Morph 和两段结尾。附原创可重生成样稿、静态版和视频封底流程。 [动态小组汇报](references/group-report.md) |
 | 给已有 PPT 做连贯的平滑翻页 | 先诊断原稿，再在新 PPTX 中重建跨页锚点和页内节奏。保留文字、图表、备注和隐藏页。 [原生 Morph 流程](references/morph-dynamic.md) |
 | 做电影级高刷的硬件展示、科研汇报或产品发布 | 用原生棱柱和 Morph 衔接章节，给内容页加真 Alpha 镂空卡，为封面封底嵌入静音循环视频。默认 720p 60 fps，可选 1080p 120 fps。 [电影级原生改版](references/cinematic.md) |
-| 做分瓣旋转、摆光揭幕或窗景对照 | 按 120 fps 逐帧生成 1920×1080 视频，嵌入前景文字可编辑的 PPTX。附原创可重生成样稿。 [三式高刷动效](references/high-motion.md) |
+| 做全稿原生动态换页 | 圆环拆分、摆光揭幕、固定窗景贯穿相邻幻灯片。放映端按原生 Morph 转动、移动和缩放对象。附无视频可编辑样稿。 [全稿原生动态换页](references/native-motion.md) |
+| 生成高刷视频素材 | 对指定图片逐帧生成 1920×1080、120 fps 的静音视频，可用于明确需要视频背景的页面。 [高刷视频素材](references/high-motion.md) |
 | 检查别人交的 PPT 是否可编辑，或确认改稿动了哪些页 | 逐页统计原生对象和内嵌图表数据。对照原稿可报告改动、增删和重排，并校验改稿是否超出约定页码。 |
 | 做浏览器里的演示 | 按讲稿选择 3D、2.5D 或轻量 2D。可为照片封面添加液态玻璃，生成可独立离线放映的 HTML。支持对已有 HTML 只替换讲稿节点。 [网页与模板工作流](references/web-slides.md) |
 
@@ -22,7 +23,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-1.13.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-1.14.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

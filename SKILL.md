@@ -1,9 +1,9 @@
 ---
 name: yf-ppt
-description: 制作离线动态 HTML、填充模板和生成可编辑 PPTX。支持动态小组汇报、双段收尾、三式 1080p 120fps 动效、旧稿保真、原生 Morph、电影级镂空与最高 1080p 120fps 的内嵌视频、对象检查与改动页核验。
+description: 制作离线动态 HTML、填充模板和生成可编辑 PPTX。支持动态小组汇报、双段收尾、全稿原生动态换页、旧稿保真、原生 Morph、电影级镂空与最高 1080p 120fps 的内嵌视频、对象检查与改动页核验。
 license: MIT
 metadata:
-  version: "1.13.0"
+  version: "1.14.0"
 ---
 
 # yf-PPT
@@ -11,8 +11,8 @@ metadata:
 - 新做动态演示、网页放映或填 HTML 模板，交单文件离线 HTML。按场景选风格，再用[网页与模板流程](references/web-slides.md)。
 - 新做小组汇报或答辩，需要圆窗目录、章节衔接和双段收尾，用[动态小组汇报](references/group-report.md)。可直接生成原生 PPTX。
 - 新建或整稿翻新可编辑 PPTX，用[设计、还原与导出](references/create-deck.md)。动态稿另交 PPTX 时保留原生对象、页序和数据，说明动效降级。
-- 要做分瓣旋转、摆光揭幕、固定窗景换图，或指定原生逐帧 1080p 120fps，用[三式高刷动效](references/high-motion.md)。
-- 用户明确要电影级高刷、60fps 或 120fps 视频封面、镂空章节卡或棱柱分章时，用[电影级原生改版](references/cinematic.md)。先做可编辑宽屏底稿，再套用素材、放映时序和逐页验收。
+- 用户要动态换页、全稿连续联动、分瓣旋转、摆光揭幕或固定窗景时，用[全稿原生动态换页](references/native-motion.md)。相邻页用同名可编辑对象联动，逐页动起来。要求原生转场时走无视频流程。
+- 用户明确要内嵌视频时，用[电影级原生改版](references/cinematic.md)和[高刷视频素材](references/high-motion.md)。单做镂空章节卡、棱柱分章时，直接使用电影级原生流程的对应对象。
 - 既有 PPTX 要做丝滑翻页、跨页元素连动、发布会式 Morph 或重做零碎动画，用[原生平滑改版](references/morph-dynamic.md)。先诊断再另存成品。单纯改字、换色、静态排版或导出视频按各自路线处理。
 - 保留旧 PPTX 母版、版式、对象或只改指定页，用[原生改稿](references/native-pptx.md)。只检查对象和改动范围用[结构验收](references/native-pptx.md#只读结构验收)。
 
