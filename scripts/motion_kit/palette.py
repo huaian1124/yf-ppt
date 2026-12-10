@@ -7,7 +7,31 @@ from pathlib import Path
 from typing import Any
 
 
-def _parse_hex(raw: str, fallback: str = "EA580C") -> tuple[int, int, int]:
+# 禁用/预警的 Tailwind 高频默认色板原值（slate / gray / orange / indigo 热门 AI 眼熟色）
+TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
+    "0F172A", "1E293B", "334155", "475569", "64748B", "94A3B8", "CBD5E1", "E2E8F0", "F1F5F9", "F8FAFC",
+    "111827", "1F2937", "374151", "4B5563", "6B7280", "9CA3AF", "D1D5DB", "E5E7EB", "F3F4F6", "F9FAFB",
+    "EA580C", "FB923C", "F97316", "C2410C", "4F46E5", "6366F1", "3B82F6",
+})
+
+# 6 套非 Tailwind 策展色板预设（全部避开 Tailwind 原值，配合 OKLCH 自动衍生十级色阶与微染中性灰）
+CURATED_PALETTES: dict[str, dict[str, str]] = {
+    "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
+    "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
+    "celadon-craft": {"polarity": "light", "bg": "#F3F5F2", "ink": "#18221D", "accent": "#1F5E51"},
+    "cobalt-press": {"polarity": "light", "bg": "#F4F3EF", "ink": "#182130", "accent": "#234B8E"},
+    "burgundy-folio": {"polarity": "light", "bg": "#F7F3EE", "ink": "#221A18", "accent": "#8F2636"},
+    "obsidian-brass": {"polarity": "dark", "bg": "#13161B", "ink": "#EDEAE4", "accent": "#C88A2E"},
+}
+
+
+def detect_tailwind_hexes(hex_values: list[str] | set[str]) -> list[str]:
+    """返回颜色集合中命中的 Tailwind 默认原值清单（大写 6 位十六进制）。"""
+    hits = {str(v or "").strip().lstrip("#").upper() for v in hex_values} & TAILWIND_BANNED_HEXES
+    return sorted(hits)
+
+
+def _parse_hex(raw: str, fallback: str = "B84A27") -> tuple[int, int, int]:
     s = (raw or "").strip().lstrip("#")
     if len(s) == 3:
         s = "".join(c * 2 for c in s)
@@ -81,7 +105,7 @@ def oklch_to_hex(L: float, C: float, h_deg: float) -> str:
 
 
 def build_aesthetic_palette(
-    accent_hex: str = "#EA580C",
+    accent_hex: str = "#B84A27",
     polarity: str = "dark",
     bg_hex: str | None = None,
 ) -> dict[str, Any]:
@@ -200,7 +224,7 @@ def palette_to_css_vars(palette: dict[str, Any]) -> str:
 
 
 def load_deck_palette(deck_dir: Path | None) -> dict[str, Any]:
-    """从项目 web/theme.json（若存在）自动推导 OKLCH 调色板与主题元数据。"""
+    """从项目 web/theme.json（若存在）自动推导 OKLCH 调色板与主题元数据（支持 palette 策展预设）。"""
     theme: dict[str, Any] = {}
     if deck_dir is not None:
         tpath = Path(deck_dir) / "web" / "theme.json"
@@ -209,10 +233,12 @@ def load_deck_palette(deck_dir: Path | None) -> dict[str, Any]:
                 theme = json.loads(tpath.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 theme = {}
-    pal = build_aesthetic_palette(
-        accent_hex=str(theme.get("accent") or "#EA580C"),
-        polarity=str(theme.get("polarity") or "dark"),
-        bg_hex=str(theme.get("bg") or "") or None,
-    )
+    preset_name = str(theme.get("palette") or "").strip().lower()
+    preset = CURATED_PALETTES.get(preset_name, {})
+    accent = str(theme.get("accent") or preset.get("accent") or "#B84A27")
+    polarity = str(theme.get("polarity") or preset.get("polarity") or "dark")
+    bg_hex = str(theme.get("bg") or preset.get("bg") or "") or None
+    pal = build_aesthetic_palette(accent_hex=accent, polarity=polarity, bg_hex=bg_hex)
     pal["font_style"] = str(theme.get("font_style") or "editorial-tech")
+    pal["preset"] = preset_name or None
     return pal

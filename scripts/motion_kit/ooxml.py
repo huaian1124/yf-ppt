@@ -258,7 +258,7 @@ def add_open_orbit_ring(
     sweep_deg: float = 250.0,
     thickness: float = 0.03,
     rot_deg: float = 0.0,
-    color_hex: str = "EA580C",
+    color_hex: str = "B84A27",
     alpha: float = 0.92,
     stroke_pt: float = 1.6,
     name: str = "!!orbit-cring",
@@ -340,7 +340,7 @@ def add_bg_dim(
     slide: Any,
     canvas: tuple[float, float],
     *,
-    color_hex: str = "0B1117",
+    color_hex: str = "151311",
     alpha: float = 0.34,
     name: str = "!!bg-dim",
     z: str | int = "behind",
@@ -370,8 +370,8 @@ def build_edge_rotor_png(
     *,
     inner_ratio: float = 0.34,
     gap_deg: float = 4.5,
-    accent_hex: str = "EA580C",
-    hub_hex: str = "0B1117",
+    accent_hex: str = "B84A27",
+    hub_hex: str = "151311",
 ) -> bytes:
     """一次性将 2–4 张高清主题图合成为 1 张抗锯齿多扇区复合透明轮盘 PNG（全稿共享 1 份媒体流，120fps 零卡顿）。"""
     hi = size * 2  # 2× 超采样抗锯齿
@@ -415,7 +415,7 @@ def build_optical_lens_png(
     *,
     shape: str = "circle",
     crop_offset: tuple[float, float] = (0.58, 0.46),
-    ring_hex: str = "EA580C",
+    ring_hex: str = "B84A27",
 ) -> bytes:
     """生成带 2× 超采样抗锯齿曲边与同图偏移折射效果的光学透镜 PNG。"""
     w, h = size
@@ -751,7 +751,7 @@ def add_folding_fan_blades(
     use_bg_fill: bool = True,
     fill_hex: str | None = None,
     fill_alpha: float = 0.85,
-    rim_hex: str | None = "CBD5E1",
+    rim_hex: str | None = "D6CFC4",
     rim_alpha: float = 0.24,
     rim_pt: float = 0.9,
     shadow: str | None = "fan-fold",
@@ -810,7 +810,7 @@ def add_folding_fan_blades(
         elif fill_hex:
             _set_solid_alpha(sh, fill_hex, fill_alpha)
         else:
-            _set_solid_alpha(sh, "1E293B", fill_alpha)
+            _set_solid_alpha(sh, "24201C", fill_alpha)
         if state_l != "folded" and rim_hex and rim_pt > 0.05:
             sh.line.color.rgb = RGBColor.from_string(rim_hex.lstrip("#"))
             sh.line.width = Pt(float(rim_pt))
@@ -960,7 +960,7 @@ def add_capsule_wave(
         elif fill_hex:
             _set_solid_alpha(sh, fill_hex, fill_alpha)
         else:
-            _set_solid_alpha(sh, "1E293B", fill_alpha)
+            _set_solid_alpha(sh, "24201C", fill_alpha)
         if stroke_hex and stroke_pt > 0.05:
             sh.line.color.rgb = RGBColor.from_string(stroke_hex.lstrip("#"))
             sh.line.width = Pt(float(stroke_pt))
@@ -982,9 +982,9 @@ def add_wheel_anchor(
     diameter: float | None = None,
     rot_deg: float = 0.0,
     use_bg_fill: bool = True,
-    hub_color: str = "0B1117",
+    hub_color: str = "151311",
     hub_ratio: float = 0.42,
-    accent_hex: str = "EA580C",
+    accent_hex: str = "B84A27",
     prefix: str = "!!wheel-",
     z: str | int = "behind",
     behind_cursor: list[int] | None = None,
@@ -1008,7 +1008,7 @@ def add_wheel_anchor(
     if use_bg_fill:
         set_use_bg_fill(outer)
     else:
-        _set_solid_alpha(outer, "1E293B", 0.78)
+        _set_solid_alpha(outer, "24201C", 0.78)
     outer.line.color.rgb = RGBColor.from_string(accent_hex.lstrip("#"))
     outer.line.width = Pt(1.8)
     set_outer_shadow(outer, "lens-soft")

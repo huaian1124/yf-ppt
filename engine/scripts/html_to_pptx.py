@@ -910,6 +910,15 @@ def add_native_textbox(
         for ln in lines
         for r in (ln.get("runs") or [])
     )
+    has_tracked_or_condensed = any(
+        float(r.get("letterSpacingPx", 0.0)) > 0.1
+        or any(
+            k in str(r.get("fontFamily", "")).lower()
+            for k in ("bahnschrift", "barlow", "din", "oswald", "condensed")
+        )
+        for ln in lines
+        for r in (ln.get("runs") or [])
+    )
 
     line_lefts = [float(ln["x"]) for ln in lines]
     line_rights = [float(ln["x"]) + float(ln["w"]) for ln in lines]
@@ -982,10 +991,12 @@ def add_native_textbox(
         has_soft_wrapped_para = False
 
     # Safe width padding so Keynote/PowerPoint/LibreOffice font metric differences
-    # (especially wider 'Arial Black' advance widths for >=800 runs) NEVER cause unintended wraps.
+    # (especially wider 'Arial Black' advance widths or condensed/tracked Latin fonts) NEVER clip trailing glyphs.
     pad_w = max(14.0, max_fs * 0.28)
     if has_heavy_run:
         pad_w = max(pad_w, raw_w * 0.12 + max_fs * 0.28)
+    if has_tracked_or_condensed and not has_soft_wrapped_para:
+        pad_w = max(pad_w, raw_w * 0.22 + max_fs * 0.65)
 
     if has_soft_wrapped_para:
         if block_w > 0.0:
@@ -1020,7 +1031,7 @@ def add_native_textbox(
             box_x = min_x
             box_w = raw_w + pad_w
 
-    if has_heavy_run or has_soft_wrapped_para:
+    if has_heavy_run or has_soft_wrapped_para or (has_tracked_or_condensed and not has_soft_wrapped_para):
         max_canvas_w = max(1.0, float(canvas_w))
         # Only clamp padding expansion against [min(0, min_x), max(canvas_w, max_x)]
         # so intentionally off-slide text preserves its exact center-x / anchor.

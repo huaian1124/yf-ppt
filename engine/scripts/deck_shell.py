@@ -890,18 +890,28 @@ def assemble_deck_html(
 
     # Re-index sequentially 1..N if needed while preserving explicit ordering
     total_slides = len(normalized_slides)
-    default_bg = str(theme_cfg.get("bg") or normalized_slides[0].get("bg") or "#FFFFFF").strip()
-    default_bg_hex = _extract_solid_hex(default_bg, "#FFFFFF")
+    preset_pal_cfg: dict[str, str] = {}
+    try:
+        _mk_root = Path(__file__).resolve().parents[2] / "scripts"
+        if str(_mk_root) not in sys.path:
+            sys.path.insert(0, str(_mk_root))
+        from motion_kit.palette import CURATED_PALETTES
+        preset_pal_cfg = CURATED_PALETTES.get(str(theme_cfg.get("palette") or "").strip().lower(), {})
+    except Exception:
+        preset_pal_cfg = {}
+
+    default_bg = str(theme_cfg.get("bg") or preset_pal_cfg.get("bg") or normalized_slides[0].get("bg") or "#F6F2EA").strip()
+    default_bg_hex = _extract_solid_hex(default_bg, "#F6F2EA")
     default_bg_image = str(theme_cfg.get("bg_image") or "").strip()
-    default_polarity = str(theme_cfg.get("polarity") or _infer_polarity(default_bg_hex)).strip().lower()
+    default_polarity = str(theme_cfg.get("polarity") or preset_pal_cfg.get("polarity") or _infer_polarity(default_bg_hex)).strip().lower()
     if default_polarity not in ("light", "dark"):
         default_polarity = _infer_polarity(default_bg_hex)
 
-    default_ink = str(theme_cfg.get("ink") or ("#1A1F1C" if default_polarity == "light" else "#F4F7FB")).strip()
+    default_ink = str(theme_cfg.get("ink") or preset_pal_cfg.get("ink") or ("#1D1916" if default_polarity == "light" else "#F3EFE7")).strip()
     default_ink_muted = str(
-        theme_cfg.get("ink_muted") or ("#5B635E" if default_polarity == "light" else "#9FB0C9")
+        theme_cfg.get("ink_muted") or ("#5C564E" if default_polarity == "light" else "#A7A096")
     ).strip()
-    default_accent = str(theme_cfg.get("accent") or "#4D6BFE").strip()
+    default_accent = str(theme_cfg.get("accent") or preset_pal_cfg.get("accent") or "#B84A27").strip()
     default_surface = str(
         theme_cfg.get("surface") or ("rgba(255, 255, 255, 0.78)" if default_polarity == "light" else "rgba(255, 255, 255, 0.06)")
     ).strip()
@@ -1044,14 +1054,14 @@ def assemble_deck_html(
       --font-num: {num_stack};
       --font-sans: {body_stack};
       --font-mono: {mono_stack};
-      /* 1.25x 舞台字号层级 Typography Tokens（1920x1080 基准） */
-      --t-micro: 17px;
-      --t-body: 21px;
-      --t-lead: 25px;
-      --t-h3: 30px;
-      --t-h2: 46px;
-      --t-h1: 68px;
-      --t-hero: 80px;
+      /* 真实投影字号 Typography Tokens（1920x1080 下 1px=0.5pt，保证 PPTX 正文 >=14pt 硬下限） */
+      --t-micro: 22px;
+      --t-body: 28px;
+      --t-lead: 32px;
+      --t-h3: 38px;
+      --t-h2: 58px;
+      --t-h1: 78px;
+      --t-hero: 108px;
       --bg: {default_bg};
       --ink: {default_ink};
       --ink-muted: {default_ink_muted};

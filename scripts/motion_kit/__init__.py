@@ -98,11 +98,11 @@ def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float,
 
 def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
                      deck_dir: Path, cache: dict[str, bytes], behind_cursor: list[int],
-                     *, shadow_tint: str = "071324") -> Any:
+                     *, shadow_tint: str = "1A1410", default_accent: str = "B84A27", default_hub: str = "151311") -> Any:
     """注入右/左缘「22% 展翼章节拨轮 ↔ 6% 正文极窄弧轨」双态礼让导航轮盘。"""
     imgs = [_resolve_asset(deck_dir, rel) for rel in layer["images"]]
-    accent = str(layer.get("accent", "EA580C"))
-    hub = str(layer.get("hub", "0B1117"))
+    accent = str(layer.get("accent") or default_accent).lstrip("#")
+    hub = str(layer.get("hub") or default_hub).lstrip("#")
     key = f"rotor:{'|'.join(str(p) for p in imgs)}:{accent}:{hub}"
     if key not in cache:
         cache[key] = build_edge_rotor_png(imgs, size=int(layer.get("res", 1280)), accent_hex=accent, hub_hex=hub)
@@ -132,11 +132,11 @@ def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, flo
 
 def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
                        cache: dict[str, bytes], behind_cursor: list[int],
-                       *, shadow_tint: str = "071324") -> Any:
+                       *, shadow_tint: str = "1A1410", default_accent: str = "B84A27") -> Any:
     """注入带曲边投影与偏移折射的光学弧镜/圆镜切片。"""
     img_path = _resolve_asset(deck_dir, layer["image"])
     shape_kind = str(layer.get("shape", "circle")).strip().lower()
-    ring_hex = str(layer.get("ring_color", "EA580C"))
+    ring_hex = str(layer.get("ring_color") or default_accent).lstrip("#")
     w, h = float(layer["w"]), float(layer["h"])
     key = f"lens:{img_path}:{shape_kind}:{ring_hex}:{round(w)}x{round(h)}"
     if key not in cache:
@@ -179,9 +179,12 @@ def apply_sunburst(slide: Any, layer: dict[str, Any], cache: dict[str, bytes],
 def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) -> int:
     """在 add_editable_details 阶段，按 yf-deck.json 每页声明的 motion_layers 注入原生 OOXML 动效层。"""
     canvas = tuple(meta.get("canvas") or (1920, 1080))
-    # 自动按项目主题推导 OKLCH 环境染色阴影（支持 meta/entry/layer 三级覆盖）
+    # 自动按项目主题推导 OKLCH 定制色与环境染色阴影（支持 meta/entry/layer 三级覆盖，零 Tailwind 默认色）
     deck_pal = load_deck_palette(deck_dir)
     base_tint = str(meta.get("shadow_tint") or deck_pal["shadow_tint"])
+    pal_accent = deck_pal["accent"].lstrip("#")
+    pal_dark = deck_pal["neutral_scale"]["950"].lstrip("#")
+    pal_rim = deck_pal["neutral_scale"]["300"].lstrip("#")
     cache: dict[str, bytes] = {}
     injected = 0
     for slide, entry in zip(pptx.slides, meta.get("slides") or []):
@@ -196,7 +199,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
             if kind == "bg_dim":
                 add_bg_dim(
                     slide, canvas,
-                    color_hex=str(layer.get("color", "0B1117")),
+                    color_hex=str(layer.get("color") or pal_dark),
                     alpha=float(layer.get("alpha", 0.34)),
                     name=str(layer.get("name") or "!!bg-dim"),
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
@@ -205,7 +208,10 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
             elif kind == "aperture_rings":
                 injected += len(apply_aperture_rings(slide, layer, canvas, behind_cursor, shadow_tint=layer_tint))
             elif kind == "edge_rotor":
-                apply_edge_rotor(slide, layer, canvas, deck_dir, cache, behind_cursor, shadow_tint=layer_tint)
+                apply_edge_rotor(
+                    slide, layer, canvas, deck_dir, cache, behind_cursor,
+                    shadow_tint=layer_tint, default_accent=pal_accent, default_hub=pal_dark,
+                )
                 injected += 1
             elif kind == "orbit_ring":
                 add_open_orbit_ring(
@@ -214,14 +220,17 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     sweep_deg=float(layer.get("sweep_deg", 250.0)),
                     thickness=float(layer.get("thickness", 0.028)),
                     rot_deg=float(layer.get("rot", 0.0)),
-                    color_hex=str(layer.get("color", "EA580C")),
+                    color_hex=str(layer.get("color") or pal_accent),
                     alpha=float(layer.get("alpha", 0.92)),
                     name=str(layer.get("name") or "!!orbit-cring"),
                     z=layer.get("z", "front"), behind_cursor=behind_cursor,
                 )
                 injected += 1
             elif kind == "optical_lens":
-                apply_optical_lens(slide, layer, deck_dir, cache, behind_cursor, shadow_tint=layer_tint)
+                apply_optical_lens(
+                    slide, layer, deck_dir, cache, behind_cursor,
+                    shadow_tint=layer_tint, default_accent=pal_accent,
+                )
                 injected += 1
             elif kind == "gradient_scrim":
                 span = float(layer.get("span", 0.58))
@@ -283,7 +292,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     use_bg_fill=bool(layer.get("use_bg_fill", True)),
                     fill_hex=layer.get("fill"),
                     fill_alpha=float(layer.get("fill_alpha", 0.85)),
-                    rim_hex=layer.get("rim_color", "CBD5E1"),
+                    rim_hex=layer.get("rim_color") or pal_rim,
                     rim_alpha=float(layer.get("rim_alpha", 0.24)),
                     rim_pt=float(layer.get("rim_pt", 0.9)),
                     shadow=layer.get("shadow", "fan-fold"),
@@ -333,9 +342,9 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     diameter=layer.get("diameter"),
                     rot_deg=float(layer.get("rot", 0.0)),
                     use_bg_fill=bool(layer.get("use_bg_fill", True)),
-                    hub_color=str(layer.get("hub_color", "0B1117")),
+                    hub_color=str(layer.get("hub_color") or pal_dark),
                     hub_ratio=float(layer.get("hub_ratio", 0.42)),
-                    accent_hex=str(layer.get("accent", "EA580C")),
+                    accent_hex=str(layer.get("accent") or pal_accent),
                     prefix=str(layer.get("prefix") or "!!wheel-"),
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
                 )

@@ -88,9 +88,9 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
     default_font = "Noto Sans SC" if _has_local_font_hint("Noto Sans SC") else "Microsoft YaHei"
     chart.font.name = spec.get("font", default_font)
     chart.font.size = Pt(spec.get("font_size", 17))
-    default_ink = (palette or {}).get("chart_ink", "#1E293B")
-    default_grid = (palette or {}).get("chart_gridline", "#CBD5E1")
-    default_series_color = (palette or {}).get("accent", "#EA580C")
+    default_ink = (palette or {}).get("chart_ink", "#26221E")
+    default_grid = (palette or {}).get("chart_gridline", "#DDD7CE")
+    default_series_color = (palette or {}).get("accent", "#B84A27")
     ink = RGBColor.from_string(spec.get("ink", default_ink).lstrip("#"))
     chart.font.color.rgb = ink
     for axis in (chart.category_axis, chart.value_axis):
@@ -123,6 +123,37 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         if num_fmt:
             plot.data_labels.number_format = str(num_fmt)
             plot.data_labels.number_format_is_linked = False
+        if kind == "line" and spec.get("label_bg", True) is not False:
+            # 折线图数据标签自动加微衬底，彻底阻断横向网格线穿字
+            from pptx.oxml.ns import qn
+            from pptx.oxml.xmlchemy import OxmlElement
+            raw_lbg = spec.get("label_bg")
+            lbg_hex = (
+                str(raw_lbg).lstrip("#").upper()
+                if isinstance(raw_lbg, str) and len(raw_lbg.lstrip("#")) == 6
+                else str((palette or {}).get("surface_2", "#FDFBF7")).lstrip("#").upper()
+            )
+            dlbls_el = plot.data_labels._element
+            old_sp = dlbls_el.find(qn("c:spPr"))
+            if old_sp is not None:
+                dlbls_el.remove(old_sp)
+            sp_pr = OxmlElement("c:spPr")
+            sfill = OxmlElement("a:solidFill")
+            srgb = OxmlElement("a:srgbClr")
+            srgb.set("val", lbg_hex)
+            sfill.append(srgb)
+            sp_pr.append(sfill)
+            ln_el = OxmlElement("a:ln")
+            ln_el.append(OxmlElement("a:noFill"))
+            sp_pr.append(ln_el)
+            # 按 ECMA-376 CT_DLbls 规范插在 c:txPr / c:dLblPos 之前
+            anchor = dlbls_el.find(qn("c:txPr"))
+            if anchor is None:
+                anchor = dlbls_el.find(qn("c:dLblPos"))
+            if anchor is not None:
+                dlbls_el.insert(list(dlbls_el).index(anchor), sp_pr)
+            else:
+                dlbls_el.append(sp_pr)
     for style, series in zip(spec["series"], plot.series):
         color = RGBColor.from_string(style.get("color", default_series_color).lstrip("#"))
         if kind == "line":

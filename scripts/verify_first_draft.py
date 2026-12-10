@@ -5,13 +5,21 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
+import sys
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from motion_kit.palette import detect_tailwind_hexes, hex_to_oklch
+
 NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
     "p159": "http://schemas.microsoft.com/office/powerpoint/2015/09/main",
@@ -19,6 +27,9 @@ NS = {
 }
 MEDIA_TYPES = {"audio", "video", "media"}
 MEDIA_NODES = MEDIA_TYPES | {"audioFile", "videoFile", "snd"}
+TOOL_LEAK_RE = re.compile(r"(?i)\b(?:yf-?ppt|demo|placeholder|todo|v\d+\.\d+\.\d+)\b|(?:模板|工具|版本|极简)自测|自测\s*[·:：]|极简样例|待补充|占位文字")
+CN_STEP_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_STEP_RE = re.compile(r"第([一二三四五六七八九\d])[步章]")
 
 
 def hidden(shape):
@@ -90,9 +101,67 @@ def _detect_transition(slide_el) -> str:
     return "none"
 
 
-def audit(path: Path):
+def _slide_polarity(slide, slide_w: int, slide_h: int) -> str:
+    """结合原生背景实色或全画布底板矩形推导单页深/浅极性。"""
+    bg_hex = None
+    bg_clr = slide._element.find("p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr", NS)
+    if bg_clr is not None and bg_clr.get("val"):
+        bg_hex = bg_clr.get("val")
+    for sh in slide.shapes:
+        if sh.left <= slide_w * 0.02 and sh.top <= slide_h * 0.02 and sh.width >= slide_w * 0.94 and sh.height >= slide_h * 0.94:
+            if sh._element.tag.endswith("}sp") and not (sh.has_text_frame and sh.text.strip()):
+                c = sh._element.find("p:spPr/a:solidFill/a:srgbClr", NS)
+                if c is not None and c.get("val"):
+                    bg_hex = c.get("val")
+                    break
+    if not bg_hex:
+        return "dark"
+    return "dark" if hex_to_oklch(bg_hex)[0] < 0.50 else "light"
+
+
+def _has_three_equal_cards(slide, slide_w: int, slide_h: int) -> bool:
+    """检测同页是否存在 3 张等宽水平并排卡片骨架。"""
+    cards = []
+    for sh in slide.shapes:
+        if hidden(sh) or sh.shape_type == MSO_SHAPE_TYPE.PICTURE or sh.name.startswith("!!"):
+            continue
+        if not sh._element.tag.endswith("}sp"):
+            continue
+        wr, hr = sh.width / max(1, slide_w), sh.height / max(1, slide_h)
+        if 0.17 <= wr <= 0.36 and 0.18 <= hr <= 0.72:
+            # 跳过纯无填充纯文本框（只抓带底色/描边的卡片容器）
+            sp_pr = sh._element.find("p:spPr", NS)
+            has_box = sp_pr is not None and (
+                sp_pr.find("a:solidFill", NS) is not None
+                or sp_pr.find("a:gradFill", NS) is not None
+                or sp_pr.find("a:ln/a:solidFill", NS) is not None
+            )
+            if has_box:
+                cards.append((sh.left, sh.top, sh.width, sh.height))
+    if len(cards) < 3:
+        return False
+    for i, (_, top_i, w_i, _) in enumerate(cards):
+        group = [
+            c for c in cards
+            if abs(c[1] - top_i) <= slide_h * 0.05 and abs(c[2] - w_i) <= max(1, w_i) * 0.12
+        ]
+        # 去重重叠边框（按 X 坐标相距 >= 0.12W）
+        xs = sorted(g[0] for g in group)
+        distinct = 0
+        last_x = -slide_w
+        for x in xs:
+            if x - last_x >= slide_w * 0.12:
+                distinct += 1
+                last_x = x
+        if distinct == 3:
+            return True
+    return False
+
+
+def audit(path: Path, *, strict_aesthetic: bool = False):
     deck = Presentation(path)
     errors, warnings, pages = [], [], []
+    anti_ai_flags: set[str] = set()
     previous = None
     media = []
     media_files = 0
@@ -117,6 +186,13 @@ def audit(path: Path):
     rotated_morph_pairs = 0
     rhythm_pairs = 0
     timing_pages = 0
+    all_srgb_hexes: set[str] = set()
+    three_card_pages: list[int] = []
+    polarity_seq: list[tuple[int, str]] = []
+    small_body_pages: list[str] = []
+    tool_leak_hits: list[str] = []
+    short_notes_pages: list[int] = []
+    floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
 
     for page, slide in enumerate(deck.slides, 1):
         if slide._element.get("show") in ("0", "false"):
@@ -124,15 +200,56 @@ def audit(path: Path):
         if any(node.tag.rsplit("}", 1)[-1] in MEDIA_NODES
                for node in slide._element.iter() if isinstance(node.tag, str)):
             errors.append(f"第 {page} 页存在音视频播放对象。")
+        for clr_el in slide._element.iter(f"{{{NS['a']}}}srgbClr"):
+            v = (clr_el.get("val") or "").strip().upper()
+            if len(v) == 6 and v not in ("000000", "FFFFFF"):
+                all_srgb_hexes.add(v)
+        polarity_seq.append((page, _slide_polarity(slide, deck.slide_width, deck.slide_height)))
+        if _has_three_equal_cards(slide, deck.slide_width, deck.slide_height):
+            three_card_pages.append(page)
         native = list(editable_items(slide.shapes))
         current = {}
         use_bg_overflow = False
         small_pics = 0
+        slide_texts: list[str] = []
+        body_pts: list[float] = []
+        max_title_pt = 0.0
+        dec_nums_on_page: set[int] = set()
+        has_content_visual = False
         for shape in slide.shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 area = (shape.width * shape.height) / max(1, deck.slide_width * deck.slide_height)
                 if area < 0.015 and not shape.name.startswith("!!"):
                     small_pics += 1
+                elif 0.04 <= area <= 0.85:
+                    has_content_visual = True
+            if shape.has_chart or shape.has_table:
+                has_content_visual = True
+            if shape.has_text_frame and not hidden(shape):
+                txt_clean = shape.text.strip()
+                if txt_clean:
+                    slide_texts.append(txt_clean)
+                    m_leak = TOOL_LEAK_RE.search(txt_clean)
+                    if m_leak:
+                        tool_leak_hits.append(f"P{page}:{m_leak.group(0)}")
+                    is_footer_or_header = (shape.top >= deck.slide_height * 0.87 or shape.top <= deck.slide_height * 0.11)
+                    is_pure_2d_num = bool(re.fullmatch(r"0?[1-9]", txt_clean))
+                    for p_obj in shape.text_frame.paragraphs:
+                        for r_obj in p_obj.runs:
+                            rtxt = (r_obj.text or "").strip()
+                            if not rtxt or not r_obj.font.size:
+                                continue
+                            pt_val = round(r_obj.font.size.pt, 1)
+                            max_title_pt = max(max_title_pt, pt_val)
+                            if is_pure_2d_num and pt_val >= 36.0:
+                                dec_nums_on_page.add(int(txt_clean))
+                                if shape.name.startswith("!!"):
+                                    floating_num_positions.setdefault(shape.name, []).append(
+                                        (page, (shape.left + shape.width / 2) / max(1, deck.slide_width),
+                                         (shape.top + shape.height / 2) / max(1, deck.slide_height))
+                                    )
+                            if (not is_footer_or_header) and len(txt_clean) >= 8 and pt_val < 13.5:
+                                body_pts.append(pt_val)
             if shape._element.get("useBgFill") == "1":
                 # 原生折扇 pie (!!fan_) 故意以画布角为满圆圆心，仅扇面落画内，旋转时背景锁死无裁切穿帮
                 if not shape.name.startswith(("!!fan_", "!!wheel-")):
@@ -156,6 +273,29 @@ def audit(path: Path):
             if shape.name in current:
                 errors.append(f"第 {page} 页的锚点名称重复：{shape.name}。")
             current[shape.name] = shape
+
+        if body_pts:
+            small_body_pages.append(f"P{page}({min(body_pts):.1f}pt)")
+        # 装饰大数字与「第一步/第X章」双编号冲突检查
+        joined_txt = " ".join(slide_texts)
+        if dec_nums_on_page:
+            for m_step in CN_STEP_RE.finditer(joined_txt):
+                raw_s = m_step.group(1)
+                step_num = int(raw_s) if raw_s.isdigit() else CN_STEP_MAP.get(raw_s, 0)
+                if step_num and step_num not in dec_nums_on_page:
+                    anti_ai_flags.add("dual-numbering-conflict")
+                    warnings.append(f"第 {page} 页大号装饰数字 {sorted(dec_nums_on_page)} 与「{m_step.group(0)}」不一致，易造成编号混乱。")
+                    break
+        # 占位讲者备注检查
+        if slide.has_notes_slide:
+            nt = (slide.notes_slide.notes_text_frame.text or "").strip()
+            if 1 <= len(nt) < 15:
+                short_notes_pages.append(page)
+        # 内容页空洞/缺具象信息锚点检查（跳过封面/序幕/目录及末两页收尾）
+        is_middle_content = total_visible >= 5 and 3 <= page <= total_visible - 2 and ("目录" not in joined_txt)
+        if is_middle_content and not has_content_visual and not re.search(r"\d", joined_txt):
+            anti_ai_flags.add("abstract-no-evidence")
+            warnings.append(f"第 {page} 页既无图表/实景图也无具体数字，易显得空泛口号化，建议补入真实数据或案例。")
 
         if use_bg_overflow:
             warnings.append(f"第 {page} 页 useBgFill 形状大幅超出画布边界，旋转 Morph 时可能露出直边裁切穿帮。")
@@ -230,6 +370,45 @@ def audit(path: Path):
     if size_bytes > 15_000_000:
         warnings.append(f"PPTX 体积 {size_bytes / 1_000_000:.1f} MB 偏大，建议压缩大图以保障 120fps 顺滑放映。")
 
+    # --- v2.3.0 反 AI 味全局门禁汇总 ---
+    tw_hits = detect_tailwind_hexes(all_srgb_hexes)
+    if len(tw_hits) >= 3:
+        anti_ai_flags.add("tailwind-default-palette")
+        msg = f"检测到 {len(tw_hits)} 个 Tailwind 默认原值色（{', '.join(tw_hits[:6])}），易显 AI 模板感，建议改用 OKLCH 策展色板由主色动态衍生中性色。"
+        (errors if strict_aesthetic else warnings).append(msg)
+    if tool_leak_hits:
+        anti_ai_flags.add("tool-or-demo-leak")
+        msg = f"检测到工具名/版本号/DEMO 占位痕迹（{', '.join(tool_leak_hits[:6])}），正式交付前须清除。"
+        (errors if strict_aesthetic else warnings).append(msg)
+    if small_body_pages:
+        anti_ai_flags.add("small-body-font")
+        msg = f"正文出现低于 14pt 投影可读下限的文本（{', '.join(small_body_pages[:6])}）；1920×1080 下 1px=0.5pt，HTML 正文须 >=28px。"
+        (errors if strict_aesthetic else warnings).append(msg)
+    if len(three_card_pages) > 1:
+        anti_ai_flags.add("repeated-three-card-layout")
+        warnings.append(f"三卡并排骨架出现 {len(three_card_pages)} 页（P{', P'.join(map(str, three_card_pages))}），建议全稿上限 1 页，其余改为数据图/时间轴/左右图文。")
+    for name, pts in floating_num_positions.items():
+        if len(pts) >= 2:
+            jumps = sum(1 for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) >= 0.35 and abs(a[2] - b[2]) >= 0.30)
+            if jumps >= 1:
+                anti_ai_flags.add("floating-decorative-index")
+                warnings.append(f"装饰大数字锚点 {name} 在画布四角跨页跳动，建议默认关闭或固定位置并与章节编号严格一致。")
+    if len(polarity_seq) >= 4:
+        alt_run = 1
+        max_alt = 1
+        for (_, p1), (_, p2) in zip(polarity_seq, polarity_seq[1:]):
+            if p1 != p2:
+                alt_run += 1
+                max_alt = max(max_alt, alt_run)
+            else:
+                alt_run = 1
+        if max_alt >= 4:
+            anti_ai_flags.add("mechanical-polarity-alternation")
+            warnings.append(f"检测到连续 {max_alt} 页深浅底色机械逐页交替，建议改为按章节切换极性。")
+    if short_notes_pages:
+        anti_ai_flags.add("placeholder-notes")
+        warnings.append(f"第 {', '.join(map(str, short_notes_pages[:6]))} 页讲者备注过短（<15字），请替换为实用口播要点。")
+
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     quality = {
         "hero_morph_ratio": hero_ratio,
@@ -238,6 +417,7 @@ def audit(path: Path):
         "timing_pages": timing_pages,
         "transition_types": sorted(transition_kinds),
         "organic_primitives": sorted(organic_primitives),
+        "anti_ai_flags": sorted(anti_ai_flags),
         "media_files": media_files,
         "size_mb": round(size_bytes / 1_000_000, 2),
         "fps120_ready": size_bytes <= 15_000_000 and not any("碎片小图" in w for w in warnings),
@@ -253,8 +433,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pptx", type=Path)
     parser.add_argument("--compact", action="store_true", help="输出单行精简摘要，降低上下文 Token 消耗")
+    parser.add_argument("--strict-aesthetic", action="store_true", help="将 Tailwind 默认色、工具痕迹与正文 <14pt 升级为阻断错误")
     args = parser.parse_args()
-    result = audit(args.pptx)
+    result = audit(args.pptx, strict_aesthetic=args.strict_aesthetic)
     if args.compact:
         slim = {
             "ok": result["ok"], "slides": result["visible_slides"],
