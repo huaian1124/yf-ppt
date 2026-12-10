@@ -1,0 +1,218 @@
+"""OKLCH 感知均匀色彩空间与美学设计令牌引擎（融合 yf-aesthetic 第 08-12/15 条，零外部依赖）。"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+
+def _parse_hex(raw: str, fallback: str = "EA580C") -> tuple[int, int, int]:
+    s = (raw or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        s = fallback.lstrip("#")
+    try:
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        fb = fallback.lstrip("#")
+        return int(fb[0:2], 16), int(fb[2:4], 16), int(fb[4:6], 16)
+
+
+def _srgb_to_lin(v: float) -> float:
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def _lin_to_srgb(v: float) -> float:
+    v = max(0.0, min(1.0, v))
+    return 12.92 * v if v <= 0.0031308 else 1.055 * (v ** (1.0 / 2.4)) - 0.055
+
+
+def hex_to_oklch(hex_str: str) -> tuple[float, float, float]:
+    """将 #RRGGBB 精确转换为 OKLCH (L∈[0,1], C>=0, h∈[0,360))。"""
+    r, g, b = (c / 255.0 for c in _parse_hex(hex_str))
+    lr, lg, lb = _srgb_to_lin(r), _srgb_to_lin(g), _srgb_to_lin(b)
+    l_ = math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    m_ = math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    s_ = math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
+    a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+    b_ = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+    C = math.hypot(a, b_)
+    h = (math.degrees(math.atan2(b_, a)) + 360.0) % 360.0
+    return L, C, h
+
+
+def _oklch_to_linear_rgb(L: float, C: float, h_deg: float) -> tuple[float, float, float]:
+    hr = math.radians(h_deg)
+    a, b = C * math.cos(hr), C * math.sin(hr)
+    l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    l3, m3, s3 = l_ ** 3, m_ ** 3, s_ ** 3
+    lr = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
+    lg = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
+    lb = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
+    return lr, lg, lb
+
+
+def oklch_to_hex(L: float, C: float, h_deg: float) -> str:
+    """将 OKLCH 映射回合法 sRGB #RRGGBB（保持感知亮度 L 与色相 h，超出 sRGB 色域时二分收缩彩度 C）。"""
+    L = max(0.0, min(1.0, float(L)))
+    C = max(0.0, float(C))
+
+    def in_gamut(c_val: float) -> bool:
+        lr, lg, lb = _oklch_to_linear_rgb(L, c_val, h_deg)
+        return -1e-4 <= lr <= 1.0001 and -1e-4 <= lg <= 1.0001 and -1e-4 <= lb <= 1.0001
+
+    if not in_gamut(C):
+        lo, hi = 0.0, C
+        for _ in range(18):
+            mid = (lo + hi) * 0.5
+            if in_gamut(mid):
+                lo = mid
+            else:
+                hi = mid
+        C = lo
+    lr, lg, lb = _oklch_to_linear_rgb(L, C, h_deg)
+    r, g, b = (round(_lin_to_srgb(v) * 255) for v in (lr, lg, lb))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def build_aesthetic_palette(
+    accent_hex: str = "#EA580C",
+    polarity: str = "dark",
+    bg_hex: str | None = None,
+) -> dict[str, Any]:
+    """基于 OKLCH 自动生成品牌十级色阶、品牌微染中性灰、深浅三级表面、语义令牌与环境染色阴影色。"""
+    aL, aC, ah = hex_to_oklch(accent_hex)
+    base_c = max(0.06, min(0.24, aC))
+    # 50..900 感知亮度校准阶梯（两端柔降彩度防止荧光过曝或暗部发泥）
+    accent_stops = {
+        "50": (0.97, base_c * 0.14),
+        "100": (0.93, base_c * 0.28),
+        "200": (0.86, base_c * 0.50),
+        "300": (0.77, base_c * 0.74),
+        "400": (0.69, base_c * 0.92),
+        "500": (max(0.54, min(0.66, aL)), base_c),
+        "600": (0.52, base_c * 0.96),
+        "700": (0.43, base_c * 0.84),
+        "800": (0.35, base_c * 0.68),
+        "900": (0.27, base_c * 0.52),
+    }
+    accent_scale = {k: oklch_to_hex(L, C, ah) for k, (L, C) in accent_stops.items()}
+
+    # 中性灰倾向：若提供了明显有色相的深/浅底色则随底色，否则按品牌色相微染（暖品牌配暖灰、冷品牌配冷灰）
+    nh = ah
+    if bg_hex:
+        _, bgC, bgh = hex_to_oklch(bg_hex)
+        if bgC >= 0.012:
+            nh = bgh
+    # 严格控制微染彩度 <= 0.013，形成克制高级的冷/暖灰倾向而非脏灰
+    neutral_stops = {
+        "50": (0.978, 0.004),
+        "100": (0.950, 0.006),
+        "200": (0.895, 0.008),
+        "300": (0.820, 0.010),
+        "400": (0.700, 0.011),
+        "500": (0.560, 0.011),
+        "600": (0.440, 0.011),
+        "700": (0.340, 0.012),
+        "800": (0.255, 0.012),
+        "900": (0.195, 0.012),
+        "950": (0.145, 0.011),
+    }
+    neutral_scale = {k: oklch_to_hex(L, C, nh) for k, (L, C) in neutral_stops.items()}
+
+    is_dark = str(polarity or "dark").strip().lower() == "dark"
+    if is_dark:
+        # 深色模式：拒绝纯黑 #000，表面随层级逐级提高明度，强调色略提亮降刺眼度
+        surfaces = {
+            "surface_1": neutral_scale["950"],
+            "surface_2": neutral_scale["900"],
+            "surface_3": neutral_scale["800"],
+        }
+        semantic = {
+            "text_primary": neutral_scale["50"],
+            "text_secondary": neutral_scale["300"],
+            "text_muted": neutral_scale["400"],
+            "border_subtle": neutral_scale["800"],
+            "border_strong": neutral_scale["700"],
+            "accent_fg": accent_scale["400"],
+            "accent_soft": oklch_to_hex(0.28, base_c * 0.42, ah),
+            "gridline": neutral_scale["700"],
+            "status_ok": "#34D399",
+            "status_warn": "#FBBF24",
+            "status_err": "#F87171",
+        }
+    else:
+        surfaces = {
+            "surface_1": neutral_scale["50"],
+            "surface_2": "#FFFFFF",
+            "surface_3": neutral_scale["100"],
+        }
+        semantic = {
+            "text_primary": neutral_scale["950"],
+            "text_secondary": neutral_scale["700"],
+            "text_muted": neutral_scale["500"],
+            "border_subtle": neutral_scale["200"],
+            "border_strong": neutral_scale["300"],
+            "accent_fg": accent_scale["600"],
+            "accent_soft": accent_scale["50"],
+            "gridline": neutral_scale["200"],
+            "status_ok": "#047857",
+            "status_warn": "#B45309",
+            "status_err": "#B91C1C",
+        }
+
+    # 环境染色阴影色：沿用中性底色相 nh，明度 L=0.14 伴克制彩度 C=0.028，绝非纯黑 000000
+    shadow_tint = oklch_to_hex(0.14, 0.028, nh)
+
+    return {
+        "polarity": "dark" if is_dark else "light",
+        "accent": f"#{_parse_hex(accent_hex)[0]:02X}{_parse_hex(accent_hex)[1]:02X}{_parse_hex(accent_hex)[2]:02X}",
+        "hue_accent": round(ah, 1),
+        "hue_neutral": round(nh, 1),
+        "accent_scale": accent_scale,
+        "neutral_scale": neutral_scale,
+        "surfaces": surfaces,
+        "semantic": semantic,
+        "shadow_tint": shadow_tint,
+        "chart_gridline": neutral_scale["200"],
+        "chart_ink": neutral_scale["800"],
+    }
+
+
+def palette_to_css_vars(palette: dict[str, Any]) -> str:
+    """将 OKLCH 调色板渲染为可直插 :root 的 CSS 变量清单。"""
+    lines: list[str] = ["      /* OKLCH 品牌十级色阶 + 微染中性灰 + 语义令牌（yf-aesthetic 融合） */"]
+    for k, v in palette["accent_scale"].items():
+        lines.append(f"      --accent-{k}: {v};")
+    for k, v in palette["neutral_scale"].items():
+        lines.append(f"      --neutral-{k}: {v};")
+    for k, v in palette["surfaces"].items():
+        lines.append(f"      --{k.replace('_', '-')}: {v};")
+    for k, v in palette["semantic"].items():
+        lines.append(f"      --{k.replace('_', '-')}: {v};")
+    lines.append(f"      --shadow-tint: {palette['shadow_tint']};")
+    return "\n".join(lines)
+
+
+def load_deck_palette(deck_dir: Path | None) -> dict[str, Any]:
+    """从项目 web/theme.json（若存在）自动推导 OKLCH 调色板与主题元数据。"""
+    theme: dict[str, Any] = {}
+    if deck_dir is not None:
+        tpath = Path(deck_dir) / "web" / "theme.json"
+        if tpath.is_file():
+            try:
+                theme = json.loads(tpath.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                theme = {}
+    pal = build_aesthetic_palette(
+        accent_hex=str(theme.get("accent") or "#EA580C"),
+        polarity=str(theme.get("polarity") or "dark"),
+        bg_hex=str(theme.get("bg") or "") or None,
+    )
+    pal["font_style"] = str(theme.get("font_style") or "editorial-tech")
+    return pal

@@ -24,6 +24,7 @@ from .ooxml import (
     set_alpha_mod,
     set_outer_shadow,
 )
+from .palette import build_aesthetic_palette, load_deck_palette
 
 # 四层差速逆旋角表（全部落在 PowerPoint Morph 最短路径 [-180°, +180°] 内，起止皆 90° 整数倍无缝归位）
 APERTURE_DIFF_SPINS = (0.0, -90.0, 90.0, -180.0)
@@ -37,13 +38,14 @@ def _resolve_asset(deck_dir: Path, rel: str) -> Path:
 
 
 def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
-                         behind_cursor: list[int]) -> list[Any]:
+                         behind_cursor: list[int], *, shadow_tint: str = "071324") -> list[Any]:
     """注入 4 层平行十字谐波光圈（locked / expanded / directory / closing 四态联动）。"""
     mode = str(layer.get("mode") or "expanded").strip().lower()
     use_bg = bool(layer.get("use_bg_fill", True))
     fill_hex = layer.get("fill")
     fill_alpha = float(layer.get("fill_alpha", 1.0))
     shadow = layer.get("shadow", "deep-slot")
+    tint = str(layer.get("shadow_tint") or shadow_tint)
     z = layer.get("z", "behind")
     prefix = str(layer.get("prefix") or "!!ring_")
     slit = float(layer.get("slit_ratio", 0.055))
@@ -64,6 +66,8 @@ def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float,
                 name=f"{prefix}{idx + 1}", use_bg_fill=use_bg, fill_hex=fill_hex,
                 fill_alpha=fill_alpha, shadow=shadow, z=z, behind_cursor=behind_cursor,
             )
+            if shadow:
+                set_outer_shadow(sh, shadow, tint_hex=tint)
             created.append(sh)
         return created
 
@@ -86,12 +90,15 @@ def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float,
             name=f"{prefix}{idx + 1}", use_bg_fill=use_bg, fill_hex=fill_hex,
             fill_alpha=fill_alpha, shadow=shadow, z=z, behind_cursor=behind_cursor,
         )
+        if shadow:
+            set_outer_shadow(sh, shadow, tint_hex=tint)
         created.append(sh)
     return created
 
 
 def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
-                     deck_dir: Path, cache: dict[str, bytes], behind_cursor: list[int]) -> Any:
+                     deck_dir: Path, cache: dict[str, bytes], behind_cursor: list[int],
+                     *, shadow_tint: str = "071324") -> Any:
     """注入右/左缘「22% 展翼章节拨轮 ↔ 6% 正文极窄弧轨」双态礼让导航轮盘。"""
     imgs = [_resolve_asset(deck_dir, rel) for rel in layer["images"]]
     accent = str(layer.get("accent", "EA580C"))
@@ -118,13 +125,14 @@ def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, flo
     alpha = float(layer.get("alpha", 1.0 if state == "wing" else 0.72))
     if alpha < 0.995:
         set_alpha_mod(pic, alpha)
-    set_outer_shadow(pic, layer.get("shadow", "lens-soft"))
+    set_outer_shadow(pic, layer.get("shadow", "lens-soft"), tint_hex=str(layer.get("shadow_tint") or shadow_tint))
     place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
     return pic
 
 
 def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
-                       cache: dict[str, bytes], behind_cursor: list[int]) -> Any:
+                       cache: dict[str, bytes], behind_cursor: list[int],
+                       *, shadow_tint: str = "071324") -> Any:
     """注入带曲边投影与偏移折射的光学弧镜/圆镜切片。"""
     img_path = _resolve_asset(deck_dir, layer["image"])
     shape_kind = str(layer.get("shape", "circle")).strip().lower()
@@ -143,7 +151,7 @@ def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
         pic.rotation = float(layer["rot"]) % 360.0
     if "alpha" in layer and float(layer["alpha"]) < 0.995:
         set_alpha_mod(pic, float(layer["alpha"]))
-    set_outer_shadow(pic, layer.get("shadow", "lens-soft"))
+    set_outer_shadow(pic, layer.get("shadow", "lens-soft"), tint_hex=str(layer.get("shadow_tint") or shadow_tint))
     place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
     return pic
 
@@ -171,14 +179,19 @@ def apply_sunburst(slide: Any, layer: dict[str, Any], cache: dict[str, bytes],
 def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) -> int:
     """在 add_editable_details 阶段，按 yf-deck.json 每页声明的 motion_layers 注入原生 OOXML 动效层。"""
     canvas = tuple(meta.get("canvas") or (1920, 1080))
+    # 自动按项目主题推导 OKLCH 环境染色阴影（支持 meta/entry/layer 三级覆盖）
+    deck_pal = load_deck_palette(deck_dir)
+    base_tint = str(meta.get("shadow_tint") or deck_pal["shadow_tint"])
     cache: dict[str, bytes] = {}
     injected = 0
     for slide, entry in zip(pptx.slides, meta.get("slides") or []):
         layers = entry.get("motion_layers") or []
         if not layers:
             continue
+        slide_tint = str(entry.get("shadow_tint") or base_tint)
         behind_cursor = [-1]
         for layer in layers:
+            layer_tint = str(layer.get("shadow_tint") or slide_tint)
             kind = str(layer.get("type") or "").strip().lower()
             if kind == "bg_dim":
                 add_bg_dim(
@@ -190,9 +203,9 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 )
                 injected += 1
             elif kind == "aperture_rings":
-                injected += len(apply_aperture_rings(slide, layer, canvas, behind_cursor))
+                injected += len(apply_aperture_rings(slide, layer, canvas, behind_cursor, shadow_tint=layer_tint))
             elif kind == "edge_rotor":
-                apply_edge_rotor(slide, layer, canvas, deck_dir, cache, behind_cursor)
+                apply_edge_rotor(slide, layer, canvas, deck_dir, cache, behind_cursor, shadow_tint=layer_tint)
                 injected += 1
             elif kind == "orbit_ring":
                 add_open_orbit_ring(
@@ -208,7 +221,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 )
                 injected += 1
             elif kind == "optical_lens":
-                apply_optical_lens(slide, layer, deck_dir, cache, behind_cursor)
+                apply_optical_lens(slide, layer, deck_dir, cache, behind_cursor, shadow_tint=layer_tint)
                 injected += 1
             elif kind == "gradient_scrim":
                 span = float(layer.get("span", 0.58))
@@ -277,6 +290,9 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     prefix=str(layer.get("prefix") or "!!fan_a_"),
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
                 )
+                if str(layer.get("state", "open")).strip().lower() != "folded" and layer.get("shadow", "fan-fold"):
+                    for sh in created:
+                        set_outer_shadow(sh, layer.get("shadow", "fan-fold"), tint_hex=layer_tint)
                 injected += len(created)
             elif kind == "cinema_curtain":
                 zimg = _resolve_asset(deck_dir, layer["zoom_image"]) if layer.get("zoom_image") else None
@@ -305,6 +321,9 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     prefix=str(layer.get("prefix") or "!!capsule-"),
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
                 )
+                if layer.get("shadow", "lens-soft"):
+                    for sh in created:
+                        set_outer_shadow(sh, layer.get("shadow", "lens-soft"), tint_hex=layer_tint)
                 injected += len(created)
             elif kind == "wheel_anchor":
                 created = add_wheel_anchor(
@@ -320,6 +339,9 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     prefix=str(layer.get("prefix") or "!!wheel-"),
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
                 )
+                if len(created) >= 2:
+                    set_outer_shadow(created[0], "lens-soft", tint_hex=layer_tint)
+                    set_outer_shadow(created[1], "deep-slot", tint_hex=layer_tint)
                 injected += len(created)
             elif kind == "ribbon_bar":
                 b = tuple(float(v) for v in layer["bounds"])

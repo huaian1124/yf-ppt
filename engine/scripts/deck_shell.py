@@ -911,6 +911,19 @@ def assemble_deck_html(
 
     font_face_css, display_stack, body_stack, num_stack, mono_stack = _build_font_faces(font_style)
 
+    # OKLCH 美学色阶与语义令牌自动注入（融合 yf-aesthetic，零额外依赖）
+    palette_css_block = ""
+    try:
+        _mk_root = Path(__file__).resolve().parents[2] / "scripts"
+        if str(_mk_root) not in sys.path:
+            sys.path.insert(0, str(_mk_root))
+        from motion_kit.palette import build_aesthetic_palette, palette_to_css_vars
+
+        _pal = build_aesthetic_palette(default_accent, default_polarity, default_bg_hex)
+        palette_css_block = "\n" + palette_to_css_vars(_pal)
+    except Exception:
+        palette_css_block = ""
+
     # Extra CSS tokens
     extra_token_lines: list[str] = []
     raw_tokens = theme_cfg.get("tokens")
@@ -1044,7 +1057,7 @@ def assemble_deck_html(
       --ink-muted: {default_ink_muted};
       --accent: {default_accent};
       --surface: {default_surface};
-      --border: {default_border};{extra_tokens_block}
+      --border: {default_border};{palette_css_block}{extra_tokens_block}
     }}
 
     *, *::before, *::after {{
@@ -1062,6 +1075,7 @@ def assemble_deck_html(
       font-family: var(--font-sans);
       font-kerning: normal;
       font-optical-sizing: auto;
+      hanging-punctuation: first allow-end;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       box-shadow: none;
@@ -1070,6 +1084,11 @@ def assemble_deck_html(
     h1, h2, h3 {{
       text-wrap: balance;
     }}
+
+    /* 光学悬挂与数据等宽辅助类（yf-aesthetic 第 05/06 条） */
+    .opt-list {{ list-style-position: outside; padding-left: 1.1em; }}
+    .opt-quote {{ text-indent: -0.45em; }}
+    .kpi-pair {{ display: inline-flex; align-items: baseline; gap: 0.16em; font-variant-numeric: tabular-nums; }}
 
     .deck-viewport {{
       position: relative;

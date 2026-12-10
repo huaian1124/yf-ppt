@@ -1,4 +1,4 @@
-# 可编辑原生首稿（v2.1.0 单页速查）
+# 可编辑原生首稿（v2.2.0 单页速查）
 
 标准：**1920×1080 高清、120fps 流畅、原生可编辑字表图、无硬盒有机电影级动态转场、双字体强对比审美**。读完本页直接开工。
 
@@ -21,7 +21,7 @@ python -X utf8 "<skill>/scripts/setup_runtime.py" "<deck>" --mode build
 ## 2. 字体、色彩、120fps 与零顿挫红线
 
 - **排版审美**：推 `editorial-tech`（衬线大标 × 无衬线正文 × `Bahnschrift` 等宽数字）或单家族 2–3 字重；按 **1.25× 阶梯**（`20/25/30/46/68px`）+ 留白分层，少堆粗体装饰。标题行高 `1.12–1.22`（`text-wrap:balance`，PPTX ≥28px 自动开 Kerning）；正文 `1.45–1.58` 左对齐防孤字；数字开 `tabular-nums`；全大写仅限无衬线短眉标。
-- **配色与光影**：**60-30-10**（微染中性灰 `#0B1117`/`#F4F6F9` + 1 高饱和强调色，禁死黑/AI 紫蓝渐变）；用冷墨蓝环境染色柔影替代纯黑影；图上字配羽化暗晕保 WCAG ≥ 4.5:1。
+- **配色与光影**：**60-30-10**（引擎按 `accent` 自动生成 OKLCH `--accent-50..900`、品牌微染 `--neutral-50..950`、深/浅三级 `--surface-1/2/3` 与随境染色 `--shadow-tint`，禁死黑/AI 紫蓝渐变）；图上字配羽化暗晕保 WCAG ≥ 4.5:1。
 - **拒硬盒、零空壳**：**禁生硬 3D `prism`/方块翻页**；用有机几何 Morph 造多样性。内容页 Morph `680–900ms`，主标题/核心卡 `delay<=80ms` 直出，杜绝先露空框。
 - **120fps**：原生稿 ≤ 12 MB、零散小图 ≤ 8/页（矢量原语零位图增量，拨轮自动去重）；视频路线用 `scripts/cinematic/video.py --preset 1080p120 --scrim-left 0.56` 预烘焙暗角进 **1080p 120fps** MP4。
 
@@ -43,5 +43,5 @@ python -X utf8 "<skill>/scripts/setup_runtime.py" "<deck>" --mode build
 
 ## 4. 图表、表格与闭环验收
 
-- **原生图表**：外框与图题放 HTML，绘图区写 `data-yf-native-chart="<id>"`；`yf-deck.json` 填 `charts`（`column|bar|line`, `box`, `categories`, `series`, `font:"Noto Sans SC"`, `number_format`, `line_width_pt`, `marker_size`, `point_colors`）。`<table>`/`<ul>` 自动保留粗体、徽标色与圆点 `•`。
-- **验收**：产 `dist/deck.pptx`/`deck.html`/`review.html`；跑 `verify_first_draft.py --compact`（0 错误、无硬盒预警、`fps120_ready:true`）+ `verify_deck.py --skip-pptx` + LibreOffice 渲染查彩图与**灰度分层**。
+- **原生图表**：外框与图题放 HTML，绘图区写 `data-yf-native-chart="<id>"`；`yf-deck.json` 填 `charts`（`column|bar|line`, `box`, `categories`, `series`, `number_format`, `line_width_pt`, `marker_size`, `point_colors`；字体/主色/网格线默认自动继承主题 OKLCH 令牌）。`<table>`/`<ul>` 自动保留粗体、徽标色与圆点 `•`。
+- **验收**：产 `dist/deck.pptx`/`deck.html`/`review.html`；跑 `verify_first_draft.py --compact` + `verify_deck.py --skip-pptx` + LibreOffice 渲染后跑 `aesthetic_audit.py <render_dir> --compact` 查全彩图与**灰度动态范围分层**。

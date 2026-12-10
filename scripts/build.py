@@ -59,7 +59,8 @@ def offline_html(deck: Path, entry: Path, source: str) -> str:
     return CSS_URL.sub(inline_css, source)
 
 
-def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
+def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None = None) -> None:
+    from html_to_pptx import _has_local_font_hint
     from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
     from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_MARK
@@ -84,9 +85,13 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
     # 禁用 Office 从单一数据系列自动生成的图表标题。
     chart._chartSpace.chart.get_or_add_autoTitleDeleted().set("val", "1")
     chart.has_legend = len(spec["series"]) > 1
-    chart.font.name = spec.get("font", "Microsoft YaHei")
+    default_font = "Noto Sans SC" if _has_local_font_hint("Noto Sans SC") else "Microsoft YaHei"
+    chart.font.name = spec.get("font", default_font)
     chart.font.size = Pt(spec.get("font_size", 17))
-    ink = RGBColor.from_string(spec.get("ink", "163F39").lstrip("#"))
+    default_ink = (palette or {}).get("chart_ink", "#1E293B")
+    default_grid = (palette or {}).get("chart_gridline", "#CBD5E1")
+    default_series_color = (palette or {}).get("accent", "#EA580C")
+    ink = RGBColor.from_string(spec.get("ink", default_ink).lstrip("#"))
     chart.font.color.rgb = ink
     for axis in (chart.category_axis, chart.value_axis):
         axis.major_tick_mark = XL_TICK_MARK.NONE
@@ -95,7 +100,9 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
         axis.tick_labels.font.size = chart.font.size
         axis.tick_labels.font.color.rgb = ink
     chart.value_axis.has_major_gridlines = True
-    chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string("A6BDB3")
+    chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(
+        spec.get("gridline_color", default_grid).lstrip("#")
+    )
     for field in ("minimum_scale", "maximum_scale", "major_unit"):
         if field in spec:
             setattr(chart.value_axis, field, spec[field])
@@ -117,7 +124,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
             plot.data_labels.number_format = str(num_fmt)
             plot.data_labels.number_format_is_linked = False
     for style, series in zip(spec["series"], plot.series):
-        color = RGBColor.from_string(style.get("color", "357767").lstrip("#"))
+        color = RGBColor.from_string(style.get("color", default_series_color).lstrip("#"))
         if kind == "line":
             series.format.line.color.rgb = color
             series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 3.0))))
@@ -160,12 +167,16 @@ def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -
     if width <= 0 or height <= 0:
         raise ValueError("画布宽高必须为正数。")
     px, py = pptx.slide_width / width, pptx.slide_height / height
+    sys.path.insert(0, str(SKILL / "scripts"))
+    from motion_kit.palette import load_deck_palette
+
+    deck_palette = load_deck_palette(deck_dir or path.parent.parent)
     for slide, entry in zip(pptx.slides, slides):
         for chart in entry.get("charts", []):
             x, y, w, h = chart["box"]
             if x + w > width or y + h > height:
                 raise ValueError(f"图表超出画布：{chart['id']}")
-            pptx_chart(slide, chart, px, py)
+            pptx_chart(slide, chart, px, py, palette=deck_palette)
         notes = entry.get("notes", "")
         if entry.get("sources"):
             notes = "\n\n".join(filter(None, (notes, "资料来源\n" + "\n".join(entry["sources"]))))
