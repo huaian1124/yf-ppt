@@ -8,21 +8,23 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "morph"))
 from common import emit, protect_output
 
 DEFAULT_PRESET = "720p60"
+HIGH_QUALITY_PRESET = "1080p120-hq"
 PRESETS = {
     DEFAULT_PRESET: ((1280, 720), 60, 40, 2000),
     "1080p120": ((1920, 1080), 120, 51, 3000),
+    HIGH_QUALITY_PRESET: ((1920, 1080), 120, 51, 16000),
 }
 POSTER = (1920, 1080)
-MAX_BYTES = 1500000
+MAX_BYTES = 1_500_000
+HIGH_QUALITY_MAX_BYTES = 10_000_000
 ENCODER = ("-c:v", "libx264", "-preset", "medium", "-tune", "fastdecode",
-           "-profile:v", "main", "-pix_fmt", "yuv420p", "-crf", "23", "-bf", "0",
-           "-weightp", "1", "-x264-params", "vbv-init=0.1",
+           "-profile:v", "main", "-pix_fmt", "yuv420p", "-bf", "0", "-weightp", "1",
            "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
            "-movflags", "+faststart", "-an")
 
@@ -45,6 +47,49 @@ def command(*args):
     return result.stdout
 
 
+def encode_frames(args, frames, frame_bytes):
+    with TemporaryFile() as errors:
+        process = subprocess.Popen([str(arg) for arg in args], stdin=subprocess.PIPE,
+                                   stdout=subprocess.DEVNULL, stderr=errors)
+        count = 0
+        pipe_broke = False
+        try:
+            try:
+                with process.stdin as sink:
+                    for frame in frames:
+                        if memoryview(frame).nbytes != frame_bytes:
+                            raise ValueError("生成的 RGB 帧尺寸不正确。")
+                        sink.write(frame)
+                        count += 1
+            except BrokenPipeError:
+                pipe_broke = True
+            status = process.wait(timeout=120)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        if status or pipe_broke or not count:
+            errors.seek(0)
+            detail = errors.read().decode("utf-8", errors="replace").strip()
+            raise ValueError(detail[-900:] or "无法完整写入生成的视频帧。")
+    return count
+
+
+def verify_frame_clock(path, ffprobe, fps, expected):
+    info = json.loads(command(ffprobe, "-v", "error", "-select_streams", "v:0",
+                              "-show_frames", "-show_streams",
+                              "-show_entries", "stream=time_base,duration_ts:frame=best_effort_timestamp",
+                              "-of", "json", path))
+    stream = info["streams"][0]
+    tick = Fraction(stream["time_base"])
+    step = 1 / (fps * tick)
+    times = [int(frame["best_effort_timestamp"]) for frame in info.get("frames", [])]
+    if (len(times) != expected or any(value != i * step for i, value in enumerate(times))
+            or int(stream["duration_ts"]) != expected * step):
+        raise ValueError(f"生成视频应包含 {expected} 帧，时间戳须连续且严格符合 {fps} fps。")
+    return {"frames": expected, "seconds": expected / fps}
+
+
 def faststart(data):
     offset = 0
     while offset + 8 <= len(data):
@@ -64,27 +109,32 @@ def faststart(data):
     return False
 
 
-def inspect_video(path, ffprobe):
+def inspect_video(path, ffprobe, preset=None):
     length = path.stat().st_size
-    if length >= MAX_BYTES:
-        raise ValueError(f"背景视频 {length} 字节，须小于 1500 KB。")
+    if length >= HIGH_QUALITY_MAX_BYTES:
+        raise ValueError(f"背景视频 {length} 字节，须小于 10 MB。")
     report = json.loads(command(ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", path))
     streams = report["streams"]
     if len(streams) != 1 or streams[0].get("codec_type") != "video":
         raise ValueError("背景视频须只有一条视频流。")
     stream = streams[0]
     size = (stream.get("width"), stream.get("height"))
-    preset = next((name for name, settings in PRESETS.items() if settings[0] == size), None)
-    if preset is None:
+    matching = [name for name, settings in PRESETS.items() if settings[0] == size]
+    if not matching or (preset is not None and preset not in matching):
         raise ValueError(f"不支持 {size[0]}×{size[1]} 背景视频，可用档位为 {', '.join(PRESETS)}。")
-    _, fps, level, max_kbps = PRESETS[preset]
     rate = int(stream.get("bit_rate") or report["format"].get("bit_rate") or 0)
+    if preset is None:
+        preset = matching[0] if length < MAX_BYTES and rate <= PRESETS[matching[0]][3] * 1000 else matching[-1]
+    _, fps, level, max_kbps = PRESETS[preset]
+    byte_limit = HIGH_QUALITY_MAX_BYTES if preset == HIGH_QUALITY_PRESET else MAX_BYTES
     required = {"codec_name": "h264", "profile": "Main", "level": level, "pix_fmt": "yuv420p", "has_b_frames": 0}
     wrong = [field for field, value in required.items() if stream.get(field) != value]
     if Fraction(stream["avg_frame_rate"]) != fps or Fraction(stream["r_frame_rate"]) != fps:
         wrong.append("fps")
     if not 0 < rate <= max_kbps * 1000:
-        wrong.append("bit_rate")
+        wrong.append(f"bit_rate={rate}，要求 1–{max_kbps * 1000} bps")
+    if length >= byte_limit:
+        wrong.append(f"文件须小于 {byte_limit} 字节")
     if "mp4" not in report["format"]["format_name"].split(",") or not faststart(path.read_bytes()):
         wrong.append("mp4_faststart")
     if wrong:
@@ -98,7 +148,9 @@ def first_frame(clip, frame, ffmpeg):
             "scale=1920:1080:flags=lanczos", frame)
 
 
-def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET):
+def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET, *, frames=None):
+    if frames is not None and not (source == "-" and raw):
+        raise ValueError("生成帧须使用 RGB24 标准输入。")
     if source != "-" and not Path(source).is_file():
         raise ValueError("源视频须为本地文件。")
     if source == "-" and not raw:
@@ -110,16 +162,29 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRES
     poster.parent.mkdir(parents=True, exist_ok=True)
     (width, height), fps, level, max_kbps = PRESETS[preset]
     raw_flags = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps)] if raw else []
-    format_flags = ("-level:v", f"{level // 10}.{level % 10}", "-maxrate", f"{max_kbps}k",
-                    "-bufsize", f"{2 * max_kbps}k", "-g", str(fps // 2))
+    if preset == HIGH_QUALITY_PRESET:
+        # 短片开始的缓冲余量也会抬高平均码率，给 16 Mbps 验收上限留出空间。
+        crf, vbv_start, peak_kbps, buffer_kb = "18", "0.5", 12000, 12000
+    else:
+        crf, vbv_start, peak_kbps, buffer_kb = "23", "0.1", max_kbps, 2 * max_kbps
+    quality_flags = ("-crf", crf, "-x264-params", f"vbv-init={vbv_start}")
+    format_flags = ("-level:v", f"{level // 10}.{level % 10}", "-maxrate", f"{peak_kbps}k",
+                    "-bufsize", f"{buffer_kb}k", "-g", str(fps // 2))
     with TemporaryDirectory(dir=out.parent, prefix=".yf-video-") as scratch:
         scratch = Path(scratch)
         clip, frame = scratch / "video.mp4", scratch / "poster.png"
         filters = (f"fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:out_range=tv:"
                    f"out_color_matrix=bt709,crop={width}:{height},setsar=1")
-        command(ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-map", "0:v:0",
-                "-vf", filters, *ENCODER, *format_flags, clip)
-        receipt = inspect_video(clip, ffprobe)
+        args = (ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-map", "0:v:0",
+                "-vf", filters, *ENCODER, *quality_flags, *format_flags, clip)
+        count = None
+        if frames is None:
+            command(*args)
+        else:
+            count = encode_frames(args, frames, width * height * 3)
+        receipt = inspect_video(clip, ffprobe, preset)
+        if count is not None:
+            receipt.update(verify_frame_clock(clip, ffprobe, fps, count))
         first_frame(clip, frame, ffmpeg)
         shutil.copyfile(frame, poster)
         clip.replace(out)
