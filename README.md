@@ -6,7 +6,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 
 | 我想做什么 | 对应流程 |
 | --- | --- |
-| 从零做一份可编辑的答辩或汇报 PPT | 可先用 AI 做封面选稿，再逐页还原，导出原生文字、表格和数据图表。包含离线网页和设计稿对照预览。 |
+| 从零做一份可编辑的答辩或汇报 PPT | 默认按题材组织版式与跨页动作。首稿以原生对象连续换页，文字、表格和数据图表可编辑，无需播放视频。 [可编辑原生首稿](references/first-draft.md) |
 | 沿用学校模板，或只改旧 PPT 中指定的页 | 在副本上用 PPT Master 处理原生对象，并回读母版、布局、图表和未编辑页。 |
 | 做动态小组汇报，或把封底做成结论与下一步 | 生成原生分瓣圆窗、同章 Morph 和两段结尾。附原创可重生成样稿、静态版和视频封底流程。 [动态小组汇报](references/group-report.md) |
 | 给已有 PPT 做连贯的平滑翻页 | 先诊断原稿，再在新 PPTX 中重建跨页锚点和页内节奏。保留文字、图表、备注和隐藏页。 [原生 Morph 流程](references/morph-dynamic.md) |
@@ -23,7 +23,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-1.14.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-1.15.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
@@ -34,6 +34,7 @@ yf-PPT 是一项开源的演示制作技能。给它资料、旧 PPT 或模板�
 
 ## 出稿和升级
 
+- 常规项目运行 `python "<技能目录>/scripts/build.py" first-draft "<项目目录>"`。有一处换页缺少实际运动的原生对象时，验收会指出相邻页。已导出的 PPTX 可以用 `scripts/verify_first_draft.py` 单独核验。
 - 可用画幅包含 `16:9`、`4:3`、`3:4`、`9:16`、`1:1` 和自定义像素尺寸。竖屏图表可以直接使用实际画布上的像素坐标。
 - 预览台用当前源码、素材、图表和备注确认可下载版本。看到待重新导出提示时，重新构建目标格式。旧项目的 `dist/` 里仍可手工打开上次成品。
 - 承接同一份稿时保留 `yf-deck.json`、`web/` 和 `assets/`，换电脑后按需重新安装原字体。生图工具由各工作台提供，有已选封面和配图时可直接沿用。

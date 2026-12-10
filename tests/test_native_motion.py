@@ -35,6 +35,7 @@ class NativeMotionTests(TestCase):
                 self.assertLessEqual(len(media), 4)
                 self.assertLess(output.stat().st_size, 5_000_000)
                 old = {}
+                petal_order = []
                 for page, slide in enumerate(deck.slides, 1):
                     with self.subTest(page=page):
                         self.assertGreaterEqual(sum(s.has_text_frame and bool(s.text) for s in slide.shapes), 3)
@@ -44,6 +45,17 @@ class NativeMotionTests(TestCase):
                         matched = [s for s in slide.shapes if s.name.startswith("!!")]
                         self.assertEqual(len(matched), len({s.name for s in matched}))
                         now = {s.name: (s.shape_type, s.left, s.top, s.width, s.height, s.rotation) for s in matched}
+                        if 3 <= page <= 7:
+                            for name in ("!!光点", "!!悬线"):
+                                self.assertIn(name, now)
+                                if page > 3:
+                                    self.assertEqual(now[name][0], old[name][0])
+                                    self.assertNotEqual(now[name][1:], old[name][1:])
+                        if page == 2:
+                            petal_order = [name for name in now if name.startswith(("!!外圆环", "!!内圆环"))]
+                            self.assertEqual(len(petal_order), 8)
+                        elif page == 3:
+                            self.assertEqual([name for name in now if name in petal_order], petal_order)
                         if page > 1:
                             motion = root.find("./mc:AlternateContent/mc:Choice/p:transition", NS)
                             self.assertEqual(motion.find("p159:morph", NS).get("option"), "byObject")

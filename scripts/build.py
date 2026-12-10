@@ -233,10 +233,12 @@ def export_stage(dist: Path):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     args = parser.parse_args()
+    if args.action == "first-draft" and args.html_only:
+        parser.error("首稿验收需要可编辑 PPTX。")
     from _runtime_utils import configure_utf8_stdio
 
     configure_utf8_stdio()
@@ -263,7 +265,7 @@ def main() -> None:
         preview = entry.with_name(".yf-preview.html")
         if not preview.is_file() or preview.read_bytes() != bundled:
             preview.write_bytes(bundled)
-    if args.action == "export":
+    if args.action in ("export", "first-draft"):
         if bundled is None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
         dist = deck / "dist"
@@ -272,6 +274,7 @@ def main() -> None:
             offline = tmp / "deck.html"
             offline.write_bytes(bundled)
             receipt = None
+            draft_report = None
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
@@ -294,6 +297,14 @@ def main() -> None:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
                     add_editable_details(output, meta)
+                    if args.action == "first-draft":
+                        from verify_first_draft import audit
+
+                        outcome = audit(output)
+                        if not outcome["ok"]:
+                            raise ValueError("原生首稿未通过结构与转场核验\n" + "\n".join(outcome["errors"]))
+                        draft_report = tmp / "deck.first-draft.json"
+                        draft_report.write_text(json.dumps(outcome, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                     receipt = tmp / "deck.yf.json"
                     receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta),
                                                    "output": hashlib.sha256(output.read_bytes()).hexdigest()}), encoding="utf-8")
@@ -304,6 +315,10 @@ def main() -> None:
             offline.replace(dist / "deck.html")
             if receipt is not None:
                 receipt.replace(dist / "deck.yf.json")
+            if draft_report is not None:
+                draft_report.replace(dist / "deck.first-draft.json")
+            elif receipt is not None:
+                (dist / "deck.first-draft.json").unlink(missing_ok=True)
     review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only)
     print(deck / "review.html")
 

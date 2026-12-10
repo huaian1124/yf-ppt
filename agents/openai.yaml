@@ -1,4 +1,4 @@
 interface:
   display_name: "yf-PPT"
-  short_description: "按需求新建 PPT、沿用原模板改稿或制作离线网页演示"
-  default_prompt: "用 $yf-ppt 把这份材料做成可编辑的 PPT，有原模板就沿用它。"
+  short_description: "制作带连续原生转场的可编辑 PPT 首稿"
+  default_prompt: "用 $yf-ppt 把材料做成风格贴合题材、全稿原生平滑换页的可编辑 PPT。指定原模板时沿用模板。"

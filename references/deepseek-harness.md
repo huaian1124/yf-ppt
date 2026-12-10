@@ -8,10 +8,10 @@
 
 ### Harness 插件包
 
-从 Release 下载 `dsh-yf-ppt-1.14.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
+从 Release 下载 `dsh-yf-ppt-1.15.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
 
 ```sh
-dsh plugin --profile web add "<下载目录>/dsh-yf-ppt-1.14.0.tgz"
+dsh plugin --profile web add "<下载目录>/dsh-yf-ppt-1.15.0.tgz"
 ```
 
 完成安装后在该 Profile 开新会话。插件通过 Harness 技能注册接口暴露与 ZIP 相同的 `yf-ppt` 指引和本地资源。Native 插件与技能目录任选一种安装方式。Windows 的 Desktop 自带 CLI 位于安装目录的 `resources/runtime/cli/bin/dsh.cmd`。具体桌面入口以安装版本为准，项目技能目录可直接使用。

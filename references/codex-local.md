@@ -67,6 +67,8 @@ $env:Path = 'C:/Program Files/LibreOffice/program;' + $env:Path
 
 ## 验收、改稿和故障恢复
 
+常规首稿运行 `build.py first-draft <deck>`，通过后生成 `dist/deck.pptx` 与绑定其 SHA-256 的 `dist/deck.first-draft.json`。明确交静态稿或使用严格模板时按对应流程运行普通导出。验收方法见[可编辑原生首稿](first-draft.md)。
+
 ```powershell
 & $yfPython "$yfSkill/scripts/build.py" preview $yfDeck
 & $yfPython "$yfSkill/engine/scripts/verify_deck.py" --html web/index.html --ref-dir assets/reference --out-dir verify --skip-pptx --summary --crops

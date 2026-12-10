@@ -16,8 +16,8 @@ try {
     )
     $failures = @($validator.Validate($document))
     foreach ($failure in $failures) {
-        [Console]::WriteLine("{0} {1} {2} {3}", $failure.Part.Uri, $failure.Path.XPath,
-                             $failure.Id, $failure.Description)
+        [Console]::WriteLine(("{0} {1} {2} {3}" -f $failure.Part.Uri, $failure.Path.XPath,
+                              $failure.Id, $failure.Description))
     }
     if ($failures.Count) { exit 1 }
     [Console]::WriteLine("Office 2021: 0 validation errors")

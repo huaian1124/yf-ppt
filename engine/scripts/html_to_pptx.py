@@ -1414,14 +1414,6 @@ def _emit_table_item(slide: Any, item: dict[str, Any], *, font_profile: str = "a
                     pass
 
             eff_op = float(cell_data.get("opacity", 1.0))
-            bg_alpha = float(cell_data.get("bgAlpha", 0.0))
-            bg_parsed = parse_css_color(cell_data.get("backgroundColor"))
-            if bg_parsed and bg_alpha > 0.01:
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = bg_parsed[0]
-                _attach_alpha(cell.fill._xPr, bg_alpha)
-            else:
-                cell.fill.background()
 
             # Margins & vertical alignment
             cell.margin_top = px_emu(max(0.0, float(cell_data.get("padTop", 4.0)) * 0.6))
@@ -1445,6 +1437,16 @@ def _emit_table_item(slide: Any, item: dict[str, Any], *, font_profile: str = "a
                 bcol = str(side_val[1] or "")
                 bsty = str(side_val[2] or "solid").lower()
                 _set_cell_border_xml(tc_pr, xml_tag, bw_f, bcol, bsty, eff_op)
+
+            # DrawingML 要求单元格填充在边框元素之后。
+            bg_alpha = float(cell_data.get("bgAlpha", 0.0))
+            bg_parsed = parse_css_color(cell_data.get("backgroundColor"))
+            if bg_parsed and bg_alpha > 0.01:
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = bg_parsed[0]
+                _attach_alpha(cell.fill._xPr, bg_alpha)
+            else:
+                cell.fill.background()
 
             # Cell text & run styling
             tf = cell.text_frame

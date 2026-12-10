@@ -39,6 +39,23 @@ class BuildTests(unittest.TestCase):
             capture_output=True, encoding="utf-8", check=True,
         )
 
+    def test_native_table_writes_lines_before_cell_fill(self) -> None:
+        from html_to_pptx import _emit_table_item
+        from pptx import Presentation
+        from pptx.oxml.ns import qn
+
+        deck = Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        cell = {"text": "数据", "backgroundColor": "#E5F2DF", "bgAlpha": 1,
+                "borders": {"bottom": [2, "#394C41", "solid"]}}
+        item = {"rect": {"x": 20, "y": 50, "w": 620, "h": 260}, "nRows": 2, "nCols": 2,
+                "rows": [{"cells": [cell, {"text": "示例"}]}] * 2}
+        table = _emit_table_item(slide, item).table
+        for index, fill in enumerate(("a:solidFill", "a:noFill")):
+            props = table.cell(0, index)._tc.get_or_add_tcPr()
+            self.assertEqual([node.tag for node in props],
+                             [qn(name) for name in ("a:lnL", "a:lnR", "a:lnT", "a:lnB", fill)])
+
     def test_previous_artifacts_are_not_advertised_as_current(self) -> None:
         entry = self.deck / "web/index.html"
         entry.write_text("<!doctype html><html lang='zh-CN'><head></head><body>初版</body></html>", encoding="utf-8")

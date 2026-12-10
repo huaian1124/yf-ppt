@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Pt
@@ -28,9 +29,10 @@ RING_POSES = (
 )
 DIALS = ((320, 563), (747, 563), (1174, 563), (1601, 563))
 LAMP = ((1210, 536), (1530, 492), (1250, 560))
-SWEEP = (2020, 1618, 355, -276, -276)
-DURATIONS = (980, 920, 870, 800, 1040, 720, 880, 840, 780)
+SWEEP = (2020, 1618, 510, -276, -276)
+DURATIONS = (980, 920, 940, 800, 1040, 780, 940, 880, 780)
 CHAPTERS = ("潮线", "逆光", "窗景", "对照")
+LIGHT_DIAL = 1
 PHOTO_SIZE = (1920, 1080)
 BEATS = 10
 
@@ -123,7 +125,7 @@ def line(slide, coords, color, width, name):
     return obj
 
 
-def lamp(slide, mask, frame):
+def lamp_matte(slide, mask, frame):
     index = frame - 3
     cx, cy = LAMP[index]
     size = (3190, 3740, 4260)[index]
@@ -132,8 +134,37 @@ def lamp(slide, mask, frame):
     if frame == 5:
         # 在放大过程中卸去旧的暗场，避免把整张透明遮罩扩大到万像素。
         element("a:alphaModFix", item._element.find(".//" + qn("a:blip")), amt=0)
-    line(slide, (1324, -30, cx, cy), GOLD, 2.0, "!!悬线")
+
+
+def lamp_track(slide, frame):
+    # 光点从第二个目录圆窗起步，随窗框入场从画面右上方退出。
+    if frame == 2:
+        cx, cy = DIALS[LIGHT_DIAL]
+        ax, ay = cx - 23, cy - 94
+    elif frame == 6:
+        cx, cy = 1990, 108
+        ax, ay = 1880, -72
+    else:
+        cx, cy = LAMP[frame - 3]
+        ax, ay = 1324, -30
+    line(slide, (ax, ay, cx, cy), GOLD, 2.0, "!!悬线")
     shape(slide, MSO_SHAPE.OVAL, (cx-9, cy-9, 18, 18), "FFF0C8", "!!光点")
+
+
+def directory(slide, crop, alternate):
+    # 先摆全套圆窗，再按上一页的外环、内环顺序添加对应环瓣。
+    for index, (x, y) in enumerate(DIALS):
+        outline = GOLD if index == LIGHT_DIAL else "60A6A5"
+        circle = shape(slide, MSO_SHAPE.OVAL, (x-156, y-156, 312, 312), "12303B", f"目录圆窗{index+1}")
+        circle.line.color.rgb = RGBColor.from_string(outline)
+        circle.line.width = Pt(1.4)
+        if index == 3:
+            fill_photo(slide, circle, alternate)
+
+    for band, diameter in (("外", 301), ("内", 241)):
+        for index, (x, y) in enumerate(DIALS):
+            tilt = 90 - 12*index if band == "外" else -18*index
+            ring(slide, crop, band, index, x, y, diameter, tilt)
 
 
 def freeform(slide, vertices, left, top, fill, name):
@@ -195,31 +226,29 @@ def stage(deck, assets, scene, label, frame):
         for band, (x, y, diameter, tilt) in zip(("外", "内"), RING_POSES[frame]):
             for i in range(4):
                 ring(slide, crop, band, i, x, y, diameter, tilt + i * (3 if frame else 1))
+    elif frame == 2:
+        directory(slide, crop, alternate)
     elif frame <= 5:
-        for i, (x, y) in enumerate(DIALS):
-            if frame == 2:
-                backing = shape(slide, MSO_SHAPE.OVAL, (x-156, y-156, 312, 312), "12303B", f"目录圆窗{i+1}")
-                backing.line.color.rgb = RGBColor.from_string("60A6A5")
-                backing.line.width = Pt(1.4)
-                if i == 3:
-                    fill_photo(slide, backing, alternate)
-                centers = ((x, y, 301, 90 - 12*i), (x, y, 241, -i*18))
-            else:
-                ox, oy = LAMP[frame-3]
-                centers = ((ox, oy, 315+50*(frame-3), 37*i+15*frame),
-                           (ox, oy, 268+38*(frame-3), -24*i-17*frame))
-            bands = ("外", "内") if frame == 2 else ("外",)
-            for band, geometry in zip(bands, centers):
-                ring(slide, crop, band, i, *geometry)
-        if frame >= 3:
-            lamp(slide, mask, frame)
+        ox, oy = LAMP[frame-3]
+        for index in range(4):
+            ring(slide, crop, "外", index, ox, oy, 315+50*(frame-3), 37*index+15*frame)
+        lamp_matte(slide, mask, frame)
+
     if frame >= 5:
         window(slide, alternate, frame)
+    if 2 <= frame <= 6:
+        lamp_track(slide, frame)
     captions(slide, label, scene, frame)
 
     if frame == 2:
-        for index, ((x,y), chapter) in enumerate(zip(DIALS, CHAPTERS), 1):
-            text(slide, f"0{index}  {chapter}", (x-95, y+174, 220, 51), 22, WHITE, bold=True)
+        for index, ((x, y), chapter) in enumerate(zip(DIALS, CHAPTERS)):
+            ink = GOLD if index == LIGHT_DIAL else WHITE
+            caption = text(slide, f"0{index+1}  {chapter}", (x-116, y+169, 232, 56), 19, ink, bold=True)
+            caption.fill.solid()
+            caption.fill.fore_color.rgb = RGBColor.from_string("102832")
+            caption.text_frame.word_wrap = False
+            caption.text_frame.margin_top = px(6)
+            caption.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
     return slide
 
 
@@ -242,7 +271,7 @@ def compose(label, images, scenes, auto=False):
     deck.core_properties.title, deck.core_properties.author = scenes[0]["title"], "yf-PPT"
     base, alternate = images
     assets = (jpeg(base, PHOTO_SIZE, dark_left=True), jpeg(base, (720,720), (.74,.5)),
-              jpeg(alternate, (1920,923)), spotlight_matte())
+              jpeg(alternate, (1920, 923)), spotlight_matte())
     for frame, scene in enumerate(scenes):
         slide = stage(deck, assets, scene, label, frame)
         if frame:
