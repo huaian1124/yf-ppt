@@ -1062,6 +1062,10 @@ def assemble_deck_html(
       --t-h2: 58px;
       --t-h1: 78px;
       --t-hero: 108px;
+      /* 同心圆角法则（Concentric Radius：内圆角 = 外圆角 - 内边距，消灭嵌套月牙缝） */
+      --r-outer: 16px;
+      --r-pad: 12px;
+      --r-inner: max(0px, calc(var(--r-outer) - var(--r-pad)));
       --bg: {default_bg};
       --ink: {default_ink};
       --ink-muted: {default_ink_muted};
@@ -1095,10 +1099,12 @@ def assemble_deck_html(
       text-wrap: balance;
     }}
 
-    /* 光学悬挂与数据等宽辅助类（yf-aesthetic 第 05/06 条） */
+    /* 光学悬挂、同心圆角与数据等宽辅助类 */
     .opt-list {{ list-style-position: outside; padding-left: 1.1em; }}
     .opt-quote {{ text-indent: -0.45em; }}
     .kpi-pair {{ display: inline-flex; align-items: baseline; gap: 0.16em; font-variant-numeric: tabular-nums; }}
+    .r-concentric-wrap {{ border-radius: var(--r-outer); padding: var(--r-pad); }}
+    .r-concentric-inner {{ border-radius: var(--r-inner); }}
 
     .deck-viewport {{
       position: relative;

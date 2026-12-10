@@ -13,6 +13,8 @@ from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
+from tests._inproc import call_main, load_script_module
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "inspect_pptx.py"
 
@@ -24,12 +26,13 @@ class InspectPptxTests(unittest.TestCase):
         self.root = Path(folder.name)
 
     def inspect(self, deck, baseline=None, *, allow_pages=None, returncode=0):
-        args = [sys.executable, "-X", "utf8", str(SCRIPT), str(deck)]
+        argv = [str(deck)]
         if baseline:
-            args.extend(["--baseline", str(baseline)])
+            argv.extend(["--baseline", str(baseline)])
         if allow_pages is not None:
-            args.extend(["--allow-pages", *map(str, allow_pages)])
-        result = subprocess.run(args, capture_output=True, encoding="utf-8", timeout=20)
+            argv.extend(["--allow-pages", *map(str, allow_pages)])
+        mod = load_script_module(SCRIPT, "yf_inspect_pptx")
+        result = call_main(mod.main, argv)
         self.assertEqual(result.returncode, returncode, result.stderr)
         return json.loads(result.stdout)
 

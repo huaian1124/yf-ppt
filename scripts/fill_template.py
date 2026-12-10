@@ -80,13 +80,13 @@ def unique_pairs(pairs):
     return values
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("template", type=Path, help="含 data-yf-slot 的 HTML 模板")
     parser.add_argument("content", type=Path, help="槽位名到文本的 JSON 对象")
     parser.add_argument("--out", type=Path, required=True, help="独立 HTML 输出路径")
     parser.add_argument("--root", type=Path, help="素材项目根目录，默认是模板所在目录")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         template, content, out = (path.resolve() for path in (args.template, args.content, args.out))
         root = args.root.resolve() if args.root else template.parent

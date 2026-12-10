@@ -163,12 +163,11 @@ class MotionKitAndV116Tests(unittest.TestCase):
             self.assertIn('0.0"%"', num_fmts)
 
     def test_group_report_cinema_style_rotates_all_chapters_and_uses_gradient_scrim(self):
+        from tests._inproc import call_main, load_script_module
+
         out = self.tmp / "cinema_report.pptx"
-        proc = subprocess.run(
-            [sys.executable, "-X", "utf8", str(ROOT / "scripts/group_report.py"),
-             "--in", str(ROOT / "assets/group-report/example.json"), "--out", str(out), "--style", "cinema"],
-            capture_output=True, encoding="utf-8", timeout=40,
-        )
+        mod = load_script_module(ROOT / "scripts/group_report.py", "yf_group_report")
+        proc = call_main(mod.main, ["--in", str(ROOT / "assets/group-report/example.json"), "--out", str(out), "--style", "cinema"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         res = json.loads(proc.stdout)
         self.assertEqual(res["style"], "cinema")

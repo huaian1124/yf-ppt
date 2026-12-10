@@ -1,6 +1,6 @@
-# yf-PPT v2.3.0
+# yf-PPT v2.4.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.3.0 在 **1080p 120fps 有机电影级原生动效**、**`editorial-tech` 三轨高审美字体**与 **OKLCH 感知均匀色彩引擎** 基础上，新增 **7 项反 AI 味硬核工程门禁**（清仓 Tailwind 默认色并提供 6 套策展色板、按 `1px=0.5pt` 校正真实投影字号 `>=14pt` 硬下限、自动拦截工具/DEMO 泄露、三卡泛滥、漂浮错位大数字、机械逐页深浅交替与占位备注），常规首稿文档读取量较 v1.15.0 仍压缩近 89%，27 份文档与所有专项功能 100% 保留。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.4.0 在 **120fps 有机电影级原生动效**、**`editorial-tech` 三轨字体**、**OKLCH 策展色板**与 **反 AI 味硬门禁** 基础上，新增 **真 2K 清晰度交付链路**（坚守 `1920×1080` 逻辑画布与 2×DPR 4K 切片、`optical_lens` 默认 `1.5×` 2K 像素密度、全幅低清底图预警与 H.264 Level 5.1 安全的 `1440p60` 可选视频档）、**同心圆角 Tokens**、**参考图视觉 DNA 自动抽色器（`scripts/extract_palette.py`）**、**4 项扩展 Anti-Slop 门禁（Emoji 刷屏/文字墙/AI 假名/紫蓝渐变）**，并引入 **零依赖按依赖并发测试路由 `tests/run_all.py`** 将全量测试耗时压缩近 10 倍。常规首稿文档读取量仍较 v1.15.0 压缩超 88%，全仓文档与专项功能 100% 保留。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.3.0 在 **1080p 120fps 有�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.3.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.4.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
@@ -39,7 +39,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.3.0 在 **1080p 120fps 有�
 - 预览台用当前源码、素材、图表和备注确认可下载版本。看到待重新导出提示时，重新构建目标格式。旧项目的 `dist/` 里仍可手工打开上次成品。
 - 承接同一份稿时保留 `yf-deck.json`、`web/` 和 `assets/`，换电脑后按需重新安装原字体。生图工具由各工作台提供，有已选封面和配图时可直接沿用。
 - 可用 `python -X utf8 "<技能目录>/scripts/inspect_pptx.py" "改稿.pptx" --baseline "原稿.pptx" --allow-pages 2 5` 检查改动是否只涉及原稿第 2 和第 5 页。省去 `--allow-pages` 可查看全部差异，单独检查一份 PPTX 时也省去 `--baseline`。 [结构验收和页序约定](references/native-pptx.md#只读结构验收)
-- 维护者可以从源码目录运行 `python -m unittest discover -s tests -v` 和 `node --test tests/dsh_plugin.test.mjs`。原生图表测试使用 `python-pptx`。[发布验收与兼容范围](https://github.com/huaian1124/yf-ppt/releases/latest)会随版本更新。
+- 维护者可以从源码目录一键并发运行全量测试（自动路由 Playwright 并并发执行 Node 契约）：`python tests/run_all.py`（亦可指定 `--runtime-python <path>` 或 `--serial`）。[发布验收与兼容范围](https://github.com/huaian1124/yf-ppt/releases/latest)会随版本更新。
 
 ## 许可与上游
 

@@ -318,14 +318,14 @@ def save(deck, output):
         staged.unlink(missing_ok=True)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--in", dest="source", type=Path, required=True, help="小组汇报 JSON")
     parser.add_argument("--out", type=Path, required=True, help="生成的 PPTX")
     parser.add_argument("--static", action="store_true", help="输出完整静态演示")
     parser.add_argument("--style", choices=("classic", "cinema"), default="classic",
                         help="动效风格：classic（默认兼容）或 cinema（旋转圆窗+全连Morph+无缝电影暗晕）")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.out.suffix.casefold() != ".pptx":
             raise ValueError("输出路径需要 .pptx 后缀。")

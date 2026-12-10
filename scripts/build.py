@@ -301,13 +301,13 @@ def export_stage(dist: Path):
         shutil.rmtree(stage)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
     parser.add_argument("action", choices=("preview", "export", "first-draft"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     parser.add_argument("--out-name", default="deck.pptx", help="导出 PPTX 文件名（默认 deck.pptx，目标被占用时可指定新文件名）")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
     from _runtime_utils import configure_utf8_stdio

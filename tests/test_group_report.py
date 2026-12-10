@@ -10,6 +10,8 @@ from zipfile import ZipFile
 from lxml import etree
 from pptx import Presentation
 
+from tests._inproc import call_main, load_script_module
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "assets/group-report/example.json"
 SCRIPT = ROOT / "scripts/group_report.py"
@@ -25,10 +27,13 @@ class GroupReportTests(unittest.TestCase):
         self.addCleanup(ctx.cleanup)
         self.scratch = Path(ctx.name)
 
-    def cli(self, source, output, *flags):
-        return subprocess.run([sys.executable, "-X", "utf8", "-B", str(SCRIPT),
-                               "--in", str(source), "--out", str(output), *flags],
-                              capture_output=True, encoding="utf-8", timeout=40)
+    def cli(self, source, output, *flags, subproc: bool = False):
+        argv = ["--in", str(source), "--out", str(output), *flags]
+        if subproc:
+            return subprocess.run([sys.executable, "-X", "utf8", "-B", str(SCRIPT), *argv],
+                                  capture_output=True, encoding="utf-8", timeout=40)
+        mod = load_script_module(SCRIPT, "yf_group_report")
+        return call_main(mod.main, argv)
 
     def structure(self, result):
         with ZipFile(result) as package:
@@ -37,7 +42,8 @@ class GroupReportTests(unittest.TestCase):
 
     def test_real_entry_outputs_editable_presentation_and_delayed_closing(self):
         output = self.scratch / "课程演示.pptx"
-        proc = self.cli(EXAMPLE, output)
+        # 保留 1 个完整端到端 CLI subprocess 黑盒冒烟
+        proc = self.cli(EXAMPLE, output, subproc=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
         self.assertEqual(report["slides"], 10)

@@ -7,12 +7,15 @@ from pathlib import Path
 from typing import Any
 
 
-# 禁用/预警的 Tailwind 高频默认色板原值（slate / gray / orange / indigo 热门 AI 眼熟色）
+# 禁用/预警的 Tailwind 高频默认色板与 AI 紫蓝科技风原值
+AI_PURPLE_BLUE_HEXES: frozenset[str] = frozenset({
+    "4F46E5", "6366F1", "818CF8", "8B5CF6", "A855F7", "9333EA", "7C3AED", "3B82F6", "2563EB", "60A5FA",
+})
 TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "0F172A", "1E293B", "334155", "475569", "64748B", "94A3B8", "CBD5E1", "E2E8F0", "F1F5F9", "F8FAFC",
     "111827", "1F2937", "374151", "4B5563", "6B7280", "9CA3AF", "D1D5DB", "E5E7EB", "F3F4F6", "F9FAFB",
-    "EA580C", "FB923C", "F97316", "C2410C", "4F46E5", "6366F1", "3B82F6",
-})
+    "EA580C", "FB923C", "F97316", "C2410C",
+}) | AI_PURPLE_BLUE_HEXES
 
 # 6 套非 Tailwind 策展色板预设（全部避开 Tailwind 原值，配合 OKLCH 自动衍生十级色阶与微染中性灰）
 CURATED_PALETTES: dict[str, dict[str, str]] = {

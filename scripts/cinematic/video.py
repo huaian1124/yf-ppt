@@ -19,8 +19,12 @@ PRESETS = {
     DEFAULT_PRESET: ((1280, 720), 60, 40, 2000),
     "1080p120": ((1920, 1080), 120, 51, 3000),
     HIGH_QUALITY_PRESET: ((1920, 1080), 120, 51, 16000),
+    # 2K 60fps 宏块速率 864,000 MB/s 严格落在 H.264 Level 5.1 (983,040 MB/s) 安全线内
+    "1440p60": ((2560, 1440), 60, 51, 14000),
 }
 POSTER = (1920, 1080)
+POSTER_2K = (2560, 1440)
+HIGH_QUALITY_PRESETS = {HIGH_QUALITY_PRESET, "1440p60"}
 MAX_BYTES = 1_500_000
 HIGH_QUALITY_MAX_BYTES = 10_000_000
 ENCODER = ("-c:v", "libx264", "-preset", "medium", "-tune", "fastdecode",
@@ -126,7 +130,7 @@ def inspect_video(path, ffprobe, preset=None):
     if preset is None:
         preset = matching[0] if length < MAX_BYTES and rate <= PRESETS[matching[0]][3] * 1000 else matching[-1]
     _, fps, level, max_kbps = PRESETS[preset]
-    byte_limit = HIGH_QUALITY_MAX_BYTES if preset == HIGH_QUALITY_PRESET else MAX_BYTES
+    byte_limit = HIGH_QUALITY_MAX_BYTES if preset in HIGH_QUALITY_PRESETS else MAX_BYTES
     required = {"codec_name": "h264", "profile": "Main", "level": level, "pix_fmt": "yuv420p", "has_b_frames": 0}
     wrong = [field for field, value in required.items() if stream.get(field) != value]
     if Fraction(stream["avg_frame_rate"]) != fps or Fraction(stream["r_frame_rate"]) != fps:
@@ -143,9 +147,10 @@ def inspect_video(path, ffprobe, preset=None):
             "profile": "Main", "level": level, "b_frames": 0, "audio_streams": 0, "faststart": True}
 
 
-def first_frame(clip, frame, ffmpeg):
+def first_frame(clip, frame, ffmpeg, size=POSTER):
+    pw, ph = size
     command(ffmpeg, "-nostdin", "-v", "error", "-i", clip, "-frames:v", "1", "-vf",
-            "scale=1920:1080:flags=lanczos", frame)
+            f"scale={pw}:{ph}:flags=lanczos", frame)
 
 
 def build_left_scrim_png(path: Path, size: tuple[int, int], peak_alpha: float = 0.56,
@@ -174,7 +179,7 @@ def build_left_scrim_png(path: Path, size: tuple[int, int], peak_alpha: float = 
 
 
 def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET, *, frames=None,
-            scrim_left: float = 0.0, scrim_color: str = "070D14"):
+            scrim_left: float = 0.0, scrim_color: str = "070D14", poster_2k: bool = False):
     if frames is not None and not (source == "-" and raw):
         raise ValueError("生成帧须使用 RGB24 标准输入。")
     if source != "-" and not Path(source).is_file():
@@ -188,9 +193,9 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRES
     poster.parent.mkdir(parents=True, exist_ok=True)
     (width, height), fps, level, max_kbps = PRESETS[preset]
     raw_flags = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps)] if raw else []
-    if preset == HIGH_QUALITY_PRESET:
-        # 短片开始的缓冲余量也会抬高平均码率，给 16 Mbps 验收上限留出空间。
-        crf, vbv_start, peak_kbps, buffer_kb = "18", "0.5", 12000, 12000
+    if preset in HIGH_QUALITY_PRESETS:
+        # 短片开始的缓冲余量也会抬高平均码率，给高画质验收上限留出空间。
+        crf, vbv_start, peak_kbps, buffer_kb = "18", "0.5", min(12000, max_kbps), min(12000, max_kbps)
     else:
         crf, vbv_start, peak_kbps, buffer_kb = "23", "0.1", max_kbps, 2 * max_kbps
     quality_flags = ("-crf", crf, "-x264-params", f"vbv-init={vbv_start}")
@@ -219,10 +224,12 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRES
         receipt = inspect_video(clip, ffprobe, preset)
         if count is not None:
             receipt.update(verify_frame_clock(clip, ffprobe, fps, count))
-        first_frame(clip, frame, ffmpeg)
+        poster_size = POSTER_2K if (poster_2k or preset == "1440p60") else POSTER
+        first_frame(clip, frame, ffmpeg, size=poster_size)
         shutil.copyfile(frame, poster)
         clip.replace(out)
-    return {"output": str(out), "poster": str(poster), "scrim_left": float(scrim_left or 0.0), **receipt}
+    return {"output": str(out), "poster": str(poster), "poster_size": list(poster_size),
+            "scrim_left": float(scrim_left or 0.0), **receipt}
 
 
 def main():
@@ -233,8 +240,9 @@ def main():
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
     parser.add_argument("--preset", choices=PRESETS, default=DEFAULT_PRESET,
-                        help="视频档位，可选 720p60 / 1080p120 / 1080p120-hq")
+                        help="视频档位，可选 720p60 / 1080p120 / 1080p120-hq / 1440p60")
     parser.add_argument("--raw", action="store_true", help="输入为所选档位对应尺寸及帧率的 RGB24 原始帧")
+    parser.add_argument("--poster-2k", action="store_true", help="输出 2560x1440 真 2K 首帧静图（1440p60 自动启用）")
     parser.add_argument("--scrim-left", type=float, default=0.0,
                         help="在视频帧内预烘焙左羽化渐隐暗角峰值不透明度（如 0.56），120fps 零前景重绘")
     parser.add_argument("--scrim-color", default="070D14", help="预烘焙暗角十六进制底色")
@@ -243,7 +251,7 @@ def main():
         encoder = binary("ffmpeg", args.ffmpeg)
         probe = binary("ffprobe", args.ffprobe, encoder)
         emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset,
-                     scrim_left=args.scrim_left, scrim_color=args.scrim_color))
+                     scrim_left=args.scrim_left, scrim_color=args.scrim_color, poster_2k=args.poster_2k))
     except (OSError, KeyError, ValueError, ZeroDivisionError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"无法准备视频：{exc}\n")
 

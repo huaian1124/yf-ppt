@@ -126,14 +126,14 @@ def write_report(path: Path, report: dict) -> None:
             staged.unlink(missing_ok=True)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="只读检查 PPTX 的可编辑对象，并可与原稿逐页比对。")
     parser.add_argument("pptx", type=Path, help="待检查的 PPTX 文件")
     parser.add_argument("--baseline", type=Path, help="按相同页序比对的旧稿或模板")
     parser.add_argument("--allow-pages", type=int, nargs="+", help="仅允许指定原稿页码发生变化，例如 2 4 7")
     parser.add_argument("--summary", action="store_true", help="只输出对象合计与异常页")
     parser.add_argument("--report", type=Path, help="把完整 JSON 报告写到指定文件")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.report and args.report.resolve() in {path.resolve() for path in (args.pptx, args.baseline) if path}:
         parser.error("报告文件必须与原稿和成品的路径不同。")
     if hasattr(sys.stdout, "reconfigure"):

@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scripts import build
+from tests._inproc import call_main
 
 SKILL = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
@@ -33,11 +34,16 @@ class BuildTests(unittest.TestCase):
             '{"title":"测试稿","slides":[{"title":"示例"}]}', encoding="utf-8"
         )
 
-    def command(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [PYTHON, "-X", "utf8", str(SKILL / "scripts/build.py"), args[0], str(self.deck), *args[1:]],
-            capture_output=True, encoding="utf-8", check=True,
-        )
+    def command(self, *args: str, subproc: bool = False):
+        argv = [args[0], str(self.deck), *args[1:]]
+        if subproc:
+            return subprocess.run(
+                [PYTHON, "-X", "utf8", str(SKILL / "scripts/build.py"), *argv],
+                capture_output=True, encoding="utf-8", check=True,
+            )
+        proc = call_main(build.main, argv)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc
 
     def test_native_table_writes_lines_before_cell_fill(self) -> None:
         from html_to_pptx import _emit_table_item
@@ -82,7 +88,8 @@ class BuildTests(unittest.TestCase):
         parts.mkdir()
         (self.deck / "web/theme.json").write_text('{"title":"课堂展示"}', encoding="utf-8")
         (parts / "s01.html").write_text('<main><h1>一页示例</h1></main>', encoding="utf-8")
-        result = self.command("export", "--html-only")
+        # 保留 1 个完整端到端 CLI subprocess 黑盒冒烟
+        result = self.command("export", "--html-only", subproc=True)
         self.assertIn("deck_shell", result.stdout)
         content = (self.deck / "dist/deck.html").read_text(encoding="utf-8")
         self.assertIn('data-canvas="1440x1080"', content)
@@ -161,46 +168,82 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(data["html"], "dist/deck.html")
         self.assertNotIn("htmlDownload", data)
 
-    def test_enabled_wheel_moves_once_per_gesture_and_ignores_zoom(self):
+
+class BuildBrowserTests(unittest.TestCase):
+    """共享单次 Chromium 启动，按用例创建独立 browser context（100% 隔离且省 1 次浏览器冷启）。"""
+
+    _pw = None
+    _browser = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            self.skipTest("滚轮测试需要 Playwright。")
+            raise unittest.SkipTest("浏览器测试需要 Playwright。")
         from _runtime_utils import launch_chromium
 
+        cls._pw = sync_playwright().start()
+        try:
+            cls._browser = launch_chromium(
+                cls._pw, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+            )
+        except RuntimeError as error:
+            cls._pw.stop()
+            cls._pw = None
+            raise unittest.SkipTest(str(error))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._browser is not None:
+            cls._browser.close()
+            cls._browser = None
+        if cls._pw is not None:
+            cls._pw.stop()
+            cls._pw = None
+
+    def setUp(self) -> None:
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.deck = Path(scratch.name)
+        (self.deck / "web").mkdir()
+        (self.deck / "dist").mkdir()
+        (self.deck / "yf-deck.json").write_text(
+            '{"title":"测试稿","slides":[{"title":"示例"}]}', encoding="utf-8"
+        )
+
+    def _export_html(self) -> None:
+        proc = call_main(build.main, ["export", str(self.deck), "--html-only"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_enabled_wheel_moves_once_per_gesture_and_ignores_zoom(self):
         parts = self.deck / "web/slides"
         parts.mkdir()
         for i in range(1, 4):
             (parts / f"s{i:02}.html").write_text(f"<main><h1>第 {i} 页</h1></main>", encoding="utf-8")
         (self.deck / "web/theme.json").write_text('{"wheel_navigation":true}', encoding="utf-8")
-        self.command("export", "--html-only")
-        with sync_playwright() as playwright:
-            try:
-                browser = launch_chromium(playwright)
-            except RuntimeError as error:
-                self.skipTest(str(error))
-            with browser:
-                page = browser.new_page(offline=True)
-                page.goto((self.deck / "dist/deck.html").as_uri())
-                wheel = """settings => window.dispatchEvent(new WheelEvent('wheel', settings))"""
-                current = "() => window.deckApi.current()"
-                page.evaluate(wheel, {"deltaY": 100, "ctrlKey": True})
-                self.assertEqual(page.evaluate(current), 1)
-                page.evaluate(wheel, {"deltaX": 120, "deltaY": 10})
-                self.assertEqual(page.evaluate(current), 1)
-                page.evaluate(wheel, {"deltaY": 100})
-                page.evaluate(wheel, {"deltaY": 100})
-                self.assertEqual(page.evaluate(current), 2)
-                page.keyboard.press("ArrowDown")
-                self.assertEqual(page.evaluate(current), 3)
+        self._export_html()
+        ctx = self._browser.new_context(offline=True)
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto((self.deck / "dist/deck.html").as_uri())
+        wheel = """settings => window.dispatchEvent(new WheelEvent('wheel', settings))"""
+        current = "() => window.deckApi.current()"
+        page.evaluate(wheel, {"deltaY": 100, "ctrlKey": True})
+        self.assertEqual(page.evaluate(current), 1)
+        page.evaluate(wheel, {"deltaX": 120, "deltaY": 10})
+        self.assertEqual(page.evaluate(current), 1)
+        page.evaluate(wheel, {"deltaY": 100})
+        page.evaluate(wheel, {"deltaY": 100})
+        self.assertEqual(page.evaluate(current), 2)
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate(current), 3)
 
     def test_liquid_glass_refracts_local_photo_offline_and_falls_back(self):
         try:
             from PIL import Image, ImageDraw
-            from playwright.sync_api import sync_playwright
         except ImportError:
-            self.skipTest("液态玻璃测试需要 Pillow 和 Playwright。")
-        from _runtime_utils import launch_chromium
+            self.skipTest("液态玻璃测试需要 Pillow。")
 
         parts = self.deck / "web/slides"
         parts.mkdir()
@@ -218,33 +261,31 @@ class BuildTests(unittest.TestCase):
             '<h2>可编辑标题</h2></section><aside data-yf-glass="tinted">摘要</aside>',
             encoding="utf-8",
         )
-        self.command("export", "--html-only")
+        self._export_html()
         url = (self.deck / "dist/deck.html").as_uri()
-        with sync_playwright() as playwright:
-            try:
-                browser = launch_chromium(playwright, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-            except RuntimeError as error:
-                self.skipTest(str(error))
-            with browser:
-                page = browser.new_page(offline=True)
-                page.goto(url)
-                self.assertEqual(page.locator(".yf-glass-lens").count(), 0)
-                page.keyboard.press("ArrowRight")
-                lens = page.locator("#glass > canvas.yf-glass-lens")
-                lens.wait_for(state="visible", timeout=5000)
-                red, _, blue, alpha = lens.evaluate(
-                    "el => Array.from(el.getContext('2d').getImageData(el.width - 3, el.height / 2, 1, 1).data)"
-                )
-                self.assertGreater(alpha, 200)
-                self.assertGreater(red, blue, "右侧玻璃边缘应向内取到红色区域")
-                self.assertTrue(page.get_by_role("heading", name="可编辑标题").is_visible())
-                self.assertEqual(page.locator('[data-yf-glass="tinted"] canvas').count(), 0)
+        ctx = self._browser.new_context(offline=True)
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto(url)
+        self.assertEqual(page.locator(".yf-glass-lens").count(), 0)
+        page.keyboard.press("ArrowRight")
+        lens = page.locator("#glass > canvas.yf-glass-lens")
+        lens.wait_for(state="visible", timeout=5000)
+        red, _, blue, alpha = lens.evaluate(
+            "el => Array.from(el.getContext('2d').getImageData(el.width - 3, el.height / 2, 1, 1).data)"
+        )
+        self.assertGreater(alpha, 200)
+        self.assertGreater(red, blue, "右侧玻璃边缘应向内取到红色区域")
+        self.assertTrue(page.get_by_role("heading", name="可编辑标题").is_visible())
+        self.assertEqual(page.locator('[data-yf-glass="tinted"] canvas').count(), 0)
 
-                reduced = browser.new_page(offline=True, reduced_motion="reduce")
-                reduced.goto(f"{url}?slide=2")
-                self.assertEqual(reduced.locator(".yf-glass-lens").count(), 0)
-                self.assertEqual(reduced.locator("#glass").evaluate("el => getComputedStyle(el).backdropFilter"), "none")
-                self.assertTrue(reduced.get_by_role("heading", name="可编辑标题").is_visible())
+        reduced_ctx = self._browser.new_context(offline=True, reduced_motion="reduce")
+        self.addCleanup(reduced_ctx.close)
+        reduced = reduced_ctx.new_page()
+        reduced.goto(f"{url}?slide=2")
+        self.assertEqual(reduced.locator(".yf-glass-lens").count(), 0)
+        self.assertEqual(reduced.locator("#glass").evaluate("el => getComputedStyle(el).backdropFilter"), "none")
+        self.assertTrue(reduced.get_by_role("heading", name="可编辑标题").is_visible())
 
 
 if __name__ == "__main__":

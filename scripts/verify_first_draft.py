@@ -16,7 +16,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from motion_kit.palette import detect_tailwind_hexes, hex_to_oklch
+from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, hex_to_oklch
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -28,6 +28,10 @@ NS = {
 MEDIA_TYPES = {"audio", "video", "media"}
 MEDIA_NODES = MEDIA_TYPES | {"audioFile", "videoFile", "snd"}
 TOOL_LEAK_RE = re.compile(r"(?i)\b(?:yf-?ppt|demo|placeholder|todo|v\d+\.\d+\.\d+)\b|(?:模板|工具|版本|极简)自测|自测\s*[·:：]|极简样例|待补充|占位文字")
+EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]")
+CLICHE_NAME_RE = re.compile(
+    r"(?i)\b(?:sarah\s+chen|marcus\s+chen|alex\s+rivera|emily\s+zhang|elena\s+rostova|john\s+doe|jane\s+doe|acme\s+corp|techcorp|innovatex)\b|某某科技|示例有限公司"
+)
 CN_STEP_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_STEP_RE = re.compile(r"第([一二三四五六七八九\d])[步章]")
 
@@ -191,6 +195,12 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     polarity_seq: list[tuple[int, str]] = []
     small_body_pages: list[str] = []
     tool_leak_hits: list[str] = []
+    cliche_name_hits: list[str] = []
+    wall_text_pages: list[str] = []
+    emoji_pages: list[str] = []
+    total_emojis = 0
+    low_res_fullbleed_pages: list[str] = []
+    min_fullbleed_w: int | None = None
     short_notes_pages: list[int] = []
     floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
 
@@ -216,6 +226,9 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         max_title_pt = 0.0
         dec_nums_on_page: set[int] = set()
         has_content_visual = False
+        page_emojis = 0
+        page_body_chars = 0
+        page_max_box_chars = 0
         for shape in slide.shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 area = (shape.width * shape.height) / max(1, deck.slide_width * deck.slide_height)
@@ -223,6 +236,15 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     small_pics += 1
                 elif 0.04 <= area <= 0.85:
                     has_content_visual = True
+                if area >= 0.75 and not shape.name.startswith("!!"):
+                    try:
+                        img_w = int(shape.image.size[0])
+                        if img_w >= 400:
+                            min_fullbleed_w = img_w if min_fullbleed_w is None else min(min_fullbleed_w, img_w)
+                            if img_w < 1920:
+                                low_res_fullbleed_pages.append(f"P{page}({img_w}px)")
+                    except Exception:
+                        pass
             if shape.has_chart or shape.has_table:
                 has_content_visual = True
             if shape.has_text_frame and not hidden(shape):
@@ -232,7 +254,18 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     m_leak = TOOL_LEAK_RE.search(txt_clean)
                     if m_leak:
                         tool_leak_hits.append(f"P{page}:{m_leak.group(0)}")
+                    m_cliche = CLICHE_NAME_RE.search(txt_clean)
+                    if m_cliche:
+                        cliche_name_hits.append(f"P{page}:{m_cliche.group(0)}")
+                    em_cnt = len(EMOJI_RE.findall(txt_clean))
+                    if em_cnt:
+                        page_emojis += em_cnt
+                        total_emojis += em_cnt
                     is_footer_or_header = (shape.top >= deck.slide_height * 0.87 or shape.top <= deck.slide_height * 0.11)
+                    if not is_footer_or_header:
+                        compact_len = len(re.sub(r"\s+", "", txt_clean))
+                        page_body_chars += compact_len
+                        page_max_box_chars = max(page_max_box_chars, compact_len)
                     is_pure_2d_num = bool(re.fullmatch(r"0?[1-9]", txt_clean))
                     for p_obj in shape.text_frame.paragraphs:
                         for r_obj in p_obj.runs:
@@ -276,6 +309,10 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
 
         if body_pts:
             small_body_pages.append(f"P{page}({min(body_pts):.1f}pt)")
+        if page_emojis >= 3:
+            emoji_pages.append(f"P{page}({page_emojis}枚)")
+        if page_max_box_chars > 180 or page_body_chars > 450:
+            wall_text_pages.append(f"P{page}({page_body_chars}字)")
         # 装饰大数字与「第一步/第X章」双编号冲突检查
         joined_txt = " ".join(slide_texts)
         if dec_nums_on_page:
@@ -408,6 +445,26 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     if short_notes_pages:
         anti_ai_flags.add("placeholder-notes")
         warnings.append(f"第 {', '.join(map(str, short_notes_pages[:6]))} 页讲者备注过短（<15字），请替换为实用口播要点。")
+    # --- v2.4.0 扩展确定性 Anti-Slop 与 2K 背景清晰度检测 ---
+    pb_hits = sorted(all_srgb_hexes & AI_PURPLE_BLUE_HEXES)
+    if len(pb_hits) >= 2:
+        anti_ai_flags.add("ai-purple-gradient")
+        warnings.append(f"检测到 AI 紫蓝默认科技配色（{', '.join(pb_hits[:4])}），建议改用克制策展色板。")
+    if emoji_pages or total_emojis >= 5:
+        anti_ai_flags.add("emoji-spam")
+        detail = ", ".join(emoji_pages[:5]) if emoji_pages else f"全稿 {total_emojis} 枚"
+        warnings.append(f"检测到装饰性 Emoji 刷屏（{detail}），正式汇报建议改用编号/几何锚点替代。")
+    if wall_text_pages:
+        anti_ai_flags.add("wall-of-text")
+        warnings.append(f"检测到高密度文字墙（{', '.join(wall_text_pages[:5])}），建议精炼为要点或拆分图表。")
+    if cliche_name_hits:
+        anti_ai_flags.add("ai-cliche-names")
+        msg = f"检测到 AI 模板假名/假公司占位（{', '.join(cliche_name_hits[:5])}），请替换为真实或本土自然名称。"
+        (errors if strict_aesthetic else warnings).append(msg)
+    if low_res_fullbleed_pages:
+        warnings.append(
+            f"全幅背景图分辨率低于 1080p（{', '.join(low_res_fullbleed_pages[:5])}），2K 屏投放建议升级至 >=2560×1440 高清素材。"
+        )
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     quality = {
@@ -420,6 +477,8 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         "anti_ai_flags": sorted(anti_ai_flags),
         "media_files": media_files,
         "size_mb": round(size_bytes / 1_000_000, 2),
+        "min_fullbleed_width_px": min_fullbleed_w,
+        "hi_res_2k_ready": (min_fullbleed_w is None or min_fullbleed_w >= 1920),
         "fps120_ready": size_bytes <= 15_000_000 and not any("碎片小图" in w for w in warnings),
     }
     return {

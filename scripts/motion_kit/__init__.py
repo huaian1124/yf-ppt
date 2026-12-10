@@ -138,12 +138,14 @@ def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
     shape_kind = str(layer.get("shape", "circle")).strip().lower()
     ring_hex = str(layer.get("ring_color") or default_accent).lstrip("#")
     w, h = float(layer["w"]), float(layer["h"])
-    key = f"lens:{img_path}:{shape_kind}:{ring_hex}:{round(w)}x{round(h)}"
+    out_scale = float(layer.get("output_scale", 1.5))
+    key = f"lens:{img_path}:{shape_kind}:{ring_hex}:{round(w)}x{round(h)}:{out_scale:.2f}"
     if key not in cache:
         crop_off = tuple(layer.get("crop_offset", (0.58, 0.46)))
         cache[key] = build_optical_lens_png(
             img_path, (max(120, min(1200, round(w))), max(120, min(1200, round(h)))),
-            shape=shape_kind, crop_offset=(float(crop_off[0]), float(crop_off[1])), ring_hex=ring_hex,
+            shape=shape_kind, crop_offset=(float(crop_off[0]), float(crop_off[1])),
+            ring_hex=ring_hex, output_scale=out_scale,
         )
     pic = slide.shapes.add_picture(BytesIO(cache[key]), px(layer["x"]), px(layer["y"]), px(w), px(h))
     pic.name = str(layer.get("name") or "!!lens-arc")

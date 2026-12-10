@@ -416,10 +416,14 @@ def build_optical_lens_png(
     shape: str = "circle",
     crop_offset: tuple[float, float] = (0.58, 0.46),
     ring_hex: str = "B84A27",
+    output_scale: float = 1.5,
 ) -> bytes:
-    """生成带 2× 超采样抗锯齿曲边与同图偏移折射效果的光学透镜 PNG。"""
+    """生成带超采样抗锯齿曲边与真 2K 像素密度（默认 1.5×）的光学透镜 PNG。"""
     w, h = size
-    hi_w, hi_h = w * 2, h * 2
+    scale = max(1.0, min(2.0, float(output_scale)))
+    out_w, out_h = max(120, min(1800, round(w * scale))), max(120, min(1800, round(h * scale)))
+    ss = max(2.0, scale * 1.5)
+    hi_w, hi_h = round(w * ss), round(h * ss)
     with Image.open(image_path) as raw:
         photo = ImageOps.exif_transpose(raw).convert("RGBA")
         fitted = ImageOps.fit(photo, (hi_w, hi_h), Image.Resampling.LANCZOS, centering=crop_offset)
@@ -438,8 +442,8 @@ def build_optical_lens_png(
     if shape == "circle":
         ac = tuple(int(ring_hex.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
         od = ImageDraw.Draw(out)
-        od.ellipse((8, 8, hi_w - 8, hi_h - 8), outline=(*ac, 185), width=6)
-    final = out.resize((w, h), Image.Resampling.LANCZOS)
+        od.ellipse((8, 8, hi_w - 8, hi_h - 8), outline=(*ac, 185), width=max(6, round(3 * ss)))
+    final = out.resize((out_w, out_h), Image.Resampling.LANCZOS)
     buf = BytesIO()
     final.save(buf, format="PNG", optimize=True)
     return buf.getvalue()

@@ -1,6 +1,6 @@
-# 可编辑原生首稿（v2.3.0 单页速查）
+# 可编辑原生首稿（v2.4.0 单页速查）
 
-标准：**1920×1080 高清、120fps 流畅、可编辑字表图、无硬盒有机动效、去 AI 味策展审美**。读本页直接开工。
+标准：**`1920×1080` 逻辑画布 × 2K 级清晰度（矢量无限分辨率 + 2×DPR 切片 + 1.5× 圆镜 + 2K 底图）、120fps 流畅、可编辑字表图、无硬盒有机动效、去 AI 味策展审美**。读本页直接开工。
 
 ## 1. 结构与命令
 
@@ -9,11 +9,13 @@
 ├── yf-deck.json          # title, ratio:"16:9", canvas:[1920,1080], slides[{title,notes,sources,charts,motion_layers}]
 ├── web/theme.json        # palette(warm-editorial|ink-studio|celadon-craft|cobalt-press|burgundy-folio|obsidian-brass), font_style(editorial-tech|tech|serif|...), accent, motion
 ├── web/slides/s01.html.. # 顶行 <!-- slide: {"slide_number":1,"bg":"#151311","transition":"morph","transition_dur":820} -->
-└── assets/media/*.jpg    # 同画风本地高清素材（禁外链/水印）
+└── assets/media/*.jpg    # 同画风本地高清素材（全幅背景优先 2560×1440，硬底线 >=1920×1080，禁外链/水印）
 ```
 
 ```powershell
 python -X utf8 "<skill>/scripts/setup_runtime.py" "<deck>" --mode build
+# 可选：从用户标杆参考图自动抽取零 Tailwind 视觉 DNA 并生成 web/theme.json
+python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/theme.json" --compact
 & "<deck>/.yf-ppt-runtime/Scripts/python.exe" -X utf8 "<skill>/scripts/build.py" first-draft "<deck>"
 & "<deck>/.yf-ppt-runtime/Scripts/python.exe" -X utf8 "<skill>/scripts/verify_first_draft.py" "<deck>/dist/deck.pptx" --compact --strict-aesthetic
 ```
@@ -22,8 +24,8 @@ python -X utf8 "<skill>/scripts/setup_runtime.py" "<deck>" --mode build
 
 - **真实投影字号（`1920×1080` 下 `1px = 0.5pt`！）**：**正文硬下限 `>=28px（14pt）`**、小标 `34–40px（17–20pt）`、内容主标 `56–76px（28–38pt）`、封面主标 `96–120px（48–60pt）`、页脚 `>=22px（11pt）`。推 `editorial-tech`（思源宋体大标 × 思源黑体正文 × `Bahnschrift` 等宽数字），PPTX ≥28px 自动开 `kern="1200"`；左对齐防孤字，严禁空壳大卡。
 - **去 Tailwind 策展配色**：**禁用 Tailwind `slate/gray/orange/indigo` 原值（如 `#0F172A`/`#1E293B`/`#EA580C`）**；选用 `theme.palette` 或自定品牌 `accent`，引擎自动按 OKLCH 生成 `--accent-50..900`、品牌微染 `--neutral-50..950`、`--surface-1/2/3` 与随境 `--shadow-tint`；**深浅极性按章节切换，禁止逐页机械交替**。
-- **反套路与真内容**：同一版式全稿 `<=2` 次、**三卡并排上限 1 页**（优先用数据图/时间轴/对比矩阵代替）；**默认关闭装饰性大数字与背景水印**（若用须固定位置且与页内序号一致）；每页至少含 1 个具体数字/案例/图/实景素材；讲者备注须为实用口播（`>=15` 字）；**封面与页脚禁现工具名、版本号或 `DEMO` 字样**。
-- **拒硬盒、零空壳、120fps**：禁 3D `prism`/方块翻页；内容页 Morph `680–900ms` 且主标题/核心卡 `delay<=80ms` 直出；原生稿 `<=12 MB`、零散小图 `<=8/页`；视频路线用 `video.py --preset 1080p120 --scrim-left 0.56` 预烘焙暗角。
+- **反套路、同心圆角与真内容**：同一版式全稿 `<=2` 次、**三卡并排上限 1 页**；嵌套圆角遵循同心公式 `R_inner = max(0, R_outer - padding)`（内置 `.r-concentric-wrap`/`.r-concentric-inner`）；禁 **Emoji 刷屏、文字墙（单框>180字/单页>450字）、AI 紫蓝渐变与假人名（Sarah Chen / Acme Corp 等）**；默认关闭装饰大数字与背景水印；每页至少含 1 个具体数字/案例/图/实景素材；备注 `>=15` 字；**禁现工具名、版本号或 `DEMO` 字样**。
+- **拒硬盒、零空壳、2K 清晰且 120fps**：禁 3D `prism`/方块翻页；内容页 Morph `680–900ms` 且主标题/核心卡 `delay<=80ms` 直出；原生稿 `<=12 MB`、零散小图 `<=8/页`；`optical_lens` 默认 `1.5×` 2K 像素密度；视频高刷主力 `video.py --preset 1080p120 --scrim-left 0.56`，2K 视频可选 `--preset 1440p60`（严格符合 H.264 Level 5.1）。
 
 ## 3. 有机转场与 `motion_layers` 原语
 
