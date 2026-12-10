@@ -17,10 +17,10 @@
 
 ```powershell
 python "<技能目录>/scripts/setup_runtime.py" "<项目目录>" --mode build
-python -X utf8 "<技能目录>/scripts/group_report.py" --in "<项目目录>/group-report/example.json" --out "<项目目录>/dist/汇报.pptx"
+python -X utf8 "<技能目录>/scripts/group_report.py" --in "<项目目录>/group-report/example.json" --out "<项目目录>/dist/汇报.pptx" --style cinema
 ```
 
-第二条命令使用初始化输出的 Python。加 `--static` 可以生成完整静态版。更换图表、表格、较复杂的正文或学校模板时，可先在 PowerPoint 编辑这份结构，或走[原生改稿](native-pptx.md)。保留顶层 `!!圆窗N-画面` 和 `!!圆窗N-弧1` 至 `!!圆窗N-弧4` 的同名同类对象后再调整位置。视图小的场合优先缩短文本和数量。
+第二条命令使用初始化输出的 Python。`--style cinema` 启用旋转带投影圆窗、全章节连续 Morph、奇偶章左右重心轮换与 3-stop 无缝羽化电影双段收尾（`0.9s` 呼吸停顿 + `0.85s` 显影）；省去 `--style` 默认保持 `classic` 兼容版；加 `--static` 生成纯静态版。更换图表、表格、较复杂的正文或学校模板时，可先在 PowerPoint 编辑这份结构，或走[原生改稿](native-pptx.md)。保留顶层 `!!圆窗N-画面` 和 `!!圆窗N-弧1` 至 `!!圆窗N-弧4` 的同名同类对象后再调整位置。视图小的场合优先缩短文本和数量。
 
 ## 做成双镜头视频封底
 

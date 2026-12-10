@@ -71,6 +71,7 @@ python -X utf8 "<skill>/scripts/cinematic/video.py" --preset 1080p120 --in 高�
 ```
 
 - 已从图片铺满画布的底稿，可用 `replace_background` 指定移除那张原生图片。新增卡片在原生背景上、原稿内容下。其 `!!章节玻璃卡` 可跨页匹配，需要其它对象连动时为相邻页的同类型形状设同名 `!!` 锚点。字号和段落留白先在底稿确定。字重用够粗的无衬线，必要时通过 `glass.font` 显式选择授权字体文件。
+- **1080p 120fps 预烘焙羽化暗角（推荐替代实心黑箱）**：调用 `scripts/cinematic/video.py --preset 1080p120 --scrim-left 0.56` 直接将左羽化透明暗角预烘焙进 MP4 帧与首帧 PNG，既在 120Hz 放映下零前景半透明重绘掉帧，又保持画面全幅通透与全时长高对比护字；`native.py:movie()` 支持传入 `delayed_entrances` 将视频 `playFrom(0.0)` 与延迟文字淡入并行写入同一 `mainSeq`。
 - 跨章在进入该页时用 750 ms 右向 Prism，`isContent=1` 让播放器分别处理内容与背景。同章用 550 ms `byObject` Morph。两类高级转场都有 `mc:Fallback` 快速淡化。视频页的 `p:cMediaNode` 静音并无限重复，`playFrom(0.0)` 在主时序开始时触发，首帧独立挂到视频对象上。单页入场固定 280 ms、`decel=100000`，只选需要入场的顶层内容组。指定页会重做转场和页内时序。
 - `avoid` 列出进度条等与文字同样需要避让镂空的对象。这些对象和 `kicker` 不放进 `motions`。虚线默认避让所穿过的顶层文字区，`labels` 可加指定对象。若已有同位置的原生连接线，`dividers[].replace` 填原连接线名称，避免重叠。
 - 三线表删掉 `tableStyleId`，用原生单元格边框保留表头顶线、表头底线及表底线。图表 `secondary` 用从 0 开始的系列下标，支持分类轴折线、面积或纵向柱形图，至少各留一条主、次轴系列。已有同样的双轴配置可复用。修改写到 `chart_part._element`，保存后重开图表，核对数值轴、图例、系列缓存及工作簿。

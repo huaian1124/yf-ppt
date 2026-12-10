@@ -1,30 +1,54 @@
-# 可编辑原生首稿
+# 可编辑原生首稿（自包含速查手册）
 
-用户说「做一个 PPT」「把材料变成演示」或要求整稿翻新时，直接交付可以上台放映的可编辑 PPTX。按用户指定的受众、画幅、品牌和交付格式制作。严格沿用母版、静态输出、只改几页、网页和视频各走 `SKILL.md` 的对应流程。
+常规新建或整稿翻新统一走本流程：**16:9（1920×1080）高清画布、120fps 流畅渲染、原生可编辑文字/表格/图表、多样化原生动态转场**。读完本页即可直接开工，无需跳读其他文档。
 
-1. 用用户资料定出演讲主线，每页写一句听众要记住的结论。保留数据口径、来源和备注。把长段讲稿放备注，缺失的实测内容保留待补或标成示例。资料足够时自行确定设计，完成首稿后再交给用户看。
-2. 按内容挑贯穿物件与版式。照片叙事可用同一照片的全景、局部和取景框。数据汇报让高亮区域随读图顺序移动，保留原生表格或图表的数据。技术讲解让结构图、信号探针或流程节点沿演讲顺序变形。统一字体、用色和对齐基线，按信息量切换封面、证据页与结尾的构图。把关键结论放在大字上，最后一页留下结论、下一步或问答入口。
-3. 在动手做页时逐对指定观众要跟随的对象、起止位置和停下后要看的信息。封面到下一页、章节之间和收尾都安排对应。用移动、缩放、旋转或取景变化把主要内容连起来，常规换页先用约 0.7～1.0 秒，按试播调节。保持主要对象突出，减少全屏透明叠层和无关运动。通常用手动翻页，自动连播按交付要求开启。
-4. 默认使用 16:9、1920×1080 设计画布。位图按最终取景尺寸选清晰的本地素材，照片可独立替换。文字、标注、流程形状、表格和能重建的数据图表保留为原生对象。窗景、分瓣与摆光需要复杂形状时，复用[全稿原生动态换页](native-motion.md)的构造与验收方式。
+## 1. 项目骨架与最小运行流
 
-## 构建和检查
-
-按[本地构建](codex-local.md)准备 `yf-deck.json`、主题和每页 HTML 分片。用 `data-transition="morph"` 声明入页转场。相邻页把独立可见的原生对象设成同一个 `data-morph-id`，确保导出类型一致并改动实际几何。HTML 会转换成带 `!!` 的形状名称。整页背景和原生图表本体无需强行配对，可联动取景框、照片、数字标签或图中指示物。
-
-```html
-<section class="slide" data-transition="morph" data-transition-dur="820">
-  <div data-morph-id="focus"
-       style="position:absolute;left:1080px;top:190px;width:560px;height:500px;background:#126C60"></div>
-</section>
+```text
+<deck>/
+├── yf-deck.json          # 清单：title, ratio, canvas:[1920,1080], slides[{title, notes, sources, charts, motion_layers}]
+├── web/theme.json        # 主题：font_style(tech|sans|serif|editorial|poster|kinetic|wenkai), motion(refined|cinematic), global_css
+├── web/slides/s01.html.. # 单页分片，顶行注释：<!-- slide: {"slide_number":1,"bg":"#0B1117","transition":"morph","transition_dur":960} -->
+└── assets/media/*.jpg    # 高清同画风本地素材（禁外链/禁水印）
 ```
 
-上一页用同一 `data-morph-id="focus"`，给它符合上页构图的不同坐标或大小。手工编排的原生稿，在 PPT 选择窗格用相同的 `!!focus` 对应对象，再运行只读脚本。单页稿直接核验版式与可编辑性。
+初始化与构建验收命令（默认输出紧凑摘要，省上下文 Token）：
 
 ```powershell
-& $yfPython "$yfSkill/scripts/build.py" first-draft $yfDeck
-& $yfPython "$yfSkill/scripts/verify_first_draft.py" "$yfDeck/dist/deck.pptx"
+python -X utf8 "<skill>/scripts/setup_runtime.py" "<deck>" --mode build
+& "<deck>/.yf-ppt-runtime/Scripts/python.exe" -X utf8 "<skill>/scripts/build.py" first-draft "<deck>"
+& "<deck>/.yf-ppt-runtime/Scripts/python.exe" -X utf8 "<skill>/scripts/verify_first_draft.py" "<deck>/dist/deck.pptx" --compact
 ```
 
-构建会在发布文件前核对可见页可编辑内容、相邻页对象平滑转换与真实几何变化，以及无音视频播放关系。失败按报告页码修稿。通过时首稿报告在 `dist/deck.first-draft.json`，其中的 SHA-256 对应这份 PPTX。第二条命令适合验收来自其他工作流或手动修改后的 PPTX。
+## 2. 画风、排版与 120fps 高清红线
 
-交首稿前，将 PPTX 每页渲染后查看标题层级、投影字号、边界、中文断行、图片裁剪及数据。多条数据曲线的标签相挤时，在图表配置中用 `"data_labels": false`，将关键数值单独放在图旁。用 PowerPoint 或 WPS 从封面放到结尾，确认每次翻页的主体能跟住，入页时文字及时可读。发现跳切、错误配对或溢出就在交付前修正。记录实际使用的播放器、渲染和抽查范围。运行速度按播放设备实测。
+- **配色反套路**：禁默认 AI 紫蓝渐变与泛黄米底；科技/汇报用深炭棚 `#0B1117` × 通透冷白 `#F4F6F9` 明暗交替 + 1 个高饱和强调色（如信号橙 `#EA580C` / 朱砂红 `#C8102E`）。同套配图须由同一母图派生不同镜头（全景/特写/俯视/收尾）。
+- **可读性铁律**：`1920×1080` 下主标 `46–76px`、小标 `24–30px`、正文 `20–24px`、`letter-spacing:0` 防粗体粘连；叠加图片文字须加羽化暗晕确保 WCAG 正文 ≥ 4.5:1、标题 ≥ 7:1；单页不超过 450 字。
+- **120fps 性能红线**：① 原生无视频稿控制 PPTX 体积 ≤ 12 MB、单页零散小图 ≤ 8 张、大阴影 ≤ 3 层；② 需内嵌视频时用 `scripts/cinematic/video.py --preset 1080p120 --scrim-left 0.56` 直接将左羽化暗角预烘焙进 **1080p 120fps** MP4 与首帧 PNG（零前景半透明矢量重绘掉帧）。
+
+## 3. 多样化原生转场与 `motion_layers` 原语速查
+
+### A. 网页分片声明（HTML + PPTX 同源）
+- **跨页转场**（`slide` 顶行 `transition`）：`morph`（主干，配同名独立叶子 `data-morph-id="xxx"`）· `prism`（跨章 3D 立体棱柱）· `push-up` · `wipe` · `zoom` · `fade`（终章短切）。
+- **原生旋转与阴影直通**：在元素上加 `data-pptx-rot="-90"`（原生 `shape.rotation` 零截图）、`data-pptx-shadow="deep-slot|lens-soft|text-subtle"`、`data-pptx-fill="slide-bg"`（`<p:sp useBgFill="1">`）。
+- **页内二段微动效**（`data-anim` + `data-anim-delay` + `data-anim-dur` + `data-anim-offset`）：
+  `float-up` · `float-left` · `scale-in` · `wipe` / `wipe-up` / `wipe-right` · **`blinds-h`**（目录双拍水平百叶窗）· **`cinema-fade`**（电影封底 `delay=900ms, dur=850ms` 呼吸显影）。**严禁对已配对 `data-morph-id` 锚点叠加入场动画。**
+
+### B. `yf-deck.json` 高级原生动效原语（每页 `motion_layers` 1 行调用）
+编译期自动注入精确 Z-order（`z:"behind"` 垫于文字下，`z:"front"` 置顶）并自动按哈希共享媒体流保 120fps 轻量：
+- **四层差速逆旋谐波光圈**（开场闭锁 P00 → 旋开封面 P01 → 叠瓦横排四环目录 → 收束）：
+  `{"type":"bg_dim","alpha":0.34}` + `{"type":"aperture_rings","mode":"locked|expanded|directory|closing","cx":960,"cy":540,"outer_d":900,"use_bg_fill":true}`（外径 ≤ 94%H 防超画幅穿帮）
+- **边缘双态章节拨轮**（章节页 22% 展翼 `+90°` 拨转 ↔ 正文页 6% 极窄弧轨让出 88% 画布）：
+  `{"type":"edge_rotor","state":"wing|rail","step":0,"side":"right","images":["assets/media/a.jpg","..."]}`
+- **零位图细线导游环**（套住图表峰值/核心结论，跨页旋转导视）：
+  `{"type":"orbit_ring","cx":1200,"cy":420,"d":180,"rot":45,"color":"EA580C"}`
+- **光学折射弧镜 / 放射光盘 / 3-stop 电影羽化暗晕**：
+  `{"type":"optical_lens","image":"...","x":1300,"y":180,"w":520,"h":720,"shape":"circle|arc_right|arc_left"}`
+  `{"type":"sunburst","cx":960,"cy":540,"d":1100,"rot":30,"alpha":0.22}`
+  `{"type":"gradient_scrim","direction":"left","span":0.58,"color":"070D14","alpha":0.62}`（封底去 UI 噪音：撤顶栏/进度条/Q&A 灰框，全幅出血 + 衬线主标 + 0.9s 呼吸显影）
+
+## 4. 原生可编辑图表、表格与交付
+
+- **图表**：HTML 中把白底外框与图标题放在外层，仅纯绘图占位区写 `data-yf-native-chart="<id>"`；在 `yf-deck.json` 对应页填 `charts`（`type: column|bar|line`, `box:[x,y,w,h]`, `categories`, `series`, `number_format:"0.0\"%\""`, `line_width_pt:3.2`, `marker_size:9`, `point_colors`）。
+- **表格与列表**：直接写标准 `<table>`/`<ul><li>`，编译器自动保留单元格边框、主导粗体、徽标底色与无序列表圆点 `•`。
+- **交付核验**：`dist/deck.pptx`、`dist/deck.html`、`review.html` 落盘后，用 `verify_deck.py --skip-pptx` + LibreOffice/PowerPoint 渲染逐页检查文字折行、对比度与图表边界，并如实注明实机放映核验边界。

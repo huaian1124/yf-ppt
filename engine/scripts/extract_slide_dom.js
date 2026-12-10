@@ -282,13 +282,29 @@
       let animOrder = null;
       let animDelay = null;
       let animDur = null;
+      let animOffset = null;
       let animTrigger = 'auto';
+      let pptxRot = null;
+      let pptxShadow = '';
+      let pptxFill = '';
       let isHeader = false;
       let cur = el;
       while (cur && cur !== slide) {
         const tag = (cur.tagName || '').toUpperCase();
         if (tag === 'HEADER' || (cur.classList && cur.classList.contains('slide-header'))) {
           isHeader = true;
+        }
+        if (cur === el && cur.hasAttribute) {
+          if (cur.hasAttribute('data-pptx-rot')) {
+            const rv = parseFloat(cur.getAttribute('data-pptx-rot') || '');
+            if (Number.isFinite(rv)) pptxRot = rv;
+          }
+          if (cur.hasAttribute('data-pptx-shadow')) {
+            pptxShadow = (cur.getAttribute('data-pptx-shadow') || '').trim().toLowerCase();
+          }
+          if (cur.hasAttribute('data-pptx-fill')) {
+            pptxFill = (cur.getAttribute('data-pptx-fill') || '').trim().toLowerCase();
+          }
         }
         if (!morphId && cur.hasAttribute && cur.hasAttribute('data-morph-id')) {
           const mid = (cur.getAttribute('data-morph-id') || '').trim();
@@ -304,17 +320,19 @@
             const ord = parseInt(cur.getAttribute('data-anim-order') || '', 10);
             if (Number.isNaN(ord) === false) animOrder = Math.max(1, ord);
             const dly = parseInt(cur.getAttribute('data-anim-delay') || '', 10);
-            if (Number.isNaN(dly) === false) animDelay = Math.max(0, dly);
+            if (Number.isNaN(dly) === false) animDelay = Math.max(0, Math.min(4000, dly));
             const dur = parseInt(cur.getAttribute('data-anim-dur') || '', 10);
-            if (Number.isNaN(dur) === false) animDur = Math.max(120, Math.min(1800, dur));
+            if (Number.isNaN(dur) === false) animDur = Math.max(120, Math.min(2400, dur));
+            const off = parseFloat(cur.getAttribute('data-anim-offset') || '');
+            if (Number.isFinite(off)) animOffset = Math.max(0.005, Math.min(0.12, off));
             const trig = (cur.getAttribute('data-anim-trigger') || 'auto').trim().toLowerCase();
             if (trig === 'click') animTrigger = 'click';
           }
         }
         cur = cur.parentElement;
       }
-      if (!morphId && !anim && !isHeader) return null;
-      return { morphId, morphOwn, anim, animOrder, animDelay, animDur, animTrigger, isHeader };
+      if (!morphId && !anim && !isHeader && pptxRot === null && !pptxShadow && !pptxFill) return null;
+      return { morphId, morphOwn, anim, animOrder, animDelay, animDur, animOffset, animTrigger, pptxRot, pptxShadow, pptxFill, isHeader };
     };
 
     // Assign deterministic capture IDs for elements that need Playwright screenshot capture
@@ -553,22 +571,42 @@
                 colSum += cSpan;
                 const tdEffOp = getEffectiveOpacity(td);
                 const tdBgAlpha = parseAlpha(tdcs.backgroundColor) * tdEffOp;
-                const useBgColor = tdBgAlpha > 0.01 ? tdcs.backgroundColor : (trBgAlpha > 0.01 ? trcs.backgroundColor : '');
-                const useBgAlpha = tdBgAlpha > 0.01 ? tdBgAlpha : trBgAlpha;
+                let useBgColor = tdBgAlpha > 0.01 ? tdcs.backgroundColor : (trBgAlpha > 0.01 ? trcs.backgroundColor : '');
+                let useBgAlpha = tdBgAlpha > 0.01 ? tdBgAlpha : trBgAlpha;
+                let useColor = tdcs.color;
                 let fw = parseInt(tdcs.fontWeight, 10);
                 if (Number.isNaN(fw)) fw = tdcs.fontWeight === 'bold' ? 700 : 400;
                 let align = (tdcs.textAlign || 'left').toLowerCase();
                 if (align === 'start') align = 'left';
                 if (align === 'end') align = 'right';
+                // Preserve dominant inline <strong>/<b> bold and single styled badge <span> colors in PPTX tables
+                const tdTxt = (td.innerText || '').trim();
+                if (tdTxt && td.children.length === 1) {
+                  const onlyCh = td.children[0];
+                  const chTxt = (onlyCh.innerText || '').trim();
+                  if (chTxt && chTxt.length >= tdTxt.length * 0.8) {
+                    const chCs = getComputedStyle(onlyCh);
+                    let chFw = parseInt(chCs.fontWeight, 10);
+                    if (Number.isNaN(chFw)) chFw = chCs.fontWeight === 'bold' ? 700 : 400;
+                    if (chFw > fw) fw = chFw;
+                    const chBgA = parseAlpha(chCs.backgroundColor) * tdEffOp;
+                    if (chBgA > 0.05) {
+                      useBgColor = chCs.backgroundColor;
+                      useBgAlpha = chBgA;
+                      useColor = chCs.color;
+                      if (align === 'left') align = 'center';
+                    }
+                  }
+                }
                 cells.push({
-                  text: (td.innerText || '').trim(),
+                  text: tdTxt,
                   isHeader: td.tagName.toUpperCase() === 'TH',
                   colSpan: cSpan,
                   rowSpan: rSpan,
                   rect: tdr,
                   backgroundColor: useBgColor,
                   bgAlpha: useBgAlpha,
-                  color: tdcs.color,
+                  color: useColor,
                   opacity: tdEffOp,
                   fontFamily: tdcs.fontFamily,
                   fontSize: parseFloat(tdcs.fontSize) || 18,
@@ -1478,6 +1516,17 @@
       }
 
       if (outLines.length) {
+        // Preserve native unordered-list bullet symbol for <ul><li> items so PPTX doesn't drop bullets
+        if (group.blockEl && (group.blockEl.tagName || '').toUpperCase() === 'LI') {
+          const liCs = getComputedStyle(group.blockEl);
+          const pTag = (group.blockEl.parentElement && group.blockEl.parentElement.tagName || '').toUpperCase();
+          if (pTag === 'UL' && liCs.listStyleType && liCs.listStyleType !== 'none' && outLines[0].runs.length > 0) {
+            const firstTxt = outLines[0].runs[0].text || '';
+            if (!/^\s*[•·▪◦\-–—]/.test(firstTxt)) {
+              outLines[0].runs[0].text = '• ' + firstTxt;
+            }
+          }
+        }
         const textItem = {
           kind: 'text',
           align: group.align,

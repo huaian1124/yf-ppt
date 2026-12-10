@@ -1,0 +1,235 @@
+"""yf-PPT 统一原生 OOXML 动效原语库（与 first-draft / group_report 无缝集成，1080p 120fps 友好）。"""
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from .ooxml import (
+    add_bg_dim,
+    add_gradient_scrim,
+    add_open_orbit_ring,
+    add_quad_split_ring,
+    build_edge_rotor_png,
+    build_optical_lens_png,
+    build_sunburst_png,
+    place_z,
+    px,
+    set_alpha_mod,
+    set_outer_shadow,
+)
+
+# 四层差速逆旋角表（全部落在 PowerPoint Morph 最短路径 [-180°, +180°] 内，起止皆 90° 整数倍无缝归位）
+APERTURE_DIFF_SPINS = (0.0, -90.0, 90.0, -180.0)
+
+
+def _resolve_asset(deck_dir: Path, rel: str) -> Path:
+    path = (deck_dir / rel).resolve()
+    if not path.is_file():
+        raise ValueError(f"motion_layers 找不到素材文件：{rel}")
+    return path
+
+
+def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
+                         behind_cursor: list[int]) -> list[Any]:
+    """注入 4 层平行十字谐波光圈（locked / expanded / directory / closing 四态联动）。"""
+    mode = str(layer.get("mode") or "expanded").strip().lower()
+    use_bg = bool(layer.get("use_bg_fill", True))
+    fill_hex = layer.get("fill")
+    fill_alpha = float(layer.get("fill_alpha", 1.0))
+    shadow = layer.get("shadow", "deep-slot")
+    z = layer.get("z", "behind")
+    prefix = str(layer.get("prefix") or "!!ring_")
+    slit = float(layer.get("slit_ratio", 0.055))
+    r_in = float(layer.get("r_in_ratio", 0.52))
+    created: list[Any] = []
+
+    if mode == "directory":
+        # 四环横排等距目录（Z 轴保持外大压内小同序：!!ring_4 在最前、!!ring_1 在最底，保证叠瓦展开不穿模）
+        xs = layer.get("xs") or [312, 744, 1176, 1608]
+        cy = float(layer.get("cy", 530))
+        d = float(layer.get("diameter", 316))
+        rots = layer.get("rots") or [0.0, 0.0, 0.0, 0.0]
+        # 按 ring_1..ring_4 升序添加（ring_4 最后加入 = Z 轴最上层，与同心态一致）
+        for idx in range(4):
+            sh = add_quad_split_ring(
+                slide, float(xs[idx]), cy, d,
+                r_in_ratio=r_in, slit_ratio=slit, rot_deg=float(rots[idx]),
+                name=f"{prefix}{idx + 1}", use_bg_fill=use_bg, fill_hex=fill_hex,
+                fill_alpha=fill_alpha, shadow=shadow, z=z, behind_cursor=behind_cursor,
+            )
+            created.append(sh)
+        return created
+
+    cx = float(layer.get("cx", canvas[0] * 0.5))
+    cy = float(layer.get("cy", canvas[1] * 0.5))
+    # 默认控制最大外径 <= 94% 画高，防 useBgFill 超 16:9 画布裁切穿帮
+    outer_d = float(layer.get("outer_d", 760 if mode == "locked" else 940))
+    ratios = layer.get("ratios") or (0.34, 0.54, 0.76, 1.0)
+    if mode in ("locked", "closing"):
+        rots = layer.get("rots") or list(APERTURE_DIFF_SPINS)
+    else:
+        rots = layer.get("rots") or [0.0, 0.0, 0.0, 0.0]
+
+    # 严格按 ring_1 (最内/Z最底) → ring_4 (最外/Z最顶) 顺序压入，制造深井阶梯与叠瓦层次
+    for idx in range(4):
+        d = outer_d * float(ratios[idx])
+        sh = add_quad_split_ring(
+            slide, cx, cy, d,
+            r_in_ratio=r_in, slit_ratio=slit, rot_deg=float(rots[idx]),
+            name=f"{prefix}{idx + 1}", use_bg_fill=use_bg, fill_hex=fill_hex,
+            fill_alpha=fill_alpha, shadow=shadow, z=z, behind_cursor=behind_cursor,
+        )
+        created.append(sh)
+    return created
+
+
+def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
+                     deck_dir: Path, cache: dict[str, bytes], behind_cursor: list[int]) -> Any:
+    """注入右/左缘「22% 展翼章节拨轮 ↔ 6% 正文极窄弧轨」双态礼让导航轮盘。"""
+    imgs = [_resolve_asset(deck_dir, rel) for rel in layer["images"]]
+    accent = str(layer.get("accent", "EA580C"))
+    hub = str(layer.get("hub", "0B1117"))
+    key = f"rotor:{'|'.join(str(p) for p in imgs)}:{accent}:{hub}"
+    if key not in cache:
+        cache[key] = build_edge_rotor_png(imgs, size=int(layer.get("res", 1280)), accent_hex=accent, hub_hex=hub)
+
+    state = str(layer.get("state", "wing")).strip().lower()
+    side = str(layer.get("side", "right")).strip().lower()
+    step = float(layer.get("step", 0))
+    sector_deg = 360.0 / max(2, min(6, len(imgs)))
+    rot = float(layer.get("rot", step * sector_deg))
+    d = float(layer.get("diameter", 980 if state == "wing" else 880))
+    cy = float(layer.get("cy", canvas[1] * 0.5))
+    if side == "left":
+        cx = float(layer.get("cx", -d * 0.08 if state == "wing" else -d * 0.37))
+    else:
+        cx = float(layer.get("cx", canvas[0] + d * 0.08 if state == "wing" else canvas[0] + d * 0.37))
+
+    pic = slide.shapes.add_picture(BytesIO(cache[key]), px(cx - d / 2.0), px(cy - d / 2.0), px(d), px(d))
+    pic.name = str(layer.get("name") or "!!rotor-wheel")
+    pic.rotation = rot % 360.0
+    alpha = float(layer.get("alpha", 1.0 if state == "wing" else 0.72))
+    if alpha < 0.995:
+        set_alpha_mod(pic, alpha)
+    set_outer_shadow(pic, layer.get("shadow", "lens-soft"))
+    place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
+    return pic
+
+
+def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
+                       cache: dict[str, bytes], behind_cursor: list[int]) -> Any:
+    """注入带曲边投影与偏移折射的光学弧镜/圆镜切片。"""
+    img_path = _resolve_asset(deck_dir, layer["image"])
+    shape_kind = str(layer.get("shape", "circle")).strip().lower()
+    ring_hex = str(layer.get("ring_color", "EA580C"))
+    w, h = float(layer["w"]), float(layer["h"])
+    key = f"lens:{img_path}:{shape_kind}:{ring_hex}:{round(w)}x{round(h)}"
+    if key not in cache:
+        crop_off = tuple(layer.get("crop_offset", (0.58, 0.46)))
+        cache[key] = build_optical_lens_png(
+            img_path, (max(120, min(1200, round(w))), max(120, min(1200, round(h)))),
+            shape=shape_kind, crop_offset=(float(crop_off[0]), float(crop_off[1])), ring_hex=ring_hex,
+        )
+    pic = slide.shapes.add_picture(BytesIO(cache[key]), px(layer["x"]), px(layer["y"]), px(w), px(h))
+    pic.name = str(layer.get("name") or "!!lens-arc")
+    if "rot" in layer:
+        pic.rotation = float(layer["rot"]) % 360.0
+    if "alpha" in layer and float(layer["alpha"]) < 0.995:
+        set_alpha_mod(pic, float(layer["alpha"]))
+    set_outer_shadow(pic, layer.get("shadow", "lens-soft"))
+    place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
+    return pic
+
+
+def apply_sunburst(slide: Any, layer: dict[str, Any], cache: dict[str, bytes],
+                   behind_cursor: list[int]) -> Any:
+    """注入程序化透明放射光束盘（用于章节爆发与微光氛围）。"""
+    color_hex = str(layer.get("color", "F59E0B"))
+    rays = int(layer.get("rays", 18))
+    key = f"sunburst:{color_hex}:{rays}"
+    if key not in cache:
+        cache[key] = build_sunburst_png(960, color_hex=color_hex, rays=rays)
+    d = float(layer.get("d", 1100))
+    cx, cy = float(layer.get("cx", 960)), float(layer.get("cy", 540))
+    pic = slide.shapes.add_picture(BytesIO(cache[key]), px(cx - d / 2.0), px(cy - d / 2.0), px(d), px(d))
+    pic.name = str(layer.get("name") or "!!sunburst")
+    pic.rotation = float(layer.get("rot", 0.0)) % 360.0
+    if "alpha" in layer and float(layer["alpha"]) < 0.995:
+        set_alpha_mod(pic, float(layer["alpha"]))
+    set_outer_shadow(pic, None)
+    place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
+    return pic
+
+
+def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) -> int:
+    """在 add_editable_details 阶段，按 yf-deck.json 每页声明的 motion_layers 注入原生 OOXML 动效层。"""
+    canvas = tuple(meta.get("canvas") or (1920, 1080))
+    cache: dict[str, bytes] = {}
+    injected = 0
+    for slide, entry in zip(pptx.slides, meta.get("slides") or []):
+        layers = entry.get("motion_layers") or []
+        if not layers:
+            continue
+        behind_cursor = [-1]
+        for layer in layers:
+            kind = str(layer.get("type") or "").strip().lower()
+            if kind == "bg_dim":
+                add_bg_dim(
+                    slide, canvas,
+                    color_hex=str(layer.get("color", "0B1117")),
+                    alpha=float(layer.get("alpha", 0.34)),
+                    name=str(layer.get("name") or "!!bg-dim"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += 1
+            elif kind == "aperture_rings":
+                injected += len(apply_aperture_rings(slide, layer, canvas, behind_cursor))
+            elif kind == "edge_rotor":
+                apply_edge_rotor(slide, layer, canvas, deck_dir, cache, behind_cursor)
+                injected += 1
+            elif kind == "orbit_ring":
+                add_open_orbit_ring(
+                    slide, float(layer["cx"]), float(layer["cy"]), float(layer["d"]),
+                    start_deg=float(layer.get("start_deg", -40.0)),
+                    sweep_deg=float(layer.get("sweep_deg", 250.0)),
+                    thickness=float(layer.get("thickness", 0.028)),
+                    rot_deg=float(layer.get("rot", 0.0)),
+                    color_hex=str(layer.get("color", "EA580C")),
+                    alpha=float(layer.get("alpha", 0.92)),
+                    name=str(layer.get("name") or "!!orbit-cring"),
+                    z=layer.get("z", "front"), behind_cursor=behind_cursor,
+                )
+                injected += 1
+            elif kind == "optical_lens":
+                apply_optical_lens(slide, layer, deck_dir, cache, behind_cursor)
+                injected += 1
+            elif kind == "gradient_scrim":
+                span = float(layer.get("span", 0.58))
+                direction = str(layer.get("direction", "left")).strip().lower()
+                if "bounds" in layer:
+                    bounds = tuple(float(v) for v in layer["bounds"])
+                elif direction == "right":
+                    w = canvas[0] * span
+                    bounds = (canvas[0] - w, 0.0, w, float(canvas[1]))
+                elif direction == "bottom":
+                    h = canvas[1] * span
+                    bounds = (0.0, canvas[1] - h, float(canvas[0]), h)
+                else:
+                    bounds = (0.0, 0.0, canvas[0] * span, float(canvas[1]))
+                add_gradient_scrim(
+                    slide, bounds,
+                    color_hex=str(layer.get("color", "070D14")),
+                    peak_alpha=float(layer.get("alpha", 0.62)),
+                    mid_alpha=layer.get("mid_alpha"),
+                    direction=direction,
+                    name=str(layer.get("name") or "!!closing-scrim"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += 1
+            elif kind == "sunburst":
+                apply_sunburst(slide, layer, cache, behind_cursor)
+                injected += 1
+            else:
+                raise ValueError(f"未知的 motion_layers 类型：{kind}")
+    return injected

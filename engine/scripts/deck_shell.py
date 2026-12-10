@@ -941,13 +941,13 @@ def assemble_deck_html(
         slide_polarity = str(slide.get("polarity") or _infer_polarity(slide_bg_hex, default_polarity)).strip().lower()
         slide_tier = str(slide.get("tier") or "").strip()
         slide_transition = str(slide.get("transition") or "auto").strip().lower()
-        if slide_transition not in ("auto", "none", "fade", "push", "morph"):
+        if slide_transition not in ("auto", "none", "fade", "push", "push-up", "wipe", "zoom", "prism", "morph"):
             slide_transition = "auto"
         raw_dur = slide.get("transition_dur")
         slide_transition_dur: int | None = None
         if raw_dur is not None and str(raw_dur).strip() != "":
             try:
-                slide_transition_dur = max(150, min(2000, int(float(raw_dur))))
+                slide_transition_dur = max(150, min(2500, int(float(raw_dur))))
             except (TypeError, ValueError):
                 slide_transition_dur = None
         slide_css = (slide.get("css") or "").strip()

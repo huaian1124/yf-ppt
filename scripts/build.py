@@ -62,7 +62,7 @@ def offline_html(deck: Path, entry: Path, source: str) -> str:
 def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
     from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
-    from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_TICK_MARK
+    from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_MARK
     from pptx.util import Pt
 
     kinds = {"column": XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
@@ -99,6 +99,10 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
     for field in ("minimum_scale", "maximum_scale", "major_unit"):
         if field in spec:
             setattr(chart.value_axis, field, spec[field])
+    num_fmt = spec.get("number_format")
+    if num_fmt:
+        chart.value_axis.tick_labels.number_format = str(num_fmt)
+        chart.value_axis.tick_labels.number_format_is_linked = False
     plot = chart.plots[0]
     if kind != "line":
         plot.gap_width = spec.get("gap_width", 38)
@@ -109,20 +113,39 @@ def pptx_chart(slide, spec: dict, px: float, py: float) -> None:
         plot.data_labels.font.size = chart.font.size
         plot.data_labels.font.color.rgb = ink
         plot.data_labels.font.bold = True
+        if num_fmt:
+            plot.data_labels.number_format = str(num_fmt)
+            plot.data_labels.number_format_is_linked = False
     for style, series in zip(spec["series"], plot.series):
         color = RGBColor.from_string(style.get("color", "357767").lstrip("#"))
         if kind == "line":
             series.format.line.color.rgb = color
+            series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 3.0))))
+            try:
+                series.marker.style = XL_MARKER_STYLE.CIRCLE
+                series.marker.size = int(style.get("marker_size", spec.get("marker_size", 8)))
+                series.marker.format.fill.solid()
+                series.marker.format.fill.fore_color.rgb = color
+                series.marker.format.line.color.rgb = color
+            except Exception:
+                pass
         else:
             series.format.fill.solid()
             series.format.fill.fore_color.rgb = color
         for index, hex_color in style.get("point_colors", {}).items():
-            fill = series.points[int(index)].format.fill
+            pt_obj = series.points[int(index)]
+            fill = pt_obj.format.fill
             fill.solid()
             fill.fore_color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
+            if style.get("highlight_point_labels", False) and spec.get("data_labels", True):
+                try:
+                    pt_obj.data_label.font.color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
+                    pt_obj.data_label.font.bold = True
+                except Exception:
+                    pass
 
 
-def add_editable_details(path: Path, meta: dict) -> None:
+def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -> None:
     from html_to_pptx import EMU_PER_PX
     from pptx import Presentation
 
@@ -148,12 +171,17 @@ def add_editable_details(path: Path, meta: dict) -> None:
             notes = "\n\n".join(filter(None, (notes, "资料来源\n" + "\n".join(entry["sources"]))))
         if notes:
             slide.notes_slide.notes_text_frame.text = notes
+    if any(entry.get("motion_layers") for entry in slides):
+        sys.path.insert(0, str(SKILL / "scripts"))
+        from motion_kit import apply_deck_motion_layers
+
+        apply_deck_motion_layers(pptx, meta, deck_dir or path.parent.parent)
     pptx.save(path)
 
 
 def pptx_input_digest(bundled: bytes, meta: dict) -> str:
     digest = hashlib.sha256(bundled)
-    annotations = [{k: row.get(k) for k in ("notes", "sources", "charts")} for row in meta["slides"]]
+    annotations = [{k: row.get(k) for k in ("notes", "sources", "charts", "motion_layers")} for row in meta["slides"]]
     digest.update(b"\0")
     digest.update(json.dumps([meta.get("canvas"), annotations], sort_keys=True).encode("utf-8"))
     return digest.hexdigest()
@@ -236,6 +264,7 @@ def main() -> None:
     parser.add_argument("action", choices=("preview", "export", "first-draft"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
+    parser.add_argument("--out-name", default="deck.pptx", help="导出 PPTX 文件名（默认 deck.pptx，目标被占用时可指定新文件名）")
     args = parser.parse_args()
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
@@ -296,7 +325,7 @@ def main() -> None:
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
-                    add_editable_details(output, meta)
+                    add_editable_details(output, meta, deck)
                     if args.action == "first-draft":
                         from verify_first_draft import audit
 
@@ -308,17 +337,21 @@ def main() -> None:
                     receipt = tmp / "deck.yf.json"
                     receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta),
                                                    "output": hashlib.sha256(output.read_bytes()).hexdigest()}), encoding="utf-8")
-                    output.replace(dist / "deck.pptx")
+                    out_name = Path(args.out_name).name
+                    if not out_name.lower().endswith(".pptx"):
+                        out_name += ".pptx"
+                    final_pptx = dist / out_name
+                    output.replace(final_pptx)
                 finally:
                     if native_source != entry:
                         native_source.unlink(missing_ok=True)
             offline.replace(dist / "deck.html")
             if receipt is not None:
-                receipt.replace(dist / "deck.yf.json")
+                receipt.replace(final_pptx.with_suffix(".yf.json"))
             if draft_report is not None:
-                draft_report.replace(dist / "deck.first-draft.json")
+                draft_report.replace(final_pptx.with_suffix(".first-draft.json"))
             elif receipt is not None:
-                (dist / "deck.first-draft.json").unlink(missing_ok=True)
+                final_pptx.with_suffix(".first-draft.json").unlink(missing_ok=True)
     review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only)
     print(deck / "review.html")
 

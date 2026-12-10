@@ -148,7 +148,33 @@ def first_frame(clip, frame, ffmpeg):
             "scale=1920:1080:flags=lanczos", frame)
 
 
-def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET, *, frames=None):
+def build_left_scrim_png(path: Path, size: tuple[int, int], peak_alpha: float = 0.56,
+                         color: tuple[int, int, int] = (7, 13, 20), span: float = 0.58) -> Path:
+    """生成三段平滑左羽化透明渐变 PNG，预烘焙进 1080p 120fps 视频帧以实现零前景重绘开销。"""
+    from PIL import Image
+
+    width, height = size
+    peak = max(0.0, min(0.92, float(peak_alpha)))
+    limit = max(0.15, min(0.95, float(span)))
+    row = []
+    for x in range(width):
+        t = x / max(1, width - 1)
+        if t >= limit:
+            a = 0
+        else:
+            u = t / limit
+            # 三次平滑衰减，确保右边缘零刀切缝
+            smooth = (1.0 - u) ** 2 * (1.0 + 0.5 * u)
+            a = round(255 * peak * min(1.0, smooth))
+        row.append((*color, a))
+    strip = Image.new("RGBA", (width, 1))
+    strip.putdata(row)
+    strip.resize((width, height), Image.Resampling.NEAREST).save(path, format="PNG")
+    return path
+
+
+def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRESET, *, frames=None,
+            scrim_left: float = 0.0, scrim_color: str = "070D14"):
     if frames is not None and not (source == "-" and raw):
         raise ValueError("生成帧须使用 RGB24 标准输入。")
     if source != "-" and not Path(source).is_file():
@@ -173,10 +199,18 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRES
     with TemporaryDirectory(dir=out.parent, prefix=".yf-video-") as scratch:
         scratch = Path(scratch)
         clip, frame = scratch / "video.mp4", scratch / "poster.png"
-        filters = (f"fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:out_range=tv:"
+        base_vf = (f"fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:out_range=tv:"
                    f"out_color_matrix=bt709,crop={width}:{height},setsar=1")
-        args = (ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-map", "0:v:0",
-                "-vf", filters, *ENCODER, *quality_flags, *format_flags, clip)
+        if scrim_left and float(scrim_left) > 0.01:
+            hex_c = scrim_color.lstrip("#")
+            rgb = (int(hex_c[0:2], 16), int(hex_c[2:4], 16), int(hex_c[4:6], 16))
+            scrim_png = build_left_scrim_png(scratch / "scrim.png", (width, height), float(scrim_left), rgb)
+            fc = f"[0:v]{base_vf}[bg];[bg][1:v]overlay=0:0:format=auto[v]"
+            args = (ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-i", scrim_png,
+                    "-filter_complex", fc, "-map", "[v]", *ENCODER, *quality_flags, *format_flags, clip)
+        else:
+            args = (ffmpeg, "-nostdin", "-v", "error", *raw_flags, "-i", source, "-map", "0:v:0",
+                    "-vf", base_vf, *ENCODER, *quality_flags, *format_flags, clip)
         count = None
         if frames is None:
             command(*args)
@@ -188,7 +222,7 @@ def prepare(source, out, poster, ffmpeg, ffprobe, raw=False, preset=DEFAULT_PRES
         first_frame(clip, frame, ffmpeg)
         shutil.copyfile(frame, poster)
         clip.replace(out)
-    return {"output": str(out), "poster": str(poster), **receipt}
+    return {"output": str(out), "poster": str(poster), "scrim_left": float(scrim_left or 0.0), **receipt}
 
 
 def main():
@@ -199,13 +233,17 @@ def main():
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
     parser.add_argument("--preset", choices=PRESETS, default=DEFAULT_PRESET,
-                        help="视频档位，默认 720p60")
+                        help="视频档位，可选 720p60 / 1080p120 / 1080p120-hq")
     parser.add_argument("--raw", action="store_true", help="输入为所选档位对应尺寸及帧率的 RGB24 原始帧")
+    parser.add_argument("--scrim-left", type=float, default=0.0,
+                        help="在视频帧内预烘焙左羽化渐隐暗角峰值不透明度（如 0.56），120fps 零前景重绘")
+    parser.add_argument("--scrim-color", default="070D14", help="预烘焙暗角十六进制底色")
     args = parser.parse_args()
     try:
         encoder = binary("ffmpeg", args.ffmpeg)
         probe = binary("ffprobe", args.ffprobe, encoder)
-        emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset))
+        emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset,
+                     scrim_left=args.scrim_left, scrim_color=args.scrim_color))
     except (OSError, KeyError, ValueError, ZeroDivisionError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"无法准备视频：{exc}\n")
 

@@ -178,10 +178,36 @@ def hardware(slide, spec, canvas, data, link):
         slide.tree.append(node)
 
 
-def movie(slide, canvas, video_id, media_id, poster_id):
+def movie(slide, canvas, video_id, media_id, poster_id, *, delayed_entrances=None):
     spid = next_shape_id(slide)
     node = CT_Picture.new_video_pic(spid, VIDEO_NAME, video_id, media_id, poster_id, 0, 0, *canvas)
     slide.tree.insert(2, node)
+    extra_nodes = []
+    next_id = [7]
+
+    def _nid():
+        val = next_id[0]
+        next_id[0] += 1
+        return val
+
+    for ent in (delayed_entrances or ()):
+        target_spid = int(ent["spid"])
+        delay = max(0, int(ent.get("delay_ms", 900)))
+        dur = max(120, min(2000, int(ent.get("dur_ms", 850))))
+        extra_nodes.append(
+            f'<p:par><p:cTn id="{_nid()}" presetID="10" presetClass="entr" presetSubtype="0" '
+            f'fill="hold" grpId="0" nodeType="withEffect">'
+            f'<p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>'
+            f'<p:set><p:cBhvr><p:cTn id="{_nid()}" dur="1" fill="hold">'
+            f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+            f'<p:tgtEl><p:spTgt spid="{target_spid}"/></p:tgtEl>'
+            f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+            f'<p:to><p:strVal val="visible"/></p:to></p:set>'
+            f'<p:animEffect transition="in" filter="fade"><p:cBhvr>'
+            f'<p:cTn id="{_nid()}" dur="{dur}"/>'
+            f'<p:tgtEl><p:spTgt spid="{target_spid}"/></p:tgtEl>'
+            f'</p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>'
+        )
     timing = parse(f"""<p:timing xmlns:p="{NS['p']}"><p:tnLst><p:par>
       <p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>
         <p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>
@@ -192,7 +218,7 @@ def movie(slide, canvas, video_id, media_id, poster_id):
               <p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr>
                 <p:cTn id="5" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>
               </p:cBhvr></p:cmd></p:childTnLst>
-            </p:cTn></p:par></p:childTnLst>
+            </p:cTn></p:par>{''.join(extra_nodes)}</p:childTnLst>
           </p:cTn></p:par>
         </p:childTnLst></p:cTn></p:seq>
         <p:video><p:cMediaNode mute="1" showWhenStopped="1">

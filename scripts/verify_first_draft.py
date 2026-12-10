@@ -1,4 +1,4 @@
-"""验收常规 PPTX 首稿的原生内容与跨页联动。"""
+"""验收常规 PPTX 首稿的原生内容、多样化转场、主角级 Morph 显著度与 120fps 高刷性能。"""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +13,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
     "p159": "http://schemas.microsoft.com/office/powerpoint/2015/09/main",
     "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
 }
@@ -34,31 +35,71 @@ def editable_items(shapes):
             yield shape
 
 
-def moves(old, new, width, height):
+def _anchor_metrics(old, new, width, height):
+    """计算同名对象相邻页的运动特征与主角显著度。"""
     if old.shape_type != new.shape_type or old.has_chart or new.has_chart:
-        return False
+        return None
 
     def visible(shape):
-        return (not hidden(shape) and shape.left < width and shape.top < height and shape.left + shape.width > 0
-                and shape.top + shape.height > 0 and shape.width > 0 and shape.height > 0)
+        return (not hidden(shape) and shape.left < width and shape.top < height
+                and shape.left + shape.width > 0 and shape.top + shape.height > 0
+                and shape.width > 0 and shape.height > 0)
 
     if not (visible(old) or visible(new)):
-        return False
+        return None
     xshift = max(abs(old.left - new.left), abs(old.width - new.width)) * 1920 / width
     yshift = max(abs(old.top - new.top), abs(old.height - new.height)) * 1080 / height
     turn = abs((old.rotation - new.rotation + 180) % 360 - 180)
     crop = max(abs(getattr(old, name, 0) - getattr(new, name, 0))
                for name in ("crop_left", "crop_right", "crop_top", "crop_bottom"))
-    return max(xshift, yshift) >= 3 or turn >= .5 or crop >= .003
+    moved = max(xshift, yshift) >= 3 or turn >= 0.5 or crop >= 0.003
+    if not moved:
+        return None
+
+    canvas_area = max(1, width * height)
+    area_ratio = max(old.width * old.height, new.width * new.height) / canvas_area
+    aspect_old = old.width / max(1, old.height)
+    aspect_new = new.width / max(1, new.height)
+    is_thin_rail = area_ratio < 0.006 or min(max(aspect_old, 1 / max(0.001, aspect_old)),
+                                             max(aspect_new, 1 / max(0.001, aspect_new))) > 14
+    scale_ratio = max(
+        max(old.width, new.width) / max(1, min(old.width, new.width)),
+        max(old.height, new.height) / max(1, min(old.height, new.height)),
+    )
+    aspect_change = max(aspect_old, aspect_new) / max(0.001, min(aspect_old, aspect_new))
+    is_hero = (not is_thin_rail) and (area_ratio >= 0.015 or turn >= 15.0 or scale_ratio >= 1.15 or aspect_change >= 1.25)
+    return {"moved": True, "hero": is_hero, "rotated": turn >= 10.0, "reshaped": aspect_change >= 1.25}
+
+
+def moves(old, new, width, height):
+    return _anchor_metrics(old, new, width, height) is not None
+
+
+def _detect_transition(slide_el) -> str:
+    if any(m.get("option", "byObject") == "byObject"
+           for m in slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p159:morph", NS)):
+        return "morph"
+    if slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p14:prism", NS):
+        return "prism"
+    trans = slide_el.find("p:transition", NS)
+    if trans is not None:
+        for child in trans:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag in ("push", "wipe", "zoom", "fade"):
+                return tag
+    return "none"
 
 
 def audit(path: Path):
     deck = Presentation(path)
-    errors, pages = [], []
+    errors, warnings, pages = [], [], []
     previous = None
     media = []
+    media_files = 0
     with ZipFile(path) as package:
         for name in package.namelist():
+            if name.startswith("ppt/media/"):
+                media_files += 1
             if name.startswith("ppt/slides/_rels/") and name.endswith(".rels"):
                 relationships = ElementTree.fromstring(package.read(name))
                 media.extend(rel.get("Target", "未知目标") for rel in relationships
@@ -66,6 +107,15 @@ def audit(path: Path):
 
     if media:
         errors.append("普通首稿中的媒体播放关系须清理：" + "、".join(dict.fromkeys(media)))
+
+    visible_list = [s for s in deck.slides if s._element.get("show") not in ("0", "false")]
+    total_visible = len(visible_list)
+    transition_kinds: set[str] = set()
+    hero_morph_count = 0
+    morph_pairs = 0
+    rotated_morph_pairs = 0
+    rhythm_pairs = 0
+    timing_pages = 0
 
     for page, slide in enumerate(deck.slides, 1):
         if slide._element.get("show") in ("0", "false"):
@@ -75,39 +125,121 @@ def audit(path: Path):
             errors.append(f"第 {page} 页存在音视频播放对象。")
         native = list(editable_items(slide.shapes))
         current = {}
+        use_bg_overflow = False
+        small_pics = 0
         for shape in slide.shapes:
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                area = (shape.width * shape.height) / max(1, deck.slide_width * deck.slide_height)
+                if area < 0.015 and not shape.name.startswith("!!"):
+                    small_pics += 1
+            if shape._element.get("useBgFill") == "1":
+                if (shape.left < -deck.slide_width * 0.08 or shape.top < -deck.slide_height * 0.08
+                        or shape.left + shape.width > deck.slide_width * 1.08
+                        or shape.top + shape.height > deck.slide_height * 1.08):
+                    use_bg_overflow = True
             if not shape.name.startswith("!!"):
                 continue
             if shape.name in current:
                 errors.append(f"第 {page} 页的锚点名称重复：{shape.name}。")
             current[shape.name] = shape
-        transitions = []
-        if not native:
+
+        if use_bg_overflow:
+            warnings.append(f"第 {page} 页 useBgFill 形状大幅超出画布边界，旋转 Morph 时可能露出直边裁切穿帮。")
+        if small_pics > 8:
+            warnings.append(f"第 {page} 页包含 {small_pics} 张碎片小图，建议合并或改用原生矢量以保障 120fps 流畅度。")
+
+        has_timing = slide._element.find("p:timing", NS) is not None
+        if has_timing:
+            timing_pages += 1
+
+        # 闭锁预备态（仅第 1 页允许纯视觉无字预备态，条件为含 >=2 个 !! 光圈锚点）
+        is_seed_opener = (page == 1 and len(current) >= 2 and total_visible >= 3)
+        if not native and not is_seed_opener:
             errors.append(f"第 {page} 页缺少可编辑文字、表格或图表。")
+
+        transitions, hero_anchors = [], []
+        trans_kind = _detect_transition(slide._element)
         if previous is not None:
             prior_page, prior = previous
-            morphs = slide._element.findall("mc:AlternateContent/mc:Choice/p:transition/p159:morph", NS)
-            if not any(morph.get("option", "byObject") == "byObject" for morph in morphs):
-                errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
-            transitions = sorted(name for name in current.keys() & prior.keys()
-                                 if moves(prior[name], current[name], deck.slide_width, deck.slide_height))
-            if not transitions:
-                errors.append(f"第 {prior_page}→{page} 页缺少同名、同类型且发生位移、缩放、旋转或裁剪的可见对象。")
-        pages.append({"page": page, "editable_items": len(native),
-                      "native_charts": sum(item.has_chart for item in native), "moved_anchors": transitions})
+            if trans_kind in ("prism", "push", "wipe", "zoom") or (
+                trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
+            ):
+                rhythm_pairs += 1
+                transition_kinds.add(trans_kind)
+            else:
+                if trans_kind != "morph":
+                    errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
+                morph_pairs += 1
+                transition_kinds.add("morph")
+                page_rotated = False
+                for name in sorted(current.keys() & prior.keys()):
+                    m = _anchor_metrics(prior[name], current[name], deck.slide_width, deck.slide_height)
+                    if m:
+                        transitions.append(name)
+                        if m["hero"]:
+                            hero_anchors.append(name)
+                        if m["rotated"]:
+                            page_rotated = True
+                            transition_kinds.add("morph+rotate")
+                        if m["reshaped"]:
+                            transition_kinds.add("morph+reshape")
+                if not transitions:
+                    errors.append(f"第 {prior_page}→{page} 页缺少同名、同类型且发生位移、缩放、旋转或裁剪的可见对象。")
+                elif hero_anchors:
+                    hero_morph_count += 1
+                else:
+                    warnings.append(f"第 {prior_page}→{page} 页仅靠细轨/小对象过检（{', '.join(transitions)}），建议增加主角级联动锚点。")
+                if page_rotated:
+                    rotated_morph_pairs += 1
+
+        pages.append({
+            "page": page, "editable_items": len(native),
+            "native_charts": sum(item.has_chart for item in native),
+            "transition": trans_kind, "moved_anchors": transitions, "hero_anchors": hero_anchors,
+        })
         previous = (page, current)
+
     if not pages:
         errors.append("没有可放映的幻灯片。")
-    return {"ok": not errors, "sha256": sha256(path.read_bytes()).hexdigest(),
-            "visible_slides": len(pages), "media_relations": len(media), "pages": pages, "errors": errors}
+    elif total_visible >= 2 and morph_pairs == 0:
+        errors.append("整套首稿须以原生对象平滑转换（Morph）为主干。")
+
+    size_bytes = path.stat().st_size
+    if size_bytes > 15_000_000:
+        warnings.append(f"PPTX 体积 {size_bytes / 1_000_000:.1f} MB 偏大，建议压缩大图以保障 120fps 顺滑放映。")
+
+    hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
+    quality = {
+        "hero_morph_ratio": hero_ratio,
+        "rotated_morph_pairs": rotated_morph_pairs,
+        "rhythm_transitions": rhythm_pairs,
+        "timing_pages": timing_pages,
+        "transition_types": sorted(transition_kinds),
+        "media_files": media_files,
+        "size_mb": round(size_bytes / 1_000_000, 2),
+        "fps120_ready": size_bytes <= 15_000_000 and not any("碎片小图" in w for w in warnings),
+    }
+    return {
+        "ok": not errors, "sha256": sha256(path.read_bytes()).hexdigest(),
+        "visible_slides": len(pages), "media_relations": len(media),
+        "quality": quality, "warnings": warnings, "pages": pages, "errors": errors,
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pptx", type=Path)
+    parser.add_argument("--compact", action="store_true", help="输出单行精简摘要，降低上下文 Token 消耗")
     args = parser.parse_args()
     result = audit(args.pptx)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.compact:
+        slim = {
+            "ok": result["ok"], "slides": result["visible_slides"],
+            "quality": result["quality"], "warnings": result["warnings"], "errors": result["errors"],
+        }
+        print(json.dumps(slim, ensure_ascii=False))
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     raise SystemExit(0 if result["ok"] else 2)
 
 

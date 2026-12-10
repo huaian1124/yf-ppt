@@ -1706,9 +1706,9 @@ _NS_P159 = "http://schemas.microsoft.com/office/powerpoint/2015/09/main"
 _NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 _MOTION_DEFAULTS: dict[str, dict[str, int]] = {
-    "none": {"fade": 0, "push": 0, "morph": 0, "enter": 0, "stagger": 0},
-    "refined": {"fade": 340, "push": 420, "morph": 840, "enter": 380, "stagger": 75},
-    "cinematic": {"fade": 460, "push": 540, "morph": 1040, "enter": 480, "stagger": 95},
+    "none": {"fade": 0, "push": 0, "push-up": 0, "wipe": 0, "zoom": 0, "prism": 0, "morph": 0, "enter": 0, "stagger": 0},
+    "refined": {"fade": 380, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "morph": 880, "enter": 420, "stagger": 85},
+    "cinematic": {"fade": 480, "push": 560, "push-up": 560, "wipe": 560, "zoom": 680, "prism": 880, "morph": 1080, "enter": 520, "stagger": 100},
 }
 
 
@@ -1745,11 +1745,11 @@ def _insert_slide_motion_node(slide: Any, node: Any, slot: str) -> None:
 
 
 def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, native_morph: bool = False) -> str:
-    """Inject native OOXML <p:transition> (or <mc:AlternateContent> p159:morph with fade fallback)."""
+    """Inject native OOXML <p:transition> (morph / prism / push / push-up / wipe / zoom / fade)."""
     kind = (transition_kind or "none").strip().lower()
     if kind == "none" or dur_ms <= 0:
         return "none"
-    dur = int(dur_ms) if native_morph else max(150, min(2000, int(dur_ms)))
+    dur = int(dur_ms) if native_morph else max(150, min(2500, int(dur_ms)))
     spd = "slow" if native_morph or dur > 1050 else ("fast" if dur <= 500 else "med")
 
     if kind == "morph":
@@ -1770,13 +1770,46 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
         _insert_slide_motion_node(slide, parse_xml(xml), "transition")
         return "morph"
 
-    if kind == "push":
+    if kind == "prism":
         xml = (
-            f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
-            f'spd="{spd}" p14:dur="{dur}"><p:push dir="r"/></p:transition>'
+            f'<mc:AlternateContent xmlns:mc="{_NS_MC}" xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}">'
+            f'<mc:Choice Requires="p14">'
+            f'<p:transition spd="{spd}" p14:dur="{dur}">'
+            f'<p14:prism dir="l" isContent="1"/>'
+            f"</p:transition>"
+            f"</mc:Choice>"
+            f"<mc:Fallback>"
+            f'<p:transition spd="med" p14:dur="420"><p:push dir="l"/></p:transition>'
+            f"</mc:Fallback>"
+            f"</mc:AlternateContent>"
         )
         _insert_slide_motion_node(slide, parse_xml(xml), "transition")
-        return "push"
+        return "prism"
+
+    if kind in ("push", "push-up"):
+        direction = "u" if kind == "push-up" else "r"
+        xml = (
+            f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
+            f'spd="{spd}" p14:dur="{dur}"><p:push dir="{direction}"/></p:transition>'
+        )
+        _insert_slide_motion_node(slide, parse_xml(xml), "transition")
+        return kind
+
+    if kind == "wipe":
+        xml = (
+            f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
+            f'spd="{spd}" p14:dur="{dur}"><p:wipe dir="l"/></p:transition>'
+        )
+        _insert_slide_motion_node(slide, parse_xml(xml), "transition")
+        return "wipe"
+
+    if kind == "zoom":
+        xml = (
+            f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
+            f'spd="{spd}" p14:dur="{dur}"><p:zoom dir="in"/></p:transition>'
+        )
+        _insert_slide_motion_node(slide, parse_xml(xml), "transition")
+        return "zoom"
 
     xml = (
         f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
@@ -1795,17 +1828,23 @@ def _build_entrance_effect_xml(
     next_id: Any,
     *,
     native_morph: bool = False,
+    anim_offset: float | None = None,
 ) -> str:
     """Build a valid OOXML <p:par> entrance node for a single shape spid."""
     kind = (anim_kind or "float-up").strip().lower()
-    dur = max(120, min(1800, int(dur_ms)))
+    dur = max(120, min(2400, int(dur_ms)))
     delay = max(0, int(delay_ms))
 
     preset_map = {
         "fade": ("10", "0"),
+        "cinema-fade": ("10", "0"),
         "float-up": ("42", "0"),
         "float-left": ("42", "0"),
         "wipe": ("22", "8"),
+        "wipe-right": ("22", "8"),
+        "wipe-up": ("22", "4"),
+        "blinds-h": ("3", "10"),
+        "blinds-v": ("3", "5"),
         "scale-in": ("23", "16"),
     }
     preset_id, preset_sub = preset_map.get(kind, ("42", "0"))
@@ -1825,9 +1864,16 @@ def _build_entrance_effect_xml(
         f"</p:set>"
     )
 
-    if kind == "wipe":
+    if kind in ("wipe", "wipe-right", "wipe-up", "blinds-h", "blinds-v"):
+        filter_map = {
+            "wipe": "wipe(left)",
+            "wipe-right": "wipe(right)",
+            "wipe-up": "wipe(up)",
+            "blinds-h": "blinds(horizontal)",
+            "blinds-v": "blinds(vertical)",
+        }
         fx_xml = (
-            f'<p:animEffect transition="in" filter="wipe(left)">'
+            f'<p:animEffect transition="in" filter="{filter_map[kind]}">'
             f'<p:cBhvr><p:cTn id="{id_fx}" dur="{dur}"/>'
             f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr>'
             f"</p:animEffect>"
@@ -1842,7 +1888,9 @@ def _build_entrance_effect_xml(
         )
         extra_xml = ""
         if kind == "float-up":
-            offset, decel = ("0.03", "100000") if native_morph else ("0.024", "80000")
+            default_off = 0.03 if native_morph else 0.024
+            offset = f"{anim_offset:.4f}".rstrip("0").rstrip(".") if anim_offset is not None else str(default_off)
+            decel = "100000" if (native_morph or anim_offset is not None) else "80000"
             if native_morph:
                 extra_xml = (
                     f'<p:anim calcmode="lin" valueType="num">'
@@ -1866,15 +1914,16 @@ def _build_entrance_effect_xml(
                 f"</p:anim>"
             )
         elif kind == "float-left":
+            offset = f"{anim_offset:.4f}".rstrip("0").rstrip(".") if anim_offset is not None else "0.020"
             id_move = next_id()
             extra_xml = (
                 f'<p:anim calcmode="lin" valueType="num">'
-                f'<p:cBhvr><p:cTn id="{id_move}" dur="{dur}" decel="80000" fill="hold"/>'
+                f'<p:cBhvr><p:cTn id="{id_move}" dur="{dur}" decel="85000" fill="hold"/>'
                 f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
                 f"<p:attrNameLst><p:attrName>ppt_x</p:attrName></p:attrNameLst>"
                 f"</p:cBhvr>"
                 f"<p:tavLst>"
-                f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x+0.020"/></p:val></p:tav>'
+                f'<p:tav tm="0"><p:val><p:strVal val="#ppt_x+{offset}"/></p:val></p:tav>'
                 f'<p:tav tm="100000"><p:val><p:strVal val="#ppt_x"/></p:val></p:tav>'
                 f"</p:tavLst>"
                 f"</p:anim>"
@@ -1883,7 +1932,7 @@ def _build_entrance_effect_xml(
             id_scale = next_id()
             extra_xml = (
                 f"<p:animScale>"
-                f'<p:cBhvr><p:cTn id="{id_scale}" dur="{dur}" decel="80000" fill="hold"/>'
+                f'<p:cBhvr><p:cTn id="{id_scale}" dur="{dur}" decel="85000" fill="hold"/>'
                 f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
                 f"</p:cBhvr>"
                 f'<p:from x="95000" y="95000"/><p:to x="100000" y="100000"/>'
@@ -1953,6 +2002,7 @@ def _apply_slide_timing(
                     dur_ms=dur,
                     next_id=_next_id,
                     native_morph=native_morph,
+                    anim_offset=ent.get("offset"),
                 )
             )
         if fade_out_spid is not None:
@@ -2002,6 +2052,7 @@ def _apply_slide_timing(
                         dur_ms=dur,
                         next_id=_next_id,
                         native_morph=native_morph,
+                        anim_offset=ent.get("offset"),
                     )
                 )
             seq_groups_xml.append(
@@ -3177,6 +3228,47 @@ def _build_slide_from_extracted(
                 except Exception:
                     pass
 
+        pptx_rot = m.get("pptxRot")
+        pptx_shadow = str(m.get("pptxShadow") or "").strip().lower()
+        pptx_fill = str(m.get("pptxFill") or "").strip().lower()
+        if pptx_rot is not None:
+            try:
+                rot_val = float(pptx_rot) % 360.0
+                for sh in created_shapes:
+                    sh.rotation = rot_val
+            except Exception:
+                pass
+        if pptx_fill == "slide-bg":
+            for sh in created_shapes:
+                try:
+                    el = sh._element
+                    if el.tag.endswith("}sp"):
+                        el.set("useBgFill", "1")
+                        sp_pr = el.find(qn("p:spPr"))
+                        if sp_pr is not None:
+                            for ft in ("a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill"):
+                                old_f = sp_pr.find(qn(ft))
+                                if old_f is not None:
+                                    sp_pr.remove(old_f)
+                except Exception:
+                    pass
+        if pptx_shadow in ("deep-slot", "lens-soft", "text-subtle"):
+            shdw_map = {
+                "deep-slot": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="381000" dist="0" algn="ctr"><a:srgbClr val="000000"><a:alpha val="55000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+                "lens-soft": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="304800" dist="114300" dir="10800000" algn="ctr"><a:srgbClr val="000000"><a:alpha val="46000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+                "text-subtle": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="152400" dist="25400" dir="5400000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+            }
+            for sh in created_shapes:
+                try:
+                    sp_pr = sh._element.find(qn("p:spPr"))
+                    if sp_pr is not None:
+                        old_eff = sp_pr.find(qn("a:effectLst"))
+                        if old_eff is not None:
+                            sp_pr.remove(old_eff)
+                        sp_pr.append(parse_xml(shdw_map[pptx_shadow]))
+                except Exception:
+                    pass
+
         anim_kind = str(m.get("anim") or "").strip().lower()
         if anim_kind and anim_kind != "none" and not m.get("isHeader"):
             for sh in created_shapes:
@@ -3188,6 +3280,7 @@ def _build_slide_from_extracted(
                         "order": int(m.get("animOrder") or 1),
                         "delay_ms": m.get("animDelay"),
                         "dur_ms": m.get("animDur"),
+                        "offset": m.get("animOffset"),
                         "trigger": str(m.get("animTrigger") or "auto"),
                         "morph_id": mid,
                         "seq": anim_seq,
@@ -3359,17 +3452,17 @@ def _build_slide_from_extracted(
     applied_transition = "none"
     if motion_preset != "none" and raw_trans != "none":
         if s_idx == 1:
-            if raw_trans in ("fade", "push"):
-                t_dur = int(custom_dur) if custom_dur is not None else preset_cfg[raw_trans]
+            if raw_trans in ("fade", "push", "push-up", "wipe", "zoom"):
+                t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["fade"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
         else:
             if raw_trans == "morph" or (raw_trans == "auto" and bool(matched_morph_ids)):
                 if matched_morph_ids or raw_trans == "morph":
                     t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["morph"]
                     applied_transition = _apply_slide_transition(slide, "morph", t_dur)
-            elif raw_trans == "push":
-                t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["push"]
-                applied_transition = _apply_slide_transition(slide, "push", t_dur)
+            elif raw_trans in ("prism", "push", "push-up", "wipe", "zoom"):
+                t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["push"])
+                applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
             else:
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["fade"]
                 applied_transition = _apply_slide_transition(slide, "fade", t_dur)

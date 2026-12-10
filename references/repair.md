@@ -61,3 +61,20 @@
 ## general
 
 先按完整报告的分组定位。在[引擎还原细则](../engine/references/restore-and-pptx.md)查具体处理和区域。收据只验证当前输入与成品的一致性，最终版式以浏览器和实际 PPTX 渲染为准。
+
+## usebgfill-overflow-clip
+
+`useBgFill="1"` 旋转对象外径超出 16:9 画布 > 8% 时，PowerPoint Morph 会露出直边裁切块。将 `aperture_rings` 的 `outer_d` 控制在 `<= 94%H`（约 1015px 内）或改用纯边框/预裁图填充。
+
+## weak-morph-rail
+
+`verify_first_draft.py` 提示仅靠 6px 细轨过检时，在相邻页添加主角级联动锚点（`aperture_rings`、`edge_rotor`、`orbit_ring`、照片双图桥接或横竖卡 `roundRect` 形态 Morph）。
+
+## chart-outer-hidden
+
+`data-yf-native-chart` 元素会在导出 PPTX 时整体隐藏以留出原生图表区。务必将白底卡片外框与图表标题移至外层容器，仅在纯绘图区标注该属性；百分比数据需在 `yf-deck.json` 图表配置中写 `number_format: "0.0\"%\""`。
+
+## video-scrim-overdraw
+
+1080p 120fps 视频上方叠加半透明矢量易引起 PowerPoint 合成掉帧，而实心黑块又会割裂画面。改用 `video.py --preset 1080p120 --scrim-left 0.56` 将左羽化暗角直接预烘焙进 MP4 与首帧 PNG。
+
