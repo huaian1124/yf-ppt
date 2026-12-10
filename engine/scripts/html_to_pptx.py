@@ -1845,6 +1845,8 @@ def _build_entrance_effect_xml(
         "wipe-up": ("22", "4"),
         "blinds-h": ("3", "10"),
         "blinds-v": ("3", "5"),
+        "barn-h": ("16", "10"),
+        "barn-v": ("16", "5"),
         "scale-in": ("23", "16"),
     }
     preset_id, preset_sub = preset_map.get(kind, ("42", "0"))
@@ -1864,13 +1866,15 @@ def _build_entrance_effect_xml(
         f"</p:set>"
     )
 
-    if kind in ("wipe", "wipe-right", "wipe-up", "blinds-h", "blinds-v"):
+    if kind in ("wipe", "wipe-right", "wipe-up", "blinds-h", "blinds-v", "barn-h", "barn-v"):
         filter_map = {
             "wipe": "wipe(left)",
             "wipe-right": "wipe(right)",
             "wipe-up": "wipe(up)",
             "blinds-h": "blinds(horizontal)",
             "blinds-v": "blinds(vertical)",
+            "barn-h": "barn(outVertical)",
+            "barn-v": "barn(outHorizontal)",
         }
         fx_xml = (
             f'<p:animEffect transition="in" filter="{filter_map[kind]}">'

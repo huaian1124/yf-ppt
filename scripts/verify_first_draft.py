@@ -111,6 +111,7 @@ def audit(path: Path):
     visible_list = [s for s in deck.slides if s._element.get("show") not in ("0", "false")]
     total_visible = len(visible_list)
     transition_kinds: set[str] = set()
+    organic_primitives: set[str] = set()
     hero_morph_count = 0
     morph_pairs = 0
     rotated_morph_pairs = 0
@@ -133,12 +134,25 @@ def audit(path: Path):
                 if area < 0.015 and not shape.name.startswith("!!"):
                     small_pics += 1
             if shape._element.get("useBgFill") == "1":
-                if (shape.left < -deck.slide_width * 0.08 or shape.top < -deck.slide_height * 0.08
-                        or shape.left + shape.width > deck.slide_width * 1.08
-                        or shape.top + shape.height > deck.slide_height * 1.08):
-                    use_bg_overflow = True
+                # 原生折扇 pie (!!fan_) 故意以画布角为满圆圆心，仅扇面落画内，旋转时背景锁死无裁切穿帮
+                if not shape.name.startswith(("!!fan_", "!!wheel-")):
+                    if (shape.left < -deck.slide_width * 0.08 or shape.top < -deck.slide_height * 0.08
+                            or shape.left + shape.width > deck.slide_width * 1.08
+                            or shape.top + shape.height > deck.slide_height * 1.08):
+                        use_bg_overflow = True
             if not shape.name.startswith("!!"):
                 continue
+            for pfx, tag in (
+                ("!!petal-", "petal_bloom"), ("!!fan_", "folding_fan"), ("!!curtain-", "cinema_curtain"),
+                ("!!capsule-", "capsule_wave"), ("!!wheel-", "wheel_anchor"), ("!!ring_", "aperture_rings"),
+                ("!!rotor-", "edge_rotor"), ("!!orbit-", "orbit_ring"), ("!!ribbon-", "ribbon_bar"),
+            ):
+                if shape.name.startswith(pfx):
+                    organic_primitives.add(tag)
+            if "lens" in shape.name:
+                organic_primitives.add("optical_lens")
+            if "scrim" in shape.name:
+                organic_primitives.add("gradient_scrim")
             if shape.name in current:
                 errors.append(f"第 {page} 页的锚点名称重复：{shape.name}。")
             current[shape.name] = shape
@@ -152,8 +166,12 @@ def audit(path: Path):
         if has_timing:
             timing_pages += 1
 
-        # 闭锁预备态（仅第 1 页允许纯视觉无字预备态，条件为含 >=2 个 !! 光圈锚点）
-        is_seed_opener = (page == 1 and len(current) >= 2 and total_visible >= 3)
+        # 序幕预备态（仅第 1 页允许纯视觉无字预备态：含光圈/花瓣/折扇/双幕锚点）
+        is_seed_opener = (
+            page == 1
+            and total_visible >= 3
+            and (len(current) >= 2 or any(k.startswith(("!!petal-", "!!curtain-", "!!fan_")) for k in current))
+        )
         if not native and not is_seed_opener:
             errors.append(f"第 {page} 页缺少可编辑文字、表格或图表。")
 
@@ -166,6 +184,10 @@ def audit(path: Path):
             ):
                 rhythm_pairs += 1
                 transition_kinds.add(trans_kind)
+                if trans_kind == "prism":
+                    warnings.append(
+                        f"第 {prior_page}→{page} 页使用了硬盒式 prism 3D 转场，建议改用有机平滑 Morph（petal_bloom/folding_fan/wheel_anchor/capsule_wave）避免生硬方块翻页。"
+                    )
             else:
                 if trans_kind != "morph":
                     errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
@@ -215,6 +237,7 @@ def audit(path: Path):
         "rhythm_transitions": rhythm_pairs,
         "timing_pages": timing_pages,
         "transition_types": sorted(transition_kinds),
+        "organic_primitives": sorted(organic_primitives),
         "media_files": media_files,
         "size_mb": round(size_bytes / 1_000_000, 2),
         "fps120_ready": size_bytes <= 15_000_000 and not any("碎片小图" in w for w in warnings),

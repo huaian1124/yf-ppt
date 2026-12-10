@@ -7,9 +7,15 @@ from typing import Any
 
 from .ooxml import (
     add_bg_dim,
+    add_capsule_wave,
+    add_cinema_curtain,
+    add_folding_fan_blades,
     add_gradient_scrim,
     add_open_orbit_ring,
+    add_petal_bloom_mask,
     add_quad_split_ring,
+    add_ribbon_bar,
+    add_wheel_anchor,
     build_edge_rotor_png,
     build_optical_lens_png,
     build_sunburst_png,
@@ -229,6 +235,101 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 injected += 1
             elif kind == "sunburst":
                 apply_sunburst(slide, layer, cache, behind_cursor)
+                injected += 1
+            elif kind == "petal_bloom":
+                add_petal_bloom_mask(
+                    slide, canvas,
+                    mode=str(layer.get("mode", "morph")),
+                    state=str(layer.get("state", "closed")),
+                    cx=layer.get("cx"), cy=layer.get("cy"),
+                    color_hex=str(layer.get("color", "070D14")),
+                    alpha=layer.get("alpha"),
+                    hole_ratio=float(layer.get("hole_ratio", 0.145)),
+                    rot_deg=layer.get("rot"),
+                    scale=layer.get("scale"),
+                    spin_deg=float(layer.get("spin_deg", 180.0)),
+                    dur_ms=int(layer.get("dur_ms", 1800)),
+                    fade_delay_ms=int(layer.get("fade_delay_ms", 500)),
+                    fade_dur_ms=int(layer.get("fade_dur_ms", 1000)),
+                    name=str(layer.get("name") or "!!petal-mask"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += 1
+            elif kind == "folding_fan":
+                created = add_folding_fan_blades(
+                    slide, canvas,
+                    state=str(layer.get("state", "open")),
+                    corner=str(layer.get("corner", "bottom_right")),
+                    blades=int(layer.get("blades", 7)),
+                    radius=layer.get("radius"),
+                    blade_deg=float(layer.get("blade_deg", 20.0)),
+                    step_deg=layer.get("step_deg"),
+                    cx=layer.get("cx"), cy=layer.get("cy"),
+                    start_rot=layer.get("start_rot"),
+                    folded_rot=layer.get("folded_rot"),
+                    use_bg_fill=bool(layer.get("use_bg_fill", True)),
+                    fill_hex=layer.get("fill"),
+                    fill_alpha=float(layer.get("fill_alpha", 0.85)),
+                    rim_hex=layer.get("rim_color", "CBD5E1"),
+                    rim_alpha=float(layer.get("rim_alpha", 0.24)),
+                    rim_pt=float(layer.get("rim_pt", 0.9)),
+                    shadow=layer.get("shadow", "fan-fold"),
+                    prefix=str(layer.get("prefix") or "!!fan_a_"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "cinema_curtain":
+                zimg = _resolve_asset(deck_dir, layer["zoom_image"]) if layer.get("zoom_image") else None
+                created = add_cinema_curtain(
+                    slide, canvas,
+                    mode=str(layer.get("mode", "single_slide")),
+                    state=str(layer.get("state", "closed")),
+                    color_hex=str(layer.get("color", "05090F")),
+                    bar_ratio=float(layer.get("bar_ratio", 0.16)),
+                    dur_ms=int(layer.get("dur_ms", 1400)),
+                    zoom_image=zimg,
+                    zoom_scale=float(layer.get("zoom_scale", 1.14)),
+                    zoom_dur_ms=int(layer.get("zoom_dur_ms", 7500)),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "capsule_wave":
+                created = add_capsule_wave(
+                    slide, layer["rects"],
+                    use_bg_fill=bool(layer.get("use_bg_fill", True)),
+                    fill_hex=layer.get("fill"),
+                    fill_alpha=float(layer.get("fill_alpha", 0.28)),
+                    stroke_hex=layer.get("stroke"),
+                    stroke_pt=float(layer.get("stroke_pt", 0.0)),
+                    shadow=layer.get("shadow", "lens-soft"),
+                    prefix=str(layer.get("prefix") or "!!capsule-"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "wheel_anchor":
+                created = add_wheel_anchor(
+                    slide, canvas,
+                    state=str(layer.get("state", "left")),
+                    cx=layer.get("cx"), cy=layer.get("cy"),
+                    diameter=layer.get("diameter"),
+                    rot_deg=float(layer.get("rot", 0.0)),
+                    use_bg_fill=bool(layer.get("use_bg_fill", True)),
+                    hub_color=str(layer.get("hub_color", "0B1117")),
+                    hub_ratio=float(layer.get("hub_ratio", 0.42)),
+                    accent_hex=str(layer.get("accent", "EA580C")),
+                    prefix=str(layer.get("prefix") or "!!wheel-"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "ribbon_bar":
+                b = tuple(float(v) for v in layer["bounds"])
+                add_ribbon_bar(
+                    slide, b,
+                    color_hex=str(layer.get("color", "FFFFFF")),
+                    peak_alpha=float(layer.get("alpha", 0.20)),
+                    name=str(layer.get("name") or "!!ribbon-bar"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
                 injected += 1
             else:
                 raise ValueError(f"未知的 motion_layers 类型：{kind}")
