@@ -142,8 +142,9 @@ def _build_font_faces(font_style: str) -> tuple[str, str, str, str, str]:
 
     Supported `font_style` presets:
       - 'sans'      : MiSans / Alibaba PuHuiTi 3.0 (400–900) + Plus Jakarta Sans + JetBrains Mono
-      - 'tech'      : MiSans / Alibaba PuHuiTi 3.0 (400–900) + Space Grotesk + JetBrains Mono
-      - 'serif'     : Source Han Serif CN / Noto Serif SC (400–900) + Fraunces + IBM Plex Mono
+      - 'tech'          : Noto Sans SC / MiSans + Bahnschrift / Space Grotesk + JetBrains Mono
+      - 'editorial-tech': Noto Serif SC + Georgia display paired with Noto Sans SC body & Bahnschrift tabular nums
+      - 'serif'         : Source Han Serif CN / Noto Serif SC (400–900) + Fraunces + IBM Plex Mono
       - 'editorial' : Zhuque Fangsong + Instrument Serif + IBM Plex Mono
       - 'poster'    : Alimama ShuHeiTi + MiSans / Alibaba PuHuiTi 3.0 + Syne / Space Grotesk
       - 'kinetic'   : Smiley Sans (得意黑, OFL) + Space Grotesk + MiSans
@@ -329,11 +330,17 @@ def _build_font_faces(font_style: str) -> tuple[str, str, str, str, str]:
       font-style: normal;
     }}"""
 
-    if style == "tech":
-        display_stack = "'Space Grotesk', 'MiSans', 'AlibabaPuHuiTi3', 'BrandDisplay', 'Hiragino Sans GB', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
-        body_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
-        num_stack = "'Space Grotesk', 'MiSans', 'AlibabaPuHuiTi3', 'BrandNumeric', 'Microsoft YaHei', sans-serif"
-        mono_stack = "'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace"
+    if style == "editorial-tech":
+        # 高级双字体强对比：人文锐利衬线大标 × 现代无衬线正文 × 工业精密等宽数字
+        display_stack = "'Georgia', 'Fraunces', 'Noto Serif SC', 'Source Han Serif SC', 'BrandSerif', 'STSongti-SC-Bold', 'Songti SC', serif"
+        body_stack = "'Segoe UI', 'Plus Jakarta Sans', 'Noto Sans SC', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+        num_stack = "'Bahnschrift', 'DIN Alternate', 'Space Grotesk', 'Noto Sans SC', 'BrandNumeric', 'Microsoft YaHei', sans-serif"
+        mono_stack = "'JetBrains Mono', 'IBM Plex Mono', 'Consolas', 'SFMono-Regular', Menlo, monospace"
+    elif style == "tech":
+        display_stack = "'Bahnschrift', 'Space Grotesk', 'Noto Sans SC', 'MiSans', 'AlibabaPuHuiTi3', 'BrandDisplay', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
+        body_stack = "'Segoe UI', 'Plus Jakarta Sans', 'Noto Sans SC', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
+        num_stack = "'Bahnschrift', 'DIN Alternate', 'Space Grotesk', 'Noto Sans SC', 'BrandNumeric', 'Microsoft YaHei', sans-serif"
+        mono_stack = "'JetBrains Mono', 'IBM Plex Mono', 'Consolas', 'SFMono-Regular', Menlo, monospace"
     elif style == "serif":
         display_stack = "'Fraunces', 'Source Han Serif CN VF', 'Noto Serif SC', 'Noto Serif CJK SC', 'BrandSerif', 'STSongti-SC-Bold', 'Songti SC', 'SimSun', Georgia, serif"
         body_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
@@ -1024,6 +1031,14 @@ def assemble_deck_html(
       --font-num: {num_stack};
       --font-sans: {body_stack};
       --font-mono: {mono_stack};
+      /* 1.25x 舞台字号层级 Typography Tokens（1920x1080 基准） */
+      --t-micro: 17px;
+      --t-body: 21px;
+      --t-lead: 25px;
+      --t-h3: 30px;
+      --t-h2: 46px;
+      --t-h1: 68px;
+      --t-hero: 80px;
       --bg: {default_bg};
       --ink: {default_ink};
       --ink-muted: {default_ink_muted};
@@ -1045,9 +1060,15 @@ def assemble_deck_html(
       background: {default_bg_hex};
       color: var(--ink);
       font-family: var(--font-sans);
+      font-kerning: normal;
+      font-optical-sizing: auto;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       box-shadow: none;
+    }}
+
+    h1, h2, h3 {{
+      text-wrap: balance;
     }}
 
     .deck-viewport {{

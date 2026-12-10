@@ -1,6 +1,6 @@
-# yf-PPT v2.0.0
+# yf-PPT v2.1.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.0.0 全面升级为**高清 1080p、120fps 流畅、零硬盒有机电影级原生动效体系**（内置花瓣旋转镂空、原生 `pie` 同轴折扇、电影双幕推镜、透视胶囊浪、轮盘变焦、谐波光圈、双态边缘拨轮与光学透镜），同时完整保留原模板局部改稿、结构验收、离线 HTML 与 1080p 120fps 视频素材全部功能，并将常规首稿调用文档读取量压缩 90% 以上。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.1.0 在 v2.0.0 **高清 1080p、120fps 流畅、零硬盒有机电影级原生动效体系**（花瓣旋转镂空、原生 `pie` 同轴折扇、电影双幕推镜、透视胶囊浪、轮盘变焦、谐波光圈、双态边缘拨轮与光学透镜）基础上，深度升级**字体与光影审美引擎**（`editorial-tech` 衬线大标 × 无衬线正文 × `Bahnschrift` 等宽工业数字强对比、跨平台实装字体精准路由、展示大标自动 OOXML Kerning、1.25× Typography Tokens 与环境染色柔影），完整保留全部 27 份文档与专项功能，常规首稿文档读取量较 v1.15.0 压缩约 90%。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.0.0 全面升级为**高清 
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.0.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.1.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

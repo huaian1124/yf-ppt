@@ -22,25 +22,25 @@ SHADOW_PRESETS = {
     "deep-slot": (
         f'<a:effectLst xmlns:a="{NS_A}">'
         '<a:outerShdw blurRad="381000" dist="0" algn="ctr">'
-        '<a:srgbClr val="000000"><a:alpha val="55000"/></a:srgbClr>'
+        '<a:srgbClr val="{tint}"><a:alpha val="48000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "lens-soft": (
         f'<a:effectLst xmlns:a="{NS_A}">'
-        '<a:outerShdw blurRad="304800" dist="114300" dir="10800000" algn="ctr">'
-        '<a:srgbClr val="000000"><a:alpha val="45000"/></a:srgbClr>'
+        '<a:outerShdw blurRad="304800" dist="101600" dir="10800000" algn="ctr">'
+        '<a:srgbClr val="{tint}"><a:alpha val="36000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "text-subtle": (
         f'<a:effectLst xmlns:a="{NS_A}">'
         '<a:outerShdw blurRad="152400" dist="25400" dir="5400000" algn="ctr">'
-        '<a:srgbClr val="000000"><a:alpha val="38000"/></a:srgbClr>'
+        '<a:srgbClr val="{tint}"><a:alpha val="32000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "fan-fold": (
         f'<a:effectLst xmlns:a="{NS_A}">'
         '<a:outerShdw blurRad="292100" dist="38100" dir="2700000" sx="104000" sy="104000" algn="ctr" rotWithShape="1">'
-        '<a:srgbClr val="000000"><a:alpha val="28000"/></a:srgbClr>'
+        '<a:srgbClr val="{tint}"><a:alpha val="26000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
 }
@@ -114,16 +114,18 @@ def place_z(slide: Any, shape: Any, z: str | int = "front", *, behind_cursor: li
             behind_cursor[0] += 1
 
 
-def set_outer_shadow(shape: Any, preset: str | None) -> None:
+def set_outer_shadow(shape: Any, preset: str | None, *, tint_hex: str = "071324") -> None:
+    """应用环境染色外阴影（默认冷墨蓝 071324 替代死黑脏影，可按场景传入暖炭/冷灰染色）。"""
     sp_pr = shape._element.find(qn("p:spPr"))
     if sp_pr is None:
         return
     old = sp_pr.find(qn("a:effectLst"))
     if old is not None:
         sp_pr.remove(old)
-    xml = SHADOW_PRESETS.get(str(preset or "").strip().lower())
-    if xml:
-        sp_pr.append(parse_xml(xml))
+    tpl = SHADOW_PRESETS.get(str(preset or "").strip().lower())
+    if tpl:
+        tint = (tint_hex or "071324").lstrip("#").upper()
+        sp_pr.append(parse_xml(tpl.format(tint=tint)))
     else:
         sp_pr.append(OxmlElement("a:effectLst"))
 

@@ -581,6 +581,9 @@ def _add_styled_line(
 _EXPLICIT_SANS_FONTS: dict[str, str] = {
     "arial": "Arial",
     "segoe ui": "Segoe UI",
+    "bahnschrift": "Bahnschrift",
+    "din alternate": "DIN Alternate",
+    "dengxian": "DengXian",
     "calibri": "Calibri",
     "verdana": "Verdana",
     "tahoma": "Tahoma",
@@ -592,6 +595,7 @@ _EXPLICIT_SANS_FONTS: dict[str, str] = {
 _EXPLICIT_SERIF_FONTS: dict[str, str] = {
     "times new roman": "Times New Roman",
     "georgia": "Georgia",
+    "cambria": "Cambria",
 }
 
 _EXPLICIT_MONO_FONTS: dict[str, str] = {
@@ -604,6 +608,8 @@ _EXPLICIT_CJK_FONTS: dict[str, str] = {
     "simhei": "SimHei",
     "kaiti": "KaiTi",
     "fangsong": "FangSong",
+    "dengxian": "DengXian",
+    "hyzhongheiti": "HYZhongHeiTi",
     "microsoft yahei": "Microsoft YaHei",
     "pingfang sc": "PingFang SC",
     "hiragino sans gb": "Hiragino Sans GB",
@@ -620,7 +626,56 @@ _EXPLICIT_CJK_FONTS: dict[str, str] = {
     "songti sc": "Songti SC",
     "stheiti": "STHeiti",
     "stkaiti": "STKaiti",
+    "misans": "MiSans",
+    "harmonyos sans sc": "HarmonyOS Sans SC",
+    "alibaba puhuiti 3.0": "Alibaba PuHuiTi 3.0",
 }
+
+
+_MACOS_ONLY_CJK: set[str] = {
+    "hiragino sans gb",
+    "pingfang sc",
+    "stsongti-sc-black",
+    "stsongti-sc-bold",
+    "stsongti-sc-regular",
+    "songti sc",
+    "stheiti",
+    "stkaiti",
+}
+
+_INSTALLED_FONT_CACHE: set[str] | None = None
+
+
+def _installed_font_stems() -> set[str]:
+    """轻量缓存本机已安装字体文件名（小写去分隔符），避免跨平台写入不存在的幽灵字体名。"""
+    global _INSTALLED_FONT_CACHE
+    if _INSTALLED_FONT_CACHE is not None:
+        return _INSTALLED_FONT_CACHE
+    stems: set[str] = set()
+    dirs = [Path("C:/Windows/Fonts"), Path.home() / "AppData/Local/Microsoft/Windows/Fonts"] if (
+        sys.platform == "win32" or os.name == "nt"
+    ) else [Path("/System/Library/Fonts"), Path("/Library/Fonts"), Path.home() / "Library/Fonts", Path("/usr/share/fonts")]
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for f in d.iterdir():
+                if f.is_file():
+                    stems.add(re.sub(r"[^a-z0-9]", "", f.stem.lower()))
+        except OSError:
+            continue
+    _INSTALLED_FONT_CACHE = stems
+    return stems
+
+
+def _has_local_font_hint(family: str) -> bool:
+    key = re.sub(r"[^a-z0-9]", "", family.lower())
+    if not key:
+        return False
+    stems = _installed_font_stems()
+    if not stems:
+        return True
+    return any(key in s or s.startswith(key[:8]) for s in stems)
 
 
 _EXPLICIT_CJK_PREFIXES: tuple[str, ...] = (
@@ -654,17 +709,28 @@ _EXPLICIT_CJK_PREFIXES: tuple[str, ...] = (
 )
 
 
-def _find_explicit_cjk_font(tokens: list[str]) -> str | None:
-    """Return the first explicit CJK font family name from a CSS font-family token list."""
+def _find_explicit_cjk_font(tokens: list[str], resolved_profile: str = "cross-platform") -> str | None:
+    """Return the first platform-valid explicit CJK font family name from a CSS font-family token list."""
+    candidates: list[str] = []
     for raw_tok in tokens:
         low = raw_tok.lower()
+        if resolved_profile == "windows" and low in _MACOS_ONLY_CJK:
+            continue
         if low in _EXPLICIT_CJK_FONTS:
-            return _EXPLICIT_CJK_FONTS[low]
-        if any(low.startswith(pref) for pref in _EXPLICIT_CJK_PREFIXES):
-            return raw_tok
-        if any("\u3040" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7af" for ch in raw_tok):
-            return raw_tok
-    return None
+            candidates.append(_EXPLICIT_CJK_FONTS[low])
+        elif any(low.startswith(pref) for pref in _EXPLICIT_CJK_PREFIXES):
+            if resolved_profile == "windows" and low.startswith(("hiragino ", "pingfang ")):
+                continue
+            candidates.append(raw_tok)
+        elif any("\u3040" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7af" for ch in raw_tok):
+            candidates.append(raw_tok)
+    if not candidates:
+        return None
+    if resolved_profile == "windows":
+        for cand in candidates:
+            if _has_local_font_hint(cand):
+                return cand
+    return candidates[0]
 
 
 def map_fonts(
@@ -694,16 +760,17 @@ def map_fonts(
     tokens_lower = [t.lower() for t in tokens]
     first_tok = tokens_lower[0] if tokens_lower else ""
 
-    explicit_ea = _find_explicit_cjk_font(tokens)
+    explicit_ea = _find_explicit_cjk_font(tokens, resolved_profile)
 
     # Preserve explicit standard cross-platform CSS fonts when listed first
     if first_tok in _EXPLICIT_MONO_FONTS:
         return _EXPLICIT_MONO_FONTS[first_tok], explicit_ea or "Microsoft YaHei", bold
     if first_tok in _EXPLICIT_SERIF_FONTS:
         default_serif_ea = (
-            "SimSun"
-            if resolved_profile in ("windows", "cross-platform")
-            else ("STSongti-SC-Black" if font_weight >= 800 else "Songti SC")
+            ("Noto Serif SC" if _has_local_font_hint("Noto Serif SC") else "SimSun")
+            if resolved_profile == "windows"
+            else ("SimSun" if resolved_profile == "cross-platform"
+                  else ("STSongti-SC-Black" if font_weight >= 800 else "Songti SC"))
         )
         return _EXPLICIT_SERIF_FONTS[first_tok], explicit_ea or default_serif_ea, bold
     if first_tok == "arial black":
@@ -713,7 +780,7 @@ def map_fonts(
 
     # Check monospace
     if any(tok in ff for tok in ("menlo", "sf mono", "jetbrains mono", "fira code", "consolas", "courier new", "ui-monospace", "monospace")):
-        ea_mono = explicit_ea or "Microsoft YaHei"
+        ea_mono = explicit_ea or ("Noto Sans SC" if resolved_profile == "windows" and _has_local_font_hint("Noto Sans SC") else "Microsoft YaHei")
         if resolved_profile == "windows":
             return "Consolas", ea_mono, bold
         if resolved_profile == "cross-platform":
@@ -722,18 +789,26 @@ def map_fonts(
 
     # Check serif (ignore generic 'sans-serif' when checking for 'serif')
     ff_no_sans = ff.replace("sans-serif", "")
-    if any(tok in ff_no_sans for tok in ("songti", "stsong", "georgia", "serif", "times", "simsun", "mincho")):
+    if any(tok in ff_no_sans for tok in ("songti", "stsong", "georgia", "cambria", "fraunces", "instrument serif", "serif", "times", "simsun", "mincho", "fangsong", "wenkai")):
         if explicit_ea:
             return "Georgia", explicit_ea, bold
-        if resolved_profile in ("windows", "cross-platform"):
+        if resolved_profile == "windows":
+            ea_win = "Noto Serif SC" if _has_local_font_hint("Noto Serif SC") else "SimSun"
+            return "Georgia", ea_win, bold
+        if resolved_profile == "cross-platform":
             return "Georgia", "SimSun", bold
         ea = "STSongti-SC-Black" if font_weight >= 800 else "Songti SC"
         return "Georgia", ea, bold
 
-    # Generic / webfont sans-serif: map >=800 heavy display weight to Arial Black across platforms
-    ea_sans = explicit_ea or "Microsoft YaHei"
-    if font_weight >= 800:
-        return "Arial Black", ea_sans, True
+    # Industrial / numeric display stack: prefer refined DIN-inspired Bahnschrift on Windows instead of clunky Arial Black
+    ea_sans = explicit_ea or (
+        "Noto Sans SC" if resolved_profile == "windows" and _has_local_font_hint("Noto Sans SC") else "Microsoft YaHei"
+    )
+    if any(tok in ff for tok in ("bahnschrift", "din ", "brandnumeric", "space grotesk")):
+        if resolved_profile == "windows" and _has_local_font_hint("Bahnschrift"):
+            return "Bahnschrift", ea_sans, bold
+        if resolved_profile == "macos":
+            return "DIN Alternate", ea_sans, bold
     if resolved_profile == "windows":
         return "Segoe UI", ea_sans, bold
     if resolved_profile == "cross-platform":
@@ -741,8 +816,11 @@ def map_fonts(
     return "Helvetica Neue", ea_sans, bold
 
 
-def _set_run_fonts(run: Any, latin_typeface: str, ea_typeface: str) -> None:
+def _set_run_fonts(run: Any, latin_typeface: str, ea_typeface: str, *, font_size_px: float = 0.0) -> None:
     r_pr = run._r.get_or_add_rPr()
+    # 大字号展示标题与 KPI 数字自动启用字体内置 Kerning（12pt 阈值），显著提升排版呼吸感
+    if font_size_px >= 28.0:
+        r_pr.set("kern", "1200")
     latin = r_pr.find(qn("a:latin"))
     if latin is None:
         latin = etree.SubElement(r_pr, qn("a:latin"))
@@ -1080,7 +1158,7 @@ def add_native_textbox(
             fw = int(run_data.get("fontWeight", 400))
             latin, ea, is_bold = map_fonts(run_data.get("fontFamily", ""), fw, font_profile=font_profile)
             run.font.name = latin
-            _set_run_fonts(run, latin, ea)
+            _set_run_fonts(run, latin, ea, font_size_px=fs_px)
             run.font.size = px_pt(fs_px)
             run.font.bold = is_bold
             run.font.italic = str(run_data.get("fontStyle", "normal")).lower() in ("italic", "oblique")
@@ -1476,7 +1554,7 @@ def _emit_table_item(slide: Any, item: dict[str, Any], *, font_profile: str = "a
                 run.font.bold = is_bold
                 run.font.italic = str(cell_data.get("fontStyle") or "") in ("italic", "oblique")
                 run.font.name = latin_tf
-                _set_run_fonts(run, latin_tf, ea_tf)
+                _set_run_fonts(run, latin_tf, ea_tf, font_size_px=font_size)
                 _set_run_letter_spacing_px(run, ls_px)
                 if color_parsed:
                     run.font.color.rgb = color_parsed[0]
