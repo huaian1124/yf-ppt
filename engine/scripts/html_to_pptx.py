@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from lxml import etree
-from PIL import Image
+from PIL import Image, ImageOps
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.dml import MSO_LINE_DASH_STYLE
@@ -331,9 +331,9 @@ def _clear_shape_shadow(shape: Any) -> None:
 
 
 PPTX_SAFE_FORMATS = {"PNG", "JPEG", "GIF", "BMP", "TIFF"}
-OPAQUE_JPEG_THRESHOLD_BYTES = 200_000
-OPAQUE_JPEG_QUALITY = 88
-OPAQUE_JPEG_SAVINGS_RATIO = 0.72
+OPAQUE_JPEG_THRESHOLD_BYTES = 100_000
+OPAQUE_JPEG_QUALITY = 85
+OPAQUE_JPEG_SAVINGS_RATIO = 0.78
 
 
 def _pil_has_real_alpha(im: Image.Image) -> bool:
@@ -365,7 +365,7 @@ def _save_optimal_pptx_image(
             return existing_png_path
         safe_png = target_dir / f"safe-{key}.png"
         if not safe_png.is_file():
-            im.convert("RGBA").save(safe_png, format="PNG", optimize=True)
+            im.convert("RGBA").save(safe_png, format="PNG", optimize=True, compress_level=9)
         return safe_png
 
     safe_jpg = target_dir / f"safe-{key}.jpg"
@@ -381,7 +381,7 @@ def _save_optimal_pptx_image(
         if png_size <= OPAQUE_JPEG_THRESHOLD_BYTES:
             return existing_png_path
         jpg_buf = io.BytesIO()
-        rgb.save(jpg_buf, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True)
+        rgb.save(jpg_buf, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True, progressive=True)
         jpg_bytes = jpg_buf.getvalue()
         if len(jpg_bytes) < int(png_size * OPAQUE_JPEG_SAVINGS_RATIO):
             safe_jpg.write_bytes(jpg_bytes)
@@ -389,11 +389,11 @@ def _save_optimal_pptx_image(
         return existing_png_path
 
     png_buf = io.BytesIO()
-    rgb.save(png_buf, format="PNG", optimize=True)
+    rgb.save(png_buf, format="PNG", optimize=True, compress_level=9)
     png_bytes = png_buf.getvalue()
     if len(png_bytes) > OPAQUE_JPEG_THRESHOLD_BYTES:
         jpg_buf = io.BytesIO()
-        rgb.save(jpg_buf, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True)
+        rgb.save(jpg_buf, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True, progressive=True)
         jpg_bytes = jpg_buf.getvalue()
         if len(jpg_bytes) < int(len(png_bytes) * OPAQUE_JPEG_SAVINGS_RATIO):
             safe_jpg.write_bytes(jpg_bytes)
@@ -402,21 +402,45 @@ def _save_optimal_pptx_image(
     return safe_png
 
 
-def _ensure_pptx_safe_image(path: Path, tmp_dir: Path | None = None) -> Path:
-    """Guarantee an image file is in a format python-pptx supports natively (never WEBP/AVIF/MPO)
-    and compress large opaque raster images cleanly to high-quality JPEG (q=88) to keep .pptx lightweight.
+def _ensure_pptx_safe_image(
+    path: Path,
+    tmp_dir: Path | None = None,
+    *,
+    max_px: tuple[int, int] | None = None,
+) -> Path:
+    """Guarantee an image file is PPTX-safe and lightweight (opaque JPEG q=85 progressive + optional 1.5x slot cap).
 
-    Inspects actual image bytes via Pillow (even if a WEBP file is disguised with a .png extension).
-    Preserves RGBA alpha losslessly as PNG and leaves small/flat PNGs and existing JPEGs untouched.
+    Preserves RGBA alpha losslessly as PNG and never downscales when max_px is None (e.g. full-bleed 2K backgrounds).
     """
     src_abs = path.resolve()
     target_dir = tmp_dir if tmp_dir is not None else Path(tempfile.gettempdir())
     with Image.open(src_abs) as im:
         fmt = (im.format or "").upper()
+        st = src_abs.stat()
+        max_tag = f"{max_px[0]}x{max_px[1]}" if max_px else "full"
+        key = hashlib.sha1(f"{src_abs}:{st.st_mtime_ns}:{st.st_size}:{max_tag}".encode("utf-8")).hexdigest()[:16]
+
+        # 对超过显示槽 1.15x 的不透明照片/大图执行等比 Lanczos 收敛（全幅背景不传 max_px，坚守 2K）
+        if max_px is not None and fmt != "GIF":
+            mw, mh = max(120, int(max_px[0])), max(120, int(max_px[1]))
+            iw, ih = im.size
+            if (iw > mw * 1.15 or ih > mh * 1.15) and not _pil_has_real_alpha(im):
+                safe_jpg = target_dir / f"fit-{key}.jpg"
+                if safe_jpg.is_file():
+                    return safe_jpg
+                scale = min(mw / max(1, iw), mh / max(1, ih))
+                nw, nh = max(1, round(iw * scale)), max(1, round(ih * scale))
+                resized = ImageOps.exif_transpose(im).convert("RGB").resize((nw, nh), Image.Resampling.LANCZOS)
+                jpg_buf = io.BytesIO()
+                resized.save(jpg_buf, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True, progressive=True)
+                jpg_bytes = jpg_buf.getvalue()
+                if len(jpg_bytes) < st.st_size:
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    safe_jpg.write_bytes(jpg_bytes)
+                    return safe_jpg
+
         if fmt in ("JPEG", "GIF"):
             return src_abs
-        st = src_abs.stat()
-        key = hashlib.sha1(f"{src_abs}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8")).hexdigest()[:16]
         if fmt == "PNG":
             if st.st_size <= OPAQUE_JPEG_THRESHOLD_BYTES:
                 return src_abs
@@ -1367,6 +1391,39 @@ def _emit_box_item(slide: Any, item: dict[str, Any]) -> None:
         )
         return
 
+    # Common 3+1 accent-edge card optimization: 3 identical edges + 1 solid accent edge -> 2 shapes instead of 5
+    if len(parsed_edges) == 4:
+        sides = ("top", "right", "bottom", "left")
+        def _same_edge(a: tuple, b: tuple) -> bool:
+            return abs(a[0] - b[0]) < 0.2 and a[1] == b[1] and abs(a[2] - b[2]) < 0.02 and a[3] == b[3]
+        for accent_side in sides:
+            others = [s for s in sides if s != accent_side]
+            base = parsed_edges[others[0]]
+            if all(_same_edge(parsed_edges[s], base) for s in others[1:]):
+                bw_a, rgb_a, alpha_a, style_a = parsed_edges[accent_side]
+                if style_a not in ("dashed", "dotted") and bw_a >= base[0]:
+                    add_native_shape(
+                        slide, x, y, w, h,
+                        fill_rgba=fill_rgba,
+                        border_rgba=(base[1], base[2]),
+                        border_width_px=base[0],
+                        radius_px=radius_px,
+                        border_style=base[3],
+                        shape_kind=shape_kind,
+                    )
+                    r_inset_y = min(radius_px * 0.75, h * 0.18) if radius_px > 1.0 else 0.0
+                    r_inset_x = min(radius_px * 0.75, w * 0.18) if radius_px > 1.0 else 0.0
+                    bar_rad = min(bw_a * 0.5, 4.0) if radius_px > 1.0 else 0.0
+                    if accent_side == "top":
+                        add_native_shape(slide, x + r_inset_x, y, max(2.0, w - 2.0 * r_inset_x), bw_a, fill_rgba=(rgb_a, alpha_a), radius_px=bar_rad)
+                    elif accent_side == "bottom":
+                        add_native_shape(slide, x + r_inset_x, y + h - bw_a, max(2.0, w - 2.0 * r_inset_x), bw_a, fill_rgba=(rgb_a, alpha_a), radius_px=bar_rad)
+                    elif accent_side == "left":
+                        add_native_shape(slide, x, y + r_inset_y, bw_a, max(2.0, h - 2.0 * r_inset_y), fill_rgba=(rgb_a, alpha_a), radius_px=bar_rad)
+                    elif accent_side == "right":
+                        add_native_shape(slide, x + w - bw_a, y + r_inset_y, bw_a, max(2.0, h - 2.0 * r_inset_y), fill_rgba=(rgb_a, alpha_a), radius_px=bar_rad)
+                    return
+
     # Otherwise emit fill shape first (if any), then crisp individual edge bars or dashed lines
     if fill_rgba:
         add_native_shape(
@@ -1795,9 +1852,9 @@ _NS_P159 = "http://schemas.microsoft.com/office/powerpoint/2015/09/main"
 _NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 _MOTION_DEFAULTS: dict[str, dict[str, int]] = {
-    "none": {"fade": 0, "push": 0, "push-up": 0, "wipe": 0, "zoom": 0, "prism": 0, "morph": 0, "enter": 0, "stagger": 0},
-    "refined": {"fade": 380, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "morph": 880, "enter": 420, "stagger": 85},
-    "cinematic": {"fade": 480, "push": 560, "push-up": 560, "wipe": 560, "zoom": 680, "prism": 880, "morph": 1080, "enter": 520, "stagger": 100},
+    "none": {"fade": 0, "push": 0, "push-up": 0, "wipe": 0, "zoom": 0, "prism": 0, "blinds": 0, "blinds-vert": 0, "blinds-horz": 0, "morph": 0, "enter": 0, "stagger": 0},
+    "refined": {"fade": 340, "push": 420, "push-up": 420, "wipe": 420, "zoom": 480, "prism": 680, "blinds": 860, "blinds-vert": 860, "blinds-horz": 860, "morph": 700, "enter": 320, "stagger": 50},
+    "cinematic": {"fade": 420, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "blinds": 900, "blinds-vert": 900, "blinds-horz": 900, "morph": 760, "enter": 380, "stagger": 60},
 }
 
 
@@ -1891,6 +1948,15 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
         )
         _insert_slide_motion_node(slide, parse_xml(xml), "transition")
         return "wipe"
+
+    if kind in ("blinds", "blinds-vert", "blinds-horz"):
+        direction = "horz" if kind == "blinds-horz" else "vert"
+        xml = (
+            f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
+            f'spd="{spd}" p14:dur="{dur}"><p:blinds dir="{direction}"/></p:transition>'
+        )
+        _insert_slide_motion_node(slide, parse_xml(xml), "transition")
+        return "blinds"
 
     if kind == "zoom":
         xml = (
@@ -2212,12 +2278,48 @@ def _add_picture_fit(
     h: float,
     tmp_dir: Path | None = None,
     alt: str | None = None,
+    *,
+    trim_opaque_padding: bool = False,
 ) -> Any:
     if not img_path.is_file() or w <= 0.2 or h <= 0.2:
         return None
-    safe_path = _ensure_pptx_safe_image(img_path, tmp_dir)
+    eff_path = img_path
+    eff_x, eff_y, eff_w, eff_h = float(x), float(y), float(w), float(h)
+    if trim_opaque_padding and tmp_dir is not None:
+        try:
+            with Image.open(img_path) as raw:
+                if "A" in raw.getbands() or raw.mode in ("RGBA", "LA", "PA"):
+                    rgba = raw.convert("RGBA")
+                    iw, ih = rgba.size
+                    bbox = rgba.getchannel("A").getbbox()
+                    if bbox and bbox != (0, 0, iw, ih):
+                        x0, y0, x1, y1 = bbox
+                        # 1.5x DPR 截图外缘常带 1–2px 半透明抗锯齿边，检查内缩 2px 核心是否全不透明
+                        if (x1 - x0) > 16 and (y1 - y0) > 16:
+                            inner_bbox = (x0 + 2, y0 + 2, x1 - 2, y1 - 2)
+                            lo, _ = rgba.crop(inner_bbox).getchannel("A").getextrema()
+                            if lo >= 252:
+                                cropped = rgba.crop(inner_bbox)
+                                x0, y0, x1, y1 = inner_bbox
+                                eff_x = x + w * (x0 / max(1, iw))
+                                eff_y = y + h * (y0 / max(1, ih))
+                                eff_w = w * ((x1 - x0) / max(1, iw))
+                                eff_h = h * ((y1 - y0) / max(1, ih))
+                                tkey = hashlib.sha1(f"trim:{img_path}:{inner_bbox}".encode("utf-8")).hexdigest()[:16]
+                                tmp_dir.mkdir(parents=True, exist_ok=True)
+                                tpath = tmp_dir / f"trim-{tkey}.jpg"
+                                if not tpath.is_file():
+                                    cropped.convert("RGB").save(
+                                        tpath, format="JPEG", quality=OPAQUE_JPEG_QUALITY, optimize=True, progressive=True
+                                    )
+                                eff_path = tpath
+        except Exception:
+            pass
+    # 非全幅小槽图自动按 1.5x 上限安全收敛像素，全幅底图保持原分辨率
+    max_px = None if (eff_w >= 1760 and eff_h >= 980) else (max(240, round(eff_w * 1.5)), max(240, round(eff_h * 1.5)))
+    safe_path = _ensure_pptx_safe_image(eff_path, tmp_dir, max_px=max_px)
     photo = slide.shapes.add_picture(
-        str(safe_path), px_emu(x), px_emu(y), width=max(1, px_emu(w)), height=max(1, px_emu(h))
+        str(safe_path), px_emu(eff_x), px_emu(eff_y), width=max(1, px_emu(eff_w)), height=max(1, px_emu(eff_h))
     )
     if alt is not None:
         photo._element.nvPicPr.cNvPr.set("descr", alt)
@@ -3347,9 +3449,9 @@ def _build_slide_from_extracted(
                     pass
         if pptx_shadow in ("deep-slot", "lens-soft", "text-subtle"):
             shdw_map = {
-                "deep-slot": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="381000" dist="0" algn="ctr"><a:srgbClr val="000000"><a:alpha val="55000"/></a:srgbClr></a:outerShdw></a:effectLst>',
-                "lens-soft": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="304800" dist="114300" dir="10800000" algn="ctr"><a:srgbClr val="000000"><a:alpha val="46000"/></a:srgbClr></a:outerShdw></a:effectLst>',
-                "text-subtle": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="152400" dist="25400" dir="5400000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+                "deep-slot": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="177800" dist="0" algn="ctr"><a:srgbClr val="071324"><a:alpha val="46000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+                "lens-soft": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="127000" dist="50800" dir="10800000" algn="ctr"><a:srgbClr val="071324"><a:alpha val="32000"/></a:srgbClr></a:outerShdw></a:effectLst>',
+                "text-subtle": '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:outerShdw blurRad="76200" dist="19050" dir="5400000"><a:srgbClr val="071324"><a:alpha val="30000"/></a:srgbClr></a:outerShdw></a:effectLst>',
             }
             for sh in created_shapes:
                 try:
@@ -3521,7 +3623,7 @@ def _build_slide_from_extracted(
                     cw = min(float(canvas_w), x + w) - cx
                     ch = min(float(canvas_h), y + h) - cy
                     if cw > 1 and ch > 1:
-                        _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir, alt=item.get("alt"))
+                        _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir, alt=item.get("alt"), trim_opaque_padding=True)
                         counts["img"] += 1
                         fg_emitted += 1
         elif kind == "text":
@@ -3545,7 +3647,7 @@ def _build_slide_from_extracted(
     applied_transition = "none"
     if motion_preset != "none" and raw_trans != "none":
         if s_idx == 1:
-            if raw_trans in ("fade", "push", "push-up", "wipe", "zoom"):
+            if raw_trans in ("fade", "push", "push-up", "wipe", "zoom", "blinds", "blinds-vert", "blinds-horz"):
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["fade"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
         else:
@@ -3553,7 +3655,7 @@ def _build_slide_from_extracted(
                 if matched_morph_ids or raw_trans == "morph":
                     t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["morph"]
                     applied_transition = _apply_slide_transition(slide, "morph", t_dur)
-            elif raw_trans in ("prism", "push", "push-up", "wipe", "zoom"):
+            elif raw_trans in ("prism", "push", "push-up", "wipe", "zoom", "blinds", "blinds-vert", "blinds-horz"):
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["push"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
             else:
@@ -4016,6 +4118,7 @@ def compile_html_to_pptx(
     font_profile: str = "auto",
     wrap_mode: str = "reflow",
     reuse_page: bool = False,
+    capture_dpr: float = 1.5,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -4071,7 +4174,7 @@ def compile_html_to_pptx(
                 )
                 context_kwargs: dict[str, Any] = {
                     "viewport": {"width": canvas_w, "height": canvas_h},
-                    "device_scale_factor": 2,
+                    "device_scale_factor": max(1.0, min(2.0, float(capture_dpr))),
                     "reduced_motion": "reduce",
                 }
                 if block_external_network:

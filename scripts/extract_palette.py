@@ -78,13 +78,16 @@ def extract_visual_dna(image_path: Path, *, title: str | None = None, font_style
 
     pal = build_aesthetic_palette(accent_hex, polarity, bg_hex)
     ink_hex = _nudge_away_from_tailwind(pal["semantic"]["text_primary"])
+    accent_fill = _nudge_away_from_tailwind(pal["semantic"]["accent_fill"])
+    accent_text = _nudge_away_from_tailwind(pal["semantic"]["accent_text"])
     theme = {
         "title": title or image_path.stem,
         "font_style": font_style,
         "polarity": polarity,
         "bg": bg_hex,
         "ink": ink_hex,
-        "accent": accent_hex,
+        "accent": accent_fill,
+        "accent_text": accent_text,
         "motion": "cinematic",
         "palette_source": str(image_path.name),
     }
@@ -93,6 +96,7 @@ def extract_visual_dna(image_path: Path, *, title: str | None = None, font_style
         "source": str(image_path),
         "polarity": polarity,
         "theme": theme,
+        "contrast_report": pal["contrast_report"],
         "shadow_tint": pal["shadow_tint"],
         "surfaces": pal["surfaces"],
     }
@@ -116,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         slim = {
             "ok": True, "polarity": result["polarity"], "bg": result["theme"]["bg"],
             "ink": result["theme"]["ink"], "accent": result["theme"]["accent"],
+            "accent_text": result["theme"]["accent_text"],
+            "contrast": result["contrast_report"],
             "shadow_tint": result["shadow_tint"],
         }
         if args.out:

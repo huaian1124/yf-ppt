@@ -17,15 +17,59 @@ TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "EA580C", "FB923C", "F97316", "C2410C",
 }) | AI_PURPLE_BLUE_HEXES
 
-# 6 套非 Tailwind 策展色板预设（全部避开 Tailwind 原值，配合 OKLCH 自动衍生十级色阶与微染中性灰）
+# 7 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅，按题材溯源选用，避免全篇无脑套暖米白默认皮）
 CURATED_PALETTES: dict[str, dict[str, str]] = {
     "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
     "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
+    "apple-keynote": {"polarity": "light", "bg": "#F5F5F7", "ink": "#1D1D1F", "accent": "#0062CE"},
     "celadon-craft": {"polarity": "light", "bg": "#F3F5F2", "ink": "#18221D", "accent": "#1F5E51"},
     "cobalt-press": {"polarity": "light", "bg": "#F4F3EF", "ink": "#182130", "accent": "#234B8E"},
     "burgundy-folio": {"polarity": "light", "bg": "#F7F3EE", "ink": "#221A18", "accent": "#8F2636"},
     "obsidian-brass": {"polarity": "dark", "bg": "#13161B", "ink": "#EDEAE4", "accent": "#C88A2E"},
 }
+
+
+def wcag_luminance(hex_str: str) -> float:
+    """计算 sRGB #RRGGBB 的 WCAG 2.x 相对亮度（0.0 ~ 1.0）。"""
+    r, g, b = (c / 255.0 for c in _parse_hex(hex_str))
+    return 0.2126 * _srgb_to_lin(r) + 0.7152 * _srgb_to_lin(g) + 0.0722 * _srgb_to_lin(b)
+
+
+def wcag_contrast(fg_hex: str, bg_hex: str) -> float:
+    """计算前景与背景两色之间的精确 WCAG 2.x 对比度（1.0 ~ 21.0）。"""
+    la, lb = wcag_luminance(fg_hex), wcag_luminance(bg_hex)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def ensure_contrast_hex(
+    fg_hex: str,
+    bg_hex: str,
+    min_ratio: float = 4.5,
+    *,
+    avoid_tailwind: bool = True,
+) -> str:
+    """保持品牌色相 h 不变，沿 OKLCH 明度 L 做最小偏移确保对比度 >= min_ratio（源自 Apple HIG tokens 校准思路）。"""
+    cur = f"#{_parse_hex(fg_hex)[0]:02X}{_parse_hex(fg_hex)[1]:02X}{_parse_hex(fg_hex)[2]:02X}"
+    if wcag_contrast(cur, bg_hex) >= min_ratio and (not avoid_tailwind or cur.lstrip("#") not in TAILWIND_BANNED_HEXES):
+        return cur
+    L, C, h = hex_to_oklch(cur)
+    bg_L = wcag_luminance(bg_hex)
+    # 浅底压暗、深底提亮，小步优先保留原始视觉韵味
+    direction = -1.0 if bg_L > 0.35 else 1.0
+    best_hex = cur
+    best_ratio = wcag_contrast(cur, bg_hex)
+    for step in range(1, 55):
+        cand_L = max(0.06, min(0.97, L + direction * step * 0.015))
+        cand_C = C * (1.0 - max(0.0, (step - 18) * 0.018))
+        cand = oklch_to_hex(cand_L, max(0.0, cand_C), h)
+        r = wcag_contrast(cand, bg_hex)
+        if r > best_ratio:
+            best_ratio = r
+            best_hex = cand
+        if r >= min_ratio and (not avoid_tailwind or cand.lstrip("#") not in TAILWIND_BANNED_HEXES):
+            return cand
+    return best_hex
 
 
 def detect_tailwind_hexes(hex_values: list[str] | set[str]) -> list[str]:
@@ -153,6 +197,7 @@ def build_aesthetic_palette(
     neutral_scale = {k: oklch_to_hex(L, C, nh) for k, (L, C) in neutral_stops.items()}
 
     is_dark = str(polarity or "dark").strip().lower() == "dark"
+    base_accent = f"#{_parse_hex(accent_hex)[0]:02X}{_parse_hex(accent_hex)[1]:02X}{_parse_hex(accent_hex)[2]:02X}"
     if is_dark:
         # 深色模式：拒绝纯黑 #000，表面随层级逐级提高明度，强调色略提亮降刺眼度
         surfaces = {
@@ -160,51 +205,74 @@ def build_aesthetic_palette(
             "surface_2": neutral_scale["900"],
             "surface_3": neutral_scale["800"],
         }
+        s1, s2 = surfaces["surface_1"], surfaces["surface_2"]
+        accent_fill = ensure_contrast_hex(base_accent, "#FFFFFF", 4.5)
+        accent_text = ensure_contrast_hex(accent_scale["400"], s2, 4.5)
         semantic = {
-            "text_primary": neutral_scale["50"],
-            "text_secondary": neutral_scale["300"],
-            "text_muted": neutral_scale["400"],
+            "text_primary": ensure_contrast_hex(neutral_scale["50"], s2, 7.0),
+            "text_secondary": ensure_contrast_hex(neutral_scale["300"], s2, 5.0),
+            "text_muted": ensure_contrast_hex(neutral_scale["400"], s2, 4.5),
             "border_subtle": neutral_scale["800"],
             "border_strong": neutral_scale["700"],
-            "accent_fg": accent_scale["400"],
+            "accent_fill": accent_fill,
+            "accent_text": accent_text,
+            "accent_fg": accent_text,
             "accent_soft": oklch_to_hex(0.28, base_c * 0.42, ah),
             "gridline": neutral_scale["700"],
             "status_ok": "#34D399",
             "status_warn": "#FBBF24",
             "status_err": "#F87171",
         }
+        ref_bg = s2
     else:
         surfaces = {
             "surface_1": neutral_scale["50"],
             "surface_2": "#FFFFFF",
             "surface_3": neutral_scale["100"],
         }
+        s1, s2 = surfaces["surface_1"], surfaces["surface_2"]
+        accent_fill = ensure_contrast_hex(base_accent, "#FFFFFF", 4.5)
+        # 浅底高亮文字同时保证在主背景 surface_1 与纯白面板 surface_2 上均 >= 4.5:1
+        accent_text = ensure_contrast_hex(accent_scale["600"], s1, 4.5)
+        if wcag_contrast(accent_text, s2) < 4.5:
+            accent_text = ensure_contrast_hex(accent_text, s2, 4.5)
         semantic = {
-            "text_primary": neutral_scale["950"],
-            "text_secondary": neutral_scale["700"],
-            "text_muted": neutral_scale["500"],
+            "text_primary": ensure_contrast_hex(neutral_scale["950"], s1, 7.0),
+            "text_secondary": ensure_contrast_hex(neutral_scale["700"], s1, 5.0),
+            "text_muted": ensure_contrast_hex(neutral_scale["500"], s1, 4.5),
             "border_subtle": neutral_scale["200"],
             "border_strong": neutral_scale["300"],
-            "accent_fg": accent_scale["600"],
+            "accent_fill": accent_fill,
+            "accent_text": accent_text,
+            "accent_fg": accent_text,
             "accent_soft": accent_scale["50"],
             "gridline": neutral_scale["200"],
             "status_ok": "#047857",
             "status_warn": "#B45309",
             "status_err": "#B91C1C",
         }
+        ref_bg = s1
 
     # 环境染色阴影色：沿用中性底色相 nh，明度 L=0.14 伴克制彩度 C=0.028，绝非纯黑 000000
     shadow_tint = oklch_to_hex(0.14, 0.028, nh)
+    contrast_report = {
+        "text_primary": round(wcag_contrast(semantic["text_primary"], ref_bg), 2),
+        "text_secondary": round(wcag_contrast(semantic["text_secondary"], ref_bg), 2),
+        "text_muted": round(wcag_contrast(semantic["text_muted"], ref_bg), 2),
+        "accent_text": round(wcag_contrast(semantic["accent_text"], ref_bg), 2),
+        "white_on_accent_fill": round(wcag_contrast("#FFFFFF", semantic["accent_fill"]), 2),
+    }
 
     return {
         "polarity": "dark" if is_dark else "light",
-        "accent": f"#{_parse_hex(accent_hex)[0]:02X}{_parse_hex(accent_hex)[1]:02X}{_parse_hex(accent_hex)[2]:02X}",
+        "accent": base_accent,
         "hue_accent": round(ah, 1),
         "hue_neutral": round(nh, 1),
         "accent_scale": accent_scale,
         "neutral_scale": neutral_scale,
         "surfaces": surfaces,
         "semantic": semantic,
+        "contrast_report": contrast_report,
         "shadow_tint": shadow_tint,
         "chart_gridline": neutral_scale["200"],
         "chart_ink": neutral_scale["800"],

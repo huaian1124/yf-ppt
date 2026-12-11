@@ -8,7 +8,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps
 from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
@@ -21,26 +22,26 @@ NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 SHADOW_PRESETS = {
     "deep-slot": (
         f'<a:effectLst xmlns:a="{NS_A}">'
-        '<a:outerShdw blurRad="381000" dist="0" algn="ctr">'
-        '<a:srgbClr val="{tint}"><a:alpha val="48000"/></a:srgbClr>'
+        '<a:outerShdw blurRad="177800" dist="0" algn="ctr">'
+        '<a:srgbClr val="{tint}"><a:alpha val="46000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "lens-soft": (
         f'<a:effectLst xmlns:a="{NS_A}">'
-        '<a:outerShdw blurRad="304800" dist="101600" dir="10800000" algn="ctr">'
-        '<a:srgbClr val="{tint}"><a:alpha val="36000"/></a:srgbClr>'
+        '<a:outerShdw blurRad="127000" dist="50800" dir="10800000" algn="ctr">'
+        '<a:srgbClr val="{tint}"><a:alpha val="32000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "text-subtle": (
         f'<a:effectLst xmlns:a="{NS_A}">'
-        '<a:outerShdw blurRad="152400" dist="25400" dir="5400000" algn="ctr">'
-        '<a:srgbClr val="{tint}"><a:alpha val="32000"/></a:srgbClr>'
+        '<a:outerShdw blurRad="76200" dist="19050" dir="5400000" algn="ctr">'
+        '<a:srgbClr val="{tint}"><a:alpha val="30000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
     "fan-fold": (
         f'<a:effectLst xmlns:a="{NS_A}">'
-        '<a:outerShdw blurRad="292100" dist="38100" dir="2700000" sx="104000" sy="104000" algn="ctr" rotWithShape="1">'
-        '<a:srgbClr val="{tint}"><a:alpha val="26000"/></a:srgbClr>'
+        '<a:outerShdw blurRad="114300" dist="25400" dir="2700000" algn="ctr" rotWithShape="1">'
+        '<a:srgbClr val="{tint}"><a:alpha val="24000"/></a:srgbClr>'
         "</a:outerShdw></a:effectLst>"
     ),
 }
@@ -366,14 +367,15 @@ def add_bg_dim(
 
 def build_edge_rotor_png(
     image_paths: list[Path],
-    size: int = 1280,
+    size: int = 880,
     *,
     inner_ratio: float = 0.34,
     gap_deg: float = 4.5,
     accent_hex: str = "B84A27",
     hub_hex: str = "151311",
+    quantize: bool = True,
 ) -> bytes:
-    """一次性将 2–4 张高清主题图合成为 1 张抗锯齿多扇区复合透明轮盘 PNG（全稿共享 1 份媒体流，120fps 零卡顿）。"""
+    """一次性将 2–4 张高清主题图合成为 1 张抗锯齿多扇区复合透明轮盘 PNG（默认 PNG8 轻量单流，120fps 零卡顿）。"""
     hi = size * 2  # 2× 超采样抗锯齿
     n = max(2, min(6, len(image_paths)))
     canvas = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
@@ -404,8 +406,10 @@ def build_edge_rotor_png(
     od.ellipse((cx - r_out, cy - r_out, cx + r_out, cy + r_out), outline=(255, 255, 255, 90), width=4)
     canvas = Image.alpha_composite(canvas, overlay)
     out_im = canvas.resize((size, size), Image.Resampling.LANCZOS)
+    if quantize:
+        out_im = out_im.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG)
     buf = BytesIO()
-    out_im.save(buf, format="PNG", optimize=True)
+    out_im.save(buf, format="PNG", optimize=True, compress_level=9)
     return buf.getvalue()
 
 
@@ -1067,3 +1071,565 @@ def add_ribbon_bar(
     set_outer_shadow(sh, None)
     place_z(slide, sh, z, behind_cursor=behind_cursor)
     return sh
+
+
+# ---------------------------------------------------------------------------
+# v2.5.0 剧场叙事 × Hub-and-Spoke 原生 120fps 动效原语（零折扇套娃依赖）
+# ---------------------------------------------------------------------------
+
+NS_P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+
+def set_bookend_blinds_transition(
+    slide: Any,
+    *,
+    direction: str = "vert",
+    dur_ms: int = 1100,
+) -> str:
+    """注入标准 ECMA-376 原生 3D 百叶切换（<p:blinds dir='vert|horz'/>），推荐仅用于首幕与终章闭环。"""
+    dir_norm = "horz" if str(direction or "vert").strip().lower().startswith("h") else "vert"
+    dur = max(350, min(2200, int(dur_ms)))
+    spd = "slow" if dur > 1050 else ("fast" if dur <= 500 else "med")
+    sld = slide._element
+    tag_trans = f"{{{NS_P}}}transition"
+    tag_mc_ac = f"{{{NS_MC}}}AlternateContent"
+    tag_clr_map = f"{{{NS_P}}}clrMapOvr"
+    tag_c_sld = f"{{{NS_P}}}cSld"
+    tag_timing = f"{{{NS_P}}}timing"
+    tag_ext = f"{{{NS_P}}}extLst"
+
+    for ch in list(sld):
+        if ch.tag == tag_trans:
+            sld.remove(ch)
+        elif ch.tag == tag_mc_ac and ch.find(f".//{tag_trans}") is not None:
+            sld.remove(ch)
+
+    node = parse_xml(
+        f'<p:transition xmlns:p="{NS_P}" xmlns:p14="{NS_P14}" spd="{spd}" p14:dur="{dur}">'
+        f'<p:blinds dir="{dir_norm}"/></p:transition>'
+    )
+    anchor = sld.find(tag_clr_map)
+    if anchor is None:
+        anchor = sld.find(tag_c_sld)
+    if anchor is not None:
+        sld.insert(list(sld).index(anchor) + 1, node)
+    else:
+        nxt = sld.find(tag_timing)
+        if nxt is None:
+            nxt = sld.find(tag_ext)
+        if nxt is not None:
+            sld.insert(list(sld).index(nxt), node)
+        else:
+            sld.append(node)
+    return dir_norm
+
+
+def add_depth_rail(
+    slide: Any,
+    canvas: tuple[float, float],
+    *,
+    side: str = "left",
+    mode: str = "depth",
+    level: str = "hub",
+    progress: float = 0.0,
+    x: float | None = None,
+    y_top: float | None = None,
+    y_bottom: float | None = None,
+    line_color: str = "C0C4CB",
+    dot_color: str = "F4F3EF",
+    line_alpha: float = 0.55,
+    dot_size: float = 18.0,
+    prefix: str = "!!rail-",
+    z: str | int = "front",
+    behind_cursor: list[int] | None = None,
+) -> list[Any]:
+    """极简侧边虚线深度电梯轨（2 个原生矢量节点：sysDot 竖线 + 滑行圆点，取代粗重进度条）。"""
+    w, h = float(canvas[0]), float(canvas[1])
+    side_l = str(side or "left").strip().lower()
+    rx = float(x if x is not None else (w * 0.032 if side_l != "right" else w * 0.968))
+    yt = float(y_top if y_top is not None else h * 0.14)
+    yb = float(y_bottom if y_bottom is not None else h * 0.86)
+    if yb <= yt:
+        yb = yt + h * 0.5
+
+    mode_l = str(mode or "depth").strip().lower()
+    if mode_l == "linear":
+        t = max(0.0, min(1.0, float(progress)))
+    else:
+        lvl = str(level or "hub").strip().lower()
+        t = 0.0 if lvl in ("hub", "top", "overview") else (0.5 if lvl in ("mid", "middle") else 1.0)
+
+    conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, px(rx), px(yt), px(rx), px(yb))
+    conn.name = f"{prefix}track"
+    conn.line.color.rgb = RGBColor.from_string(str(line_color).lstrip("#"))
+    conn.line.width = Pt(1.25)
+    ln_el = conn.line._get_or_add_ln()
+    sf = ln_el.find(qn("a:solidFill"))
+    if sf is not None and line_alpha < 0.995:
+        clr = sf.find(qn("a:srgbClr"))
+        if clr is not None:
+            a = OxmlElement("a:alpha")
+            a.set("val", str(max(0, min(100000, round(float(line_alpha) * 100000)))))
+            clr.append(a)
+    for old_dash in ln_el.findall(qn("a:prstDash")):
+        ln_el.remove(old_dash)
+    dash = OxmlElement("a:prstDash")
+    dash.set("val", "sysDot")
+    ln_el.append(dash)
+    set_outer_shadow(conn, None)
+    place_z(slide, conn, z, behind_cursor=behind_cursor)
+
+    d = max(12.0, min(36.0, float(dot_size)))
+    cy = yt + (yb - yt) * t
+    dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, px(rx - d / 2.0), px(cy - d / 2.0), px(d), px(d))
+    dot.name = f"{prefix}dot"
+    _set_solid_alpha(dot, str(dot_color), 1.0)
+    dot.line.fill.background()
+    set_outer_shadow(dot, None)
+    place_z(slide, dot, z, behind_cursor=behind_cursor)
+    return [conn, dot]
+
+
+def _fit_cover_image_bytes(image_path: Path, target_w: int, target_h: int) -> bytes:
+    """将全幅素材无变形裁切至目标比例，保留最高 2K（2560px 宽）清晰度。"""
+    with Image.open(image_path) as raw:
+        im = ImageOps.exif_transpose(raw)
+        has_alpha = im.mode in ("RGBA", "LA") or ("transparency" in im.info)
+        im = im.convert("RGBA" if has_alpha else "RGB")
+        # 若原图比目标逻辑像素更大，保持 1.33x~2K 上限像素密度
+        out_w = max(target_w, min(2560, im.width))
+        out_h = max(1, round(out_w * target_h / max(1, target_w)))
+        fitted = ImageOps.fit(im, (out_w, out_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        buf = BytesIO()
+        if has_alpha:
+            fitted.save(buf, format="PNG", optimize=True, compress_level=9)
+        else:
+            fitted.save(buf, format="JPEG", quality=85, optimize=True, progressive=True)
+        return buf.getvalue()
+
+
+def add_stage_anchor(
+    slide: Any,
+    canvas: tuple[float, float],
+    image_path: Path,
+    *,
+    state: str = "stage",
+    corner: str = "bottom_right",
+    bounds: tuple[float, float, float, float] | None = None,
+    aspect_mode: str = "contain",
+    scrim_alpha: float = 0.0,
+    scrim_color: str = "0D131F",
+    scrim_direction: str = "top",
+    name: str = "!!stage-visual",
+    z: str | int = "behind",
+    behind_cursor: list[int] | None = None,
+    cache: dict[str, bytes] | None = None,
+) -> list[Any]:
+    """三幕式主视觉舞台锚点：hidden（底外预埋）→ stage（舞台升起）→ corner（角落停泊）→ fullbleed（全出血）。"""
+    w, h = float(canvas[0]), float(canvas[1])
+    st = str(state or "stage").strip().lower()
+    if bounds is not None:
+        bx, by, bw, bh = (float(v) for v in bounds)
+    elif st == "hidden":
+        bw, bh = w * 0.88, h * 0.62
+        bx, by = (w - bw) * 0.5, h * 1.04
+    elif st == "corner":
+        bw, bh = w * 0.42, h * 0.44
+        m_x, m_y = w * 0.045, h * 0.055
+        c_l = str(corner or "bottom_right").strip().lower()
+        bx = m_x if "left" in c_l else (w - bw - m_x)
+        by = m_y if "top" in c_l else (h - bh - m_y)
+    elif st == "fullbleed":
+        bx, by, bw, bh = 0.0, 0.0, w, h
+    else:
+        bw, bh = w * 0.90, h * 0.64
+        bx, by = (w - bw) * 0.5, h * 0.36
+
+    mode_l = str(aspect_mode or ("cover" if st == "fullbleed" else "contain")).strip().lower()
+    if st == "fullbleed":
+        mode_l = "cover"
+
+    created: list[Any] = []
+    if mode_l == "cover":
+        ckey = f"stage_cover:{image_path}:{round(bw)}x{round(bh)}"
+        if cache is not None and ckey in cache:
+            blob = cache[ckey]
+        else:
+            blob = _fit_cover_image_bytes(image_path, max(160, round(bw)), max(120, round(bh)))
+            if cache is not None:
+                cache[ckey] = blob
+        pic = slide.shapes.add_picture(BytesIO(blob), px(bx), px(by), px(bw), px(bh))
+    else:
+        with Image.open(image_path) as im:
+            iw, ih = im.size
+        scale = min(bw / max(1, iw), bh / max(1, ih))
+        fw, fh = iw * scale, ih * scale
+        fx = bx + (bw - fw) * 0.5
+        fy = by + (bh - fh) * (1.0 if st == "stage" else 0.5)
+        pic = slide.shapes.add_picture(str(image_path), px(fx), px(fy), px(fw), px(fh))
+
+    pic.name = name
+    set_outer_shadow(pic, None)
+    place_z(slide, pic, z, behind_cursor=behind_cursor)
+    created.append(pic)
+
+    if st in ("stage", "fullbleed") and float(scrim_alpha) > 0.01:
+        scrim = add_gradient_scrim(
+            slide, (0.0, 0.0, w, h),
+            color_hex=scrim_color, peak_alpha=float(scrim_alpha),
+            direction=scrim_direction, name=f"{name}-scrim", z=z, behind_cursor=behind_cursor,
+        )
+        created.append(scrim)
+    return created
+
+
+def add_accordion_deck(
+    slide: Any,
+    canvas: tuple[float, float],
+    *,
+    state: str = "open",
+    side: str = "right",
+    count: int = 3,
+    cards: list[dict[str, Any]] | None = None,
+    area: tuple[float, float, float, float] | None = None,
+    gap: float = 22.0,
+    radius: float = 0.08,
+    fill_hex: str = "FFFFFF",
+    border_hex: str = "D9DCE2",
+    title_color: str = "182130",
+    body_color: str = "4F5359",
+    shadow: str | None = None,
+    shadow_tint: str = "040915",
+    prefix: str = "!!acc-card-",
+    z: str | int = "behind",
+    behind_cursor: list[int] | None = None,
+) -> list[Any]:
+    """底外预埋叠卡手风琴（Hub 页 stowed 紧凑堆叠在底边外 ↔ Spoke 详情页 open 纵向扇开，支持 side='left' 自动镜像）。"""
+    w, h = float(canvas[0]), float(canvas[1])
+    items = list(cards) if cards else [{} for _ in range(max(2, min(5, int(count))))]
+    n = len(items)
+    side_l = str(side or "right").strip().lower()
+    if area is not None:
+        ax, ay, aw, ah = (float(v) for v in area)
+    elif side_l == "left":
+        ax, ay, aw, ah = w * 0.06, h * 0.18, w * 0.44, h * 0.68
+    else:
+        ax, ay, aw, ah = w * 0.50, h * 0.18, w * 0.44, h * 0.68
+
+    g = max(8.0, float(gap))
+    card_h = max(80.0, (ah - g * max(0, n - 1)) / max(1, n))
+    st = str(state or "open").strip().lower()
+    is_stowed = st in ("stowed", "closed", "hidden")
+    created: list[Any] = []
+
+    for i, card in enumerate(items):
+        cy = (h * 1.04 + i * 24.0) if is_stowed else (ay + i * (card_h + g))
+        sh = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(ax), px(cy), px(aw), px(card_h))
+        sh.name = f"{prefix}{i + 1}"
+        try:
+            sh.adjustments[0] = max(0.02, min(0.35, float(radius)))
+        except Exception:
+            pass
+        _set_solid_alpha(sh, str(card.get("fill") or fill_hex), 1.0)
+        b_hex = str(card.get("border") or border_hex).lstrip("#")
+        if b_hex:
+            sh.line.color.rgb = RGBColor.from_string(b_hex)
+            sh.line.width = Pt(1.0)
+        else:
+            sh.line.fill.background()
+        if not is_stowed and shadow:
+            set_outer_shadow(sh, shadow, tint_hex=shadow_tint)
+        else:
+            set_outer_shadow(sh, None)
+
+        title_txt = str(card.get("title") or "").strip()
+        body_txt = str(card.get("body") or "").strip()
+        if title_txt or body_txt:
+            tf = sh.text_frame
+            tf.word_wrap = True
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            tf.margin_left = px(28)
+            tf.margin_right = px(26)
+            tf.margin_top = px(16)
+            tf.margin_bottom = px(16)
+            p0 = tf.paragraphs[0]
+            p0.alignment = PP_ALIGN.LEFT
+            if title_txt:
+                r0 = p0.add_run()
+                r0.text = title_txt
+                r0.font.name = "Microsoft YaHei"
+                r0.font.size = Pt(18)
+                r0.font.bold = True
+                r0.font.color.rgb = RGBColor.from_string(str(card.get("title_color") or title_color).lstrip("#"))
+            if body_txt:
+                p1 = tf.add_paragraph() if title_txt else p0
+                p1.alignment = PP_ALIGN.LEFT
+                p1.space_before = Pt(6 if title_txt else 0)
+                r1 = p1.add_run()
+                r1.text = body_txt
+                r1.font.name = "Microsoft YaHei"
+                r1.font.size = Pt(14)
+                r1.font.color.rgb = RGBColor.from_string(str(card.get("body_color") or body_color).lstrip("#"))
+
+        place_z(slide, sh, z, behind_cursor=behind_cursor)
+        created.append(sh)
+    return created
+
+
+def add_parallax_frame(
+    slide: Any,
+    canvas: tuple[float, float],
+    image_path: Path,
+    *,
+    state: str = "full",
+    frame_margin: float = 0.085,
+    scrim_alpha: float = 0.28,
+    scrim_direction: str = "bottom",
+    scrim_color: str = "0D131F",
+    rim_color: str | None = None,
+    rim_pt: float = 1.2,
+    shadow_tint: str = "040915",
+    name: str = "!!pframe-main",
+    z: str | int = "behind",
+    behind_cursor: list[int] | None = None,
+    cache: dict[str, bytes] | None = None,
+) -> list[Any]:
+    """正交轴全出血视差 & 框景扩满收束（强制底层 Z 轴与可选 WCAG 护字渐变层，根治半程遮字与串味）。"""
+    w, h = float(canvas[0]), float(canvas[1])
+    st = str(state or "full").strip().lower()
+    m = max(0.03, min(0.22, float(frame_margin)))
+    if st == "framed":
+        bx, by, bw, bh = w * m, h * m, w * (1.0 - 2.0 * m), h * (1.0 - 2.0 * m)
+    elif st == "off_right":
+        bx, by, bw, bh = w * 1.02, 0.0, w, h
+    elif st == "off_left":
+        bx, by, bw, bh = -w * 1.02, 0.0, w, h
+    elif st == "off_top":
+        bx, by, bw, bh = 0.0, -h * 1.02, w, h
+    elif st == "off_bottom":
+        bx, by, bw, bh = 0.0, h * 1.02, w, h
+    else:
+        bx, by, bw, bh = 0.0, 0.0, w, h
+
+    ckey = f"pframe_cover:{image_path}:{round(w)}x{round(h)}"
+    if cache is not None and ckey in cache:
+        blob = cache[ckey]
+    else:
+        blob = _fit_cover_image_bytes(image_path, round(w), round(h))
+        if cache is not None:
+            cache[ckey] = blob
+
+    pic = slide.shapes.add_picture(BytesIO(blob), px(bx), px(by), px(bw), px(bh))
+    pic.name = name
+    if st == "framed":
+        if rim_color and float(rim_pt) > 0.05:
+            pic.line.color.rgb = RGBColor.from_string(str(rim_color).lstrip("#"))
+            pic.line.width = Pt(float(rim_pt))
+        set_outer_shadow(pic, "lens-soft", tint_hex=shadow_tint)
+    else:
+        set_outer_shadow(pic, None)
+    place_z(slide, pic, z, behind_cursor=behind_cursor)
+
+    created: list[Any] = [pic]
+    if st in ("full", "framed") and float(scrim_alpha) > 0.01:
+        scrim = add_gradient_scrim(
+            slide, (bx, by, bw, bh),
+            color_hex=scrim_color, peak_alpha=float(scrim_alpha),
+            direction=scrim_direction, name=f"{name}-scrim", z=z, behind_cursor=behind_cursor,
+        )
+        created.append(scrim)
+    return created
+
+
+def add_parallax_pair(
+    slide: Any,
+    canvas: tuple[float, float],
+    bg_image: Path,
+    *,
+    subject_image: Path | None = None,
+    bg_scale: float = 1.14,
+    bg_offset: tuple[float, float] = (0.0, 0.0),
+    fg_box: tuple[float, float, float, float] | None = None,
+    fg_offset: tuple[float, float] = (0.0, 0.0),
+    fg_scale: float = 1.0,
+    scrim_alpha: float = 0.0,
+    scrim_color: str = "0D131C",
+    scrim_direction: str = "left",
+    prefix: str = "!!parallax-",
+    z: str | int = "behind",
+    behind_cursor: list[int] | None = None,
+    cache: dict[str, bytes] | None = None,
+) -> list[Any]:
+    """零视频 120fps 双层视差 Morph 原语：超大底图平移 + 可选透明主体 PNG 微移/缩放（如高空客机穿云、冰山缓推）。"""
+    w, h = float(canvas[0]), float(canvas[1])
+    bs = max(1.02, min(1.50, float(bg_scale)))
+    bw, bh = w * bs, h * bs
+    bx = (w - bw) * 0.5 + float(bg_offset[0])
+    by = (h - bh) * 0.5 + float(bg_offset[1])
+
+    bg_key = f"parallax_bg:{bg_image}:{round(bw)}x{round(bh)}"
+    if cache is not None and bg_key in cache:
+        bg_blob = cache[bg_key]
+    else:
+        bg_blob = _fit_cover_image_bytes(bg_image, min(2560, round(bw)), min(1440, round(bh)))
+        if cache is not None:
+            cache[bg_key] = bg_blob
+
+    bg_pic = slide.shapes.add_picture(BytesIO(bg_blob), px(bx), px(by), px(bw), px(bh))
+    bg_pic.name = f"{prefix}bg"
+    set_outer_shadow(bg_pic, None)
+    place_z(slide, bg_pic, z, behind_cursor=behind_cursor)
+    created: list[Any] = [bg_pic]
+
+    if subject_image is not None:
+        fx, fy, fw, fh = fg_box or (w * 0.54, h * 0.26, w * 0.36, h * 0.44)
+        fs = max(0.5, min(1.6, float(fg_scale)))
+        sw, sh = fw * fs, fh * fs
+        sx = fx + (fw - sw) * 0.5 + float(fg_offset[0])
+        sy = fy + (fh - sh) * 0.5 + float(fg_offset[1])
+        fg_key = f"parallax_fg:{subject_image}"
+        if cache is not None and fg_key in cache:
+            fg_blob = cache[fg_key]
+        else:
+            fg_blob = Path(subject_image).read_bytes()
+            if cache is not None:
+                cache[fg_key] = fg_blob
+        fg_pic = slide.shapes.add_picture(BytesIO(fg_blob), px(sx), px(sy), px(sw), px(sh))
+        fg_pic.name = f"{prefix}fg"
+        set_outer_shadow(fg_pic, None)
+        place_z(slide, fg_pic, z, behind_cursor=behind_cursor)
+        created.append(fg_pic)
+
+    if float(scrim_alpha) > 0.01:
+        scrim = add_gradient_scrim(
+            slide, (0.0, 0.0, w * 0.56, h),
+            color_hex=scrim_color, peak_alpha=float(scrim_alpha),
+            direction=scrim_direction, name=f"{prefix}scrim", z=z, behind_cursor=behind_cursor,
+        )
+        created.append(scrim)
+    return created
+
+
+def _make_fade_in_builder(spid: int, delay_ms: int, dur_ms: int = 600) -> Any:
+    def _build(nid: Any) -> str:
+        return (
+            f'<p:par xmlns:p="{NS_P}"><p:cTn id="{nid()}" presetID="10" presetClass="entr" '
+            f'presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect">'
+            f'<p:stCondLst><p:cond delay="{max(0, int(delay_ms))}"/></p:stCondLst><p:childTnLst>'
+            f'<p:set><p:cBhvr><p:cTn id="{nid()}" dur="1" fill="hold">'
+            f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+            f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>'
+            f'</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>'
+            f'<p:animEffect transition="in" filter="fade"><p:cBhvr>'
+            f'<p:cTn id="{nid()}" dur="{max(200, int(dur_ms))}" fill="hold"/>'
+            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+            f'</p:childTnLst></p:cTn></p:par>'
+        )
+    return _build
+
+
+def add_visual_essay_finale(
+    slide: Any,
+    canvas: tuple[float, float],
+    *,
+    line1: str,
+    line2: str,
+    kicker: str = "",
+    sub: str = "",
+    tl: str = "",
+    tr: str = "",
+    bl: str = "",
+    br: str = "",
+    pocket: str = "mid_left",
+    scrim_color: str = "0B1320",
+    scrim_alpha: float = 0.38,
+    text_color: str = "FFFFFF",
+    muted_color: str = "D6DCE6",
+    font_name: str = "Noto Sans SC",
+    stagger: bool = True,
+    base_delay_ms: int = 800,
+    prefix: str = "!!essay-",
+    behind_cursor: list[int] | None = None,
+) -> list[Any]:
+    """电影随笔高光尾页（源自侯同学封神尾页解构 + 隐形护底补丁）：动态负空间口袋、双行轻重金句、四角画册框与四拍电影时序。"""
+    from pptx.enum.text import PP_ALIGN
+
+    w, h = float(canvas[0]), float(canvas[1])
+    pk = str(pocket or "mid_left").strip().lower()
+    # 动态负空间口袋：top_left 对应雪山蓝天、mid_left 对应飞机/鲸鱼、low_left 对应冰山水下
+    y_anchor = {"top_left": 0.21, "mid_left": 0.34, "low_left": 0.48}.get(pk, 0.34)
+    created: list[Any] = []
+
+    # 1. 隐形局部护底（左主文区 + 左下角双保险，彻底防亮雪/白浪吞字，不染脏右侧意象主体）
+    if float(scrim_alpha) > 0.01:
+        scrim_main = add_gradient_scrim(
+            slide, (0.0, 0.0, w * 0.54, h),
+            color_hex=scrim_color, peak_alpha=float(scrim_alpha), mid_alpha=float(scrim_alpha) * 0.55,
+            direction="left", name=f"{prefix}scrim-left", z="behind", behind_cursor=behind_cursor,
+        )
+        created.append(scrim_main)
+        if bl:
+            scrim_bl = add_gradient_scrim(
+                slide, (0.0, h * 0.72, w * 0.50, h * 0.28),
+                color_hex=scrim_color, peak_alpha=min(0.60, float(scrim_alpha) + 0.10),
+                direction="bottom", name=f"{prefix}scrim-bl", z="behind", behind_cursor=behind_cursor,
+            )
+            created.append(scrim_bl)
+
+    def _add_tb(name: str, x_px: float, y_px: float, w_px: float, h_px: float,
+                txt: str, pt: float, *, bold: bool = False, color: str = text_color,
+                align: Any = PP_ALIGN.LEFT) -> Any:
+        tb = slide.shapes.add_textbox(px(x_px), px(y_px), px(w_px), px(h_px))
+        tb.name = name
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+        p = tf.paragraphs[0]
+        p.alignment = align
+        r = p.add_run()
+        r.text = txt
+        r.font.name = font_name
+        r.font.size = Pt(pt)
+        r.font.bold = bold
+        r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
+        created.append(tb)
+        return tb
+
+    # 2. 四角画册张力微框架（严格守住页眉/页脚投影安全字号 11.5pt 且位于 top<=9%H / top>=89%H）
+    beat1_shapes: list[Any] = []
+    if tl:
+        beat1_shapes.append(_add_tb(f"{prefix}tl", w * 0.065, h * 0.055, w * 0.42, 40, tl, 11.5, color=muted_color))
+    if tr:
+        beat1_shapes.append(_add_tb(f"{prefix}tr", w * 0.76, h * 0.055, w * 0.175, 40, tr, 11.5, color=muted_color, align=PP_ALIGN.RIGHT))
+    if bl:
+        beat1_shapes.append(_add_tb(f"{prefix}bl", w * 0.065, h * 0.89, w * 0.44, 86, bl, 11.5, color=muted_color))
+    if br:
+        beat1_shapes.append(_add_tb(f"{prefix}br", w * 0.74, h * 0.905, w * 0.195, 44, br, 12.0, color=muted_color, align=PP_ALIGN.RIGHT))
+
+    # 3. 双行字重反差金句（Line 1 细体起兴 + Line 2 粗体纯白落槌 + 可选 14pt 副文）
+    cur_y = h * y_anchor
+    left_x = w * 0.065
+    col_w = w * 0.43
+    if kicker:
+        beat1_shapes.append(_add_tb(f"{prefix}kicker", left_x, cur_y, col_w, 42, kicker, 14.0, bold=False, color=muted_color))
+        cur_y += 50.0
+    sh_l1 = _add_tb(f"{prefix}line1", left_x, cur_y, col_w, 92, line1, 34.0, bold=False, color=muted_color)
+    beat1_shapes.append(sh_l1)
+    cur_y += 88.0
+    sh_l2 = _add_tb(f"{prefix}line2", left_x, cur_y, col_w, 120, line2, 46.0, bold=True, color=text_color)
+    cur_y += 126.0
+    sh_sub = None
+    if sub:
+        sh_sub = _add_tb(f"{prefix}sub", left_x, cur_y, col_w, 120, sub, 14.5, bold=False, color=muted_color)
+
+    # 4. 四拍电影级停顿入场（0.8s 四角+Kicker+Line1 → 1.5s Line2 粗体落位 → 2.2s 副文淡入）
+    if stagger:
+        d0 = max(0, int(base_delay_ms))
+        builders = [_make_fade_in_builder(sh.shape_id, d0, 600) for sh in beat1_shapes]
+        builders.append(_make_fade_in_builder(sh_l2.shape_id, d0 + 700, 620))
+        if sh_sub is not None:
+            builders.append(_make_fade_in_builder(sh_sub.shape_id, d0 + 1400, 700))
+        append_slide_timing_effects(slide, builders)
+    return created

@@ -6,15 +6,21 @@ from pathlib import Path
 from typing import Any
 
 from .ooxml import (
+    add_accordion_deck,
     add_bg_dim,
     add_capsule_wave,
     add_cinema_curtain,
+    add_depth_rail,
     add_folding_fan_blades,
     add_gradient_scrim,
     add_open_orbit_ring,
+    add_parallax_frame,
+    add_parallax_pair,
     add_petal_bloom_mask,
     add_quad_split_ring,
     add_ribbon_bar,
+    add_stage_anchor,
+    add_visual_essay_finale,
     add_wheel_anchor,
     build_edge_rotor_png,
     build_optical_lens_png,
@@ -22,6 +28,7 @@ from .ooxml import (
     place_z,
     px,
     set_alpha_mod,
+    set_bookend_blinds_transition,
     set_outer_shadow,
 )
 from .palette import build_aesthetic_palette, load_deck_palette
@@ -101,12 +108,6 @@ def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, flo
                      *, shadow_tint: str = "1A1410", default_accent: str = "B84A27", default_hub: str = "151311") -> Any:
     """注入右/左缘「22% 展翼章节拨轮 ↔ 6% 正文极窄弧轨」双态礼让导航轮盘。"""
     imgs = [_resolve_asset(deck_dir, rel) for rel in layer["images"]]
-    accent = str(layer.get("accent") or default_accent).lstrip("#")
-    hub = str(layer.get("hub") or default_hub).lstrip("#")
-    key = f"rotor:{'|'.join(str(p) for p in imgs)}:{accent}:{hub}"
-    if key not in cache:
-        cache[key] = build_edge_rotor_png(imgs, size=int(layer.get("res", 1280)), accent_hex=accent, hub_hex=hub)
-
     state = str(layer.get("state", "wing")).strip().lower()
     side = str(layer.get("side", "right")).strip().lower()
     step = float(layer.get("step", 0))
@@ -119,13 +120,23 @@ def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, flo
     else:
         cx = float(layer.get("cx", canvas[0] + d * 0.08 if state == "wing" else canvas[0] + d * 0.37))
 
+    accent = str(layer.get("accent") or default_accent).lstrip("#")
+    hub = str(layer.get("hub") or default_hub).lstrip("#")
+    res = int(layer.get("res", 880))
+    quantize = bool(layer.get("quantize", True))
+    key = f"rotor:{'|'.join(str(p) for p in imgs)}:{accent}:{hub}:{res}:{int(quantize)}"
+    if key not in cache:
+        cache[key] = build_edge_rotor_png(imgs, size=res, accent_hex=accent, hub_hex=hub, quantize=quantize)
+
     pic = slide.shapes.add_picture(BytesIO(cache[key]), px(cx - d / 2.0), px(cy - d / 2.0), px(d), px(d))
     pic.name = str(layer.get("name") or "!!rotor-wheel")
     pic.rotation = rot % 360.0
     alpha = float(layer.get("alpha", 1.0 if state == "wing" else 0.72))
     if alpha < 0.995:
         set_alpha_mod(pic, alpha)
-    set_outer_shadow(pic, layer.get("shadow", "lens-soft"), tint_hex=str(layer.get("shadow_tint") or shadow_tint))
+    default_shdw = None if state == "rail" else "lens-soft"
+    shdw = layer.get("shadow", default_shdw) if "shadow" in layer else default_shdw
+    set_outer_shadow(pic, shdw, tint_hex=str(layer.get("shadow_tint") or shadow_tint))
     place_z(slide, pic, layer.get("z", "behind"), behind_cursor=behind_cursor)
     return pic
 
@@ -187,6 +198,10 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
     pal_accent = deck_pal["accent"].lstrip("#")
     pal_dark = deck_pal["neutral_scale"]["950"].lstrip("#")
     pal_rim = deck_pal["neutral_scale"]["300"].lstrip("#")
+    pal_surface = deck_pal["surfaces"]["surface_2"].lstrip("#")
+    pal_border = deck_pal["semantic"]["border_subtle"].lstrip("#")
+    pal_ink = deck_pal["semantic"]["text_primary"].lstrip("#")
+    pal_sub = deck_pal["semantic"]["text_secondary"].lstrip("#")
     cache: dict[str, bytes] = {}
     injected = 0
     for slide, entry in zip(pptx.slides, meta.get("slides") or []):
@@ -364,6 +379,124 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     z=layer.get("z", "behind"), behind_cursor=behind_cursor,
                 )
                 injected += 1
+            elif kind == "bookend_blinds":
+                set_bookend_blinds_transition(
+                    slide,
+                    direction=str(layer.get("dir", "vert")),
+                    dur_ms=int(layer.get("dur_ms", 1100)),
+                )
+                injected += 1
+            elif kind == "depth_rail":
+                created = add_depth_rail(
+                    slide, canvas,
+                    side=str(layer.get("side", "left")),
+                    mode=str(layer.get("mode", "depth")),
+                    level=str(layer.get("level", "hub")),
+                    progress=float(layer.get("progress", 0.0)),
+                    x=layer.get("x"), y_top=layer.get("y_top"), y_bottom=layer.get("y_bottom"),
+                    line_color=str(layer.get("line_color") or pal_rim),
+                    dot_color=str(layer.get("dot_color") or pal_accent),
+                    line_alpha=float(layer.get("line_alpha", 0.55)),
+                    dot_size=float(layer.get("dot_size", 18.0)),
+                    prefix=str(layer.get("prefix") or "!!rail-"),
+                    z=layer.get("z", "front"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "stage_anchor":
+                img_path = _resolve_asset(deck_dir, layer["image"])
+                b_raw = layer.get("bounds")
+                created = add_stage_anchor(
+                    slide, canvas, img_path,
+                    state=str(layer.get("state", "stage")),
+                    corner=str(layer.get("corner", "bottom_right")),
+                    bounds=tuple(float(v) for v in b_raw) if b_raw is not None else None,
+                    aspect_mode=str(layer.get("aspect_mode", "contain")),
+                    scrim_alpha=float(layer.get("scrim_alpha", 0.0)),
+                    scrim_color=str(layer.get("scrim_color") or pal_dark),
+                    scrim_direction=str(layer.get("scrim_direction", "top")),
+                    name=str(layer.get("name") or "!!stage-visual"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor, cache=cache,
+                )
+                injected += len(created)
+            elif kind == "accordion_deck":
+                area_raw = layer.get("area")
+                created = add_accordion_deck(
+                    slide, canvas,
+                    state=str(layer.get("state", "open")),
+                    side=str(layer.get("side", "right")),
+                    count=int(layer.get("count", 3)),
+                    cards=layer.get("cards"),
+                    area=tuple(float(v) for v in area_raw) if area_raw is not None else None,
+                    gap=float(layer.get("gap", 22.0)),
+                    radius=float(layer.get("radius", 0.08)),
+                    fill_hex=str(layer.get("fill") or pal_surface),
+                    border_hex=str(layer.get("border") or pal_border),
+                    title_color=str(layer.get("title_color") or pal_ink),
+                    body_color=str(layer.get("body_color") or pal_sub),
+                    shadow=layer.get("shadow", None),
+                    shadow_tint=layer_tint,
+                    prefix=str(layer.get("prefix") or "!!acc-card-"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor,
+                )
+                injected += len(created)
+            elif kind == "parallax_frame":
+                img_path = _resolve_asset(deck_dir, layer["image"])
+                created = add_parallax_frame(
+                    slide, canvas, img_path,
+                    state=str(layer.get("state", "full")),
+                    frame_margin=float(layer.get("frame_margin", 0.085)),
+                    scrim_alpha=float(layer.get("scrim_alpha", 0.28)),
+                    scrim_direction=str(layer.get("scrim_direction", "bottom")),
+                    scrim_color=str(layer.get("scrim_color") or pal_dark),
+                    rim_color=layer.get("rim_color") or pal_rim,
+                    rim_pt=float(layer.get("rim_pt", 1.2)),
+                    shadow_tint=layer_tint,
+                    name=str(layer.get("name") or "!!pframe-main"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor, cache=cache,
+                )
+                injected += len(created)
+            elif kind == "parallax_pair":
+                bg_p = _resolve_asset(deck_dir, layer["bg_image"])
+                fg_p = _resolve_asset(deck_dir, layer["subject_image"]) if layer.get("subject_image") else None
+                fg_box_raw = layer.get("fg_box")
+                created = add_parallax_pair(
+                    slide, canvas, bg_p,
+                    subject_image=fg_p,
+                    bg_scale=float(layer.get("bg_scale", 1.14)),
+                    bg_offset=tuple(float(v) for v in layer.get("bg_offset", (0.0, 0.0))),
+                    fg_box=tuple(float(v) for v in fg_box_raw) if fg_box_raw is not None else None,
+                    fg_offset=tuple(float(v) for v in layer.get("fg_offset", (0.0, 0.0))),
+                    fg_scale=float(layer.get("fg_scale", 1.0)),
+                    scrim_alpha=float(layer.get("scrim_alpha", 0.0)),
+                    scrim_color=str(layer.get("scrim_color") or pal_dark),
+                    scrim_direction=str(layer.get("scrim_direction", "left")),
+                    prefix=str(layer.get("prefix") or "!!parallax-"),
+                    z=layer.get("z", "behind"), behind_cursor=behind_cursor, cache=cache,
+                )
+                injected += len(created)
+            elif kind == "visual_essay_finale":
+                created = add_visual_essay_finale(
+                    slide, canvas,
+                    line1=str(layer.get("line1", "")),
+                    line2=str(layer.get("line2", "")),
+                    kicker=str(layer.get("kicker", "")),
+                    sub=str(layer.get("sub", "")),
+                    tl=str(layer.get("tl", "")),
+                    tr=str(layer.get("tr", "")),
+                    bl=str(layer.get("bl", "")),
+                    br=str(layer.get("br", "")),
+                    pocket=str(layer.get("pocket", "mid_left")),
+                    scrim_color=str(layer.get("scrim_color") or pal_dark),
+                    scrim_alpha=float(layer.get("scrim_alpha", 0.38)),
+                    text_color=str(layer.get("text_color", "FFFFFF")),
+                    muted_color=str(layer.get("muted_color", "D6DCE6")),
+                    font_name=str(layer.get("font", "Noto Sans SC")),
+                    stagger=bool(layer.get("stagger", True)),
+                    base_delay_ms=int(layer.get("base_delay_ms", 800)),
+                    prefix=str(layer.get("prefix") or "!!essay-"),
+                    behind_cursor=behind_cursor,
+                )
+                injected += len(created)
             else:
                 raise ValueError(f"未知的 motion_layers 类型：{kind}")
     return injected

@@ -971,7 +971,7 @@ def assemble_deck_html(
         slide_polarity = str(slide.get("polarity") or _infer_polarity(slide_bg_hex, default_polarity)).strip().lower()
         slide_tier = str(slide.get("tier") or "").strip()
         slide_transition = str(slide.get("transition") or "auto").strip().lower()
-        if slide_transition not in ("auto", "none", "fade", "push", "push-up", "wipe", "zoom", "prism", "morph"):
+        if slide_transition not in ("auto", "none", "fade", "push", "push-up", "wipe", "zoom", "prism", "morph", "blinds", "blinds-vert", "blinds-horz"):
             slide_transition = "auto"
         raw_dur = slide.get("transition_dur")
         slide_transition_dur: int | None = None
@@ -1066,6 +1066,13 @@ def assemble_deck_html(
       --r-outer: 16px;
       --r-pad: 12px;
       --r-inner: max(0px, calc(var(--r-outer) - var(--r-pad)));
+      /* Apple HIG 精密缓动、双层接触柔影与发丝分隔线 */
+      --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+      --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+      --hairline: rgba(0, 0, 0, 0.08);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+      --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.05), 0 14px 40px rgba(0, 0, 0, 0.06);
+      --shadow-overlay: 0 2px 8px rgba(0, 0, 0, 0.10), 0 30px 80px rgba(0, 0, 0, 0.24);
       --bg: {default_bg};
       --ink: {default_ink};
       --ink-muted: {default_ink_muted};
@@ -1099,12 +1106,27 @@ def assemble_deck_html(
       text-wrap: balance;
     }}
 
-    /* 光学悬挂、同心圆角与数据等宽辅助类 */
+    /* 光学悬挂、同心圆角、统一发丝面板、大标负字距与亮底玻璃压暗辅助类 */
     .opt-list {{ list-style-position: outside; padding-left: 1.1em; }}
     .opt-quote {{ text-indent: -0.45em; }}
     .kpi-pair {{ display: inline-flex; align-items: baseline; gap: 0.16em; font-variant-numeric: tabular-nums; }}
     .r-concentric-wrap {{ border-radius: var(--r-outer); padding: var(--r-pad); }}
     .r-concentric-inner {{ border-radius: var(--r-inner); }}
+    .unified-panel {{ background: var(--surface-2, #FFFFFF); border-radius: 22px; box-shadow: var(--shadow-panel); overflow: hidden; }}
+    .hairline-row {{ padding: 20px 28px; border-bottom: 1px solid var(--hairline); }}
+    .hairline-row:last-child {{ border-bottom: none; }}
+    .track-display {{ letter-spacing: -0.025em; }}
+    .track-h2 {{ letter-spacing: -0.015em; }}
+    .glass-clear-dim {{ background: rgba(12, 14, 18, 0.35); }}
+    @media (prefers-reduced-motion: reduce) {{
+      [data-anim], [data-yf-glass] {{ transition: opacity 200ms ease !important; animation: none !important; }}
+    }}
+    @media (prefers-reduced-transparency: reduce) {{
+      [data-yf-glass] {{ background: var(--surface-2, #FFFFFF) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }}
+    }}
+    @media (prefers-contrast: more) {{
+      [data-yf-glass], .unified-panel {{ border: 1.5px solid var(--ink) !important; }}
+    }}
 
     .deck-viewport {{
       position: relative;

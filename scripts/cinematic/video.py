@@ -153,6 +153,64 @@ def first_frame(clip, frame, ffmpeg, size=POSTER):
             f"scale={pw}:{ph}:flags=lanczos", frame)
 
 
+def _srgb_luma(r: float, g: float, b: float) -> float:
+    def _lin(c: float) -> float:
+        v = c / 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def audit_video_frames_contrast(
+    video_path: Path,
+    ffmpeg: str,
+    ffprobe: str,
+    *,
+    text_box_norm: tuple[float, float, float, float] = (0.06, 0.25, 0.42, 0.50),
+    text_hex: str = "#FFFFFF",
+    min_ratio: float = 4.5,
+) -> dict:
+    """抽取视频首/中/末（10%/50%/90%）三帧，核验文字口袋区 P90 亮斑的 WCAG 对比度，杜绝后半段白浪/雪雾吞字。"""
+    from PIL import Image
+
+    info = json.loads(command(ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", video_path))
+    dur = max(0.2, float((info.get("format") or {}).get("duration") or 1.0))
+    hx = text_hex.strip().lstrip("#")
+    tr, tg, tb = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+    l_txt = _srgb_luma(tr, tg, tb)
+    bx, by, bw, bh = text_box_norm
+
+    frames_report = []
+    worst_ratio = 21.0
+    with TemporaryDirectory(prefix=".yf-vid-wcag-") as tmp:
+        tmp_dir = Path(tmp)
+        for tag, frac in (("start", 0.10), ("mid", 0.50), ("end", 0.90)):
+            ts = round(max(0.0, min(dur - 0.05, dur * frac)), 3)
+            out_png = tmp_dir / f"{tag}.png"
+            command(ffmpeg, "-nostdin", "-v", "error", "-ss", str(ts), "-i", video_path, "-frames:v", "1", out_png)
+            with Image.open(out_png) as im:
+                rgb = im.convert("RGB")
+                iw, ih = rgb.size
+                x0, y0 = max(0, round(iw * bx)), max(0, round(ih * by))
+                x1, y1 = min(iw, max(x0 + 4, round(iw * (bx + bw)))), min(ih, max(y0 + 4, round(ih * (by + bh))))
+                crop = rgb.crop((x0, y0, x1, y1))
+                crop.thumbnail((120, 120), Image.Resampling.BILINEAR)
+                pixels = crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata()
+                lumas = sorted(_srgb_luma(r, g, b) for r, g, b in pixels)
+            # 浅色字盯 P90 最亮区防白浪吞字，深色字盯 P10 最暗区防黑影吞字
+            probe_luma = lumas[int((len(lumas) - 1) * (0.90 if l_txt >= 0.5 else 0.10))]
+            hi, lo = (l_txt, probe_luma) if l_txt >= probe_luma else (probe_luma, l_txt)
+            ratio = round((hi + 0.05) / (lo + 0.05), 2)
+            worst_ratio = min(worst_ratio, ratio)
+            frames_report.append({"frame": tag, "time_s": ts, "contrast": ratio, "ok": ratio >= min_ratio})
+
+    passed = all(item["ok"] for item in frames_report)
+    rec_scrim = 0.0 if passed else round(min(0.68, max(0.36, 0.72 - worst_ratio * 0.08)), 2)
+    return {
+        "ok": passed, "min_ratio": min_ratio, "worst_contrast": worst_ratio,
+        "recommended_scrim_left": rec_scrim, "frames": frames_report,
+    }
+
+
 def build_left_scrim_png(path: Path, size: tuple[int, int], peak_alpha: float = 0.56,
                          color: tuple[int, int, int] = (7, 13, 20), span: float = 0.58) -> Path:
     """生成三段平滑左羽化透明渐变 PNG，预烘焙进 1080p 120fps 视频帧以实现零前景重绘开销。"""
@@ -246,12 +304,22 @@ def main():
     parser.add_argument("--scrim-left", type=float, default=0.0,
                         help="在视频帧内预烘焙左羽化渐隐暗角峰值不透明度（如 0.56），120fps 零前景重绘")
     parser.add_argument("--scrim-color", default="070D14", help="预烘焙暗角十六进制底色")
+    parser.add_argument("--audit-text-box", help="可选：归一化文字口袋 x,y,w,h（如 0.06,0.25,0.42,0.50），核验首/中/末3帧 WCAG 对比度")
+    parser.add_argument("--audit-text-color", default="#FFFFFF", help="文字口袋检测前景色（默认 #FFFFFF）")
     args = parser.parse_args()
     try:
         encoder = binary("ffmpeg", args.ffmpeg)
         probe = binary("ffprobe", args.ffprobe, encoder)
-        emit(prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset,
-                     scrim_left=args.scrim_left, scrim_color=args.scrim_color, poster_2k=args.poster_2k))
+        receipt = prepare(args.source, args.out, args.poster, encoder, probe, args.raw, args.preset,
+                          scrim_left=args.scrim_left, scrim_color=args.scrim_color, poster_2k=args.poster_2k)
+        if args.audit_text_box:
+            box = tuple(float(v) for v in args.audit_text_box.split(","))
+            if len(box) != 4:
+                raise ValueError("--audit-text-box 需要 4 个逗号分隔的 0-1 归一化坐标。")
+            receipt["wcag_3frame_audit"] = audit_video_frames_contrast(
+                args.out, encoder, probe, text_box_norm=box, text_hex=args.audit_text_color,
+            )
+        emit(receipt)
     except (OSError, KeyError, ValueError, ZeroDivisionError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"无法准备视频：{exc}\n")
 

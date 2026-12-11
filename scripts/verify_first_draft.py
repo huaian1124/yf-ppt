@@ -16,7 +16,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, hex_to_oklch
+from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -100,7 +100,7 @@ def _detect_transition(slide_el) -> str:
     if trans is not None:
         for child in trans:
             tag = child.tag.rsplit("}", 1)[-1]
-            if tag in ("push", "wipe", "zoom", "fade"):
+            if tag in ("push", "wipe", "zoom", "fade", "blinds"):
                 return tag
     return "none"
 
@@ -201,8 +201,12 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     total_emojis = 0
     low_res_fullbleed_pages: list[str] = []
     min_fullbleed_w: int | None = None
+    low_contrast_native: list[str] = []
     short_notes_pages: list[int] = []
     floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
+    blinds_pages: list[int] = []
+    fan_pages: list[int] = []
+    next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
         if slide._element.get("show") in ("0", "false"):
@@ -229,6 +233,16 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         page_emojis = 0
         page_body_chars = 0
         page_max_box_chars = 0
+        # 采集幻灯片纯底色与是否含全幅照片（仅在明确纯色背景上执行静态 WCAG 实测，避免照片/渐变误报）
+        slide_solid_bg: str | None = None
+        bg_el = slide._element.find("p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr", NS)
+        if bg_el is not None and bg_el.get("val"):
+            slide_solid_bg = bg_el.get("val").strip().upper()
+        has_large_bg_pic = any(
+            sh.shape_type == MSO_SHAPE_TYPE.PICTURE
+            and (sh.width * sh.height) / max(1, deck.slide_width * deck.slide_height) >= 0.45
+            for sh in slide.shapes
+        )
         for shape in slide.shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 area = (shape.width * shape.height) / max(1, deck.slide_width * deck.slide_height)
@@ -283,6 +297,29 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                                     )
                             if (not is_footer_or_header) and len(txt_clean) >= 8 and pt_val < 13.5:
                                 body_pts.append(pt_val)
+                            # Apple HIG 静态 WCAG 实测：仅检查实色填充容器内文字或无大照片纯色底幻灯片上的显式文字
+                            sh_fill_el = shape._element.find("./p:spPr/a:solidFill/a:srgbClr", NS)
+                            sh_fill_alpha = shape._element.find("./p:spPr/a:solidFill/a:srgbClr/a:alpha", NS)
+                            eff_bg: str | None = None
+                            if sh_fill_el is not None and sh_fill_el.get("val") and sh_fill_alpha is None:
+                                eff_bg = sh_fill_el.get("val").strip().upper()
+                            elif slide_solid_bg and not has_large_bg_pic and sh_fill_el is None:
+                                # 确保当前文本框未叠在其他实色卡片形状上，才直接按幻灯片纯底校验
+                                eff_bg = slide_solid_bg
+                            r_clr_el = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr", NS)
+                            r_clr_alpha = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr/a:alpha", NS)
+                            if eff_bg and r_clr_el is not None and r_clr_el.get("val") and r_clr_alpha is None and len(rtxt) >= 4:
+                                fg_hex = r_clr_el.get("val").strip().upper()
+                                floor = 3.0 if (pt_val >= 18.0 or bool(r_obj.font.bold and pt_val >= 14.0)) else 4.5
+                                ratio = wcag_contrast(fg_hex, eff_bg)
+                                if ratio < floor and not (sh_fill_el is None and any(
+                                    other is not shape and other.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE
+                                    and other.left <= shape.left + shape.width * 0.5 <= other.left + other.width
+                                    and other.top <= shape.top + shape.height * 0.5 <= other.top + other.height
+                                    and other._element.find("./p:spPr/a:solidFill/a:srgbClr", NS) is not None
+                                    for other in slide.shapes
+                                )):
+                                    low_contrast_native.append(f"P{page}({ratio:.2f}:1<{floor:.1f}:1)")
             if shape._element.get("useBgFill") == "1":
                 # 原生折扇 pie (!!fan_) 故意以画布角为满圆圆心，仅扇面落画内，旋转时背景锁死无裁切穿帮
                 if not shape.name.startswith(("!!fan_", "!!wheel-")):
@@ -296,6 +333,9 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                 ("!!petal-", "petal_bloom"), ("!!fan_", "folding_fan"), ("!!curtain-", "cinema_curtain"),
                 ("!!capsule-", "capsule_wave"), ("!!wheel-", "wheel_anchor"), ("!!ring_", "aperture_rings"),
                 ("!!rotor-", "edge_rotor"), ("!!orbit-", "orbit_ring"), ("!!ribbon-", "ribbon_bar"),
+                ("!!parallax-", "parallax_pair"), ("!!essay-", "visual_essay_finale"),
+                ("!!rail-", "depth_rail"), ("!!stage-", "stage_anchor"),
+                ("!!acc-card-", "accordion_deck"), ("!!pframe-", "parallax_frame"),
             ):
                 if shape.name.startswith(pfx):
                     organic_primitives.add(tag)
@@ -343,27 +383,37 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         if has_timing:
             timing_pages += 1
 
-        # 序幕预备态（仅第 1 页允许纯视觉无字预备态：含光圈/花瓣/折扇/双幕锚点）
+        if any(k.startswith("!!fan_") for k in current):
+            fan_pages.append(page)
+
+        # 序幕预备态（仅第 1 页允许纯视觉无字预备态：含光圈/花瓣/折扇/双幕/舞台/视差锚点或第 2 页百叶揭幕）
         is_seed_opener = (
             page == 1
             and total_visible >= 3
-            and (len(current) >= 2 or any(k.startswith(("!!petal-", "!!curtain-", "!!fan_")) for k in current))
+            and (
+                len(current) >= 2
+                or next_trans_after_first == "blinds"
+                or any(k.startswith(("!!petal-", "!!curtain-", "!!fan_", "!!stage-", "!!pframe-")) for k in current)
+            )
         )
         if not native and not is_seed_opener:
             errors.append(f"第 {page} 页缺少可编辑文字、表格或图表。")
 
         transitions, hero_anchors = [], []
         trans_kind = _detect_transition(slide._element)
+        if trans_kind == "blinds":
+            blinds_pages.append(page)
+            organic_primitives.add("bookend_blinds")
         if previous is not None:
             prior_page, prior = previous
-            if trans_kind in ("prism", "push", "wipe", "zoom") or (
+            if trans_kind in ("prism", "push", "wipe", "zoom", "blinds") or (
                 trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
             ):
                 rhythm_pairs += 1
                 transition_kinds.add(trans_kind)
                 if trans_kind == "prism":
                     warnings.append(
-                        f"第 {prior_page}→{page} 页使用了硬盒式 prism 3D 转场，建议改用有机平滑 Morph（petal_bloom/folding_fan/wheel_anchor/capsule_wave）避免生硬方块翻页。"
+                        f"第 {prior_page}→{page} 页使用了硬盒式 prism 3D 转场，建议改用有机平滑 Morph（accordion_deck/stage_anchor/parallax_frame/depth_rail/wheel_anchor）或仅在首尾使用 bookend_blinds。"
                     )
             else:
                 if trans_kind != "morph":
@@ -464,6 +514,23 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     if low_res_fullbleed_pages:
         warnings.append(
             f"全幅背景图分辨率低于 1080p（{', '.join(low_res_fullbleed_pages[:5])}），2K 屏投放建议升级至 >=2560×1440 高清素材。"
+        )
+    if low_contrast_native:
+        anti_ai_flags.add("low-contrast-native-text")
+        uniq_lc = list(dict.fromkeys(low_contrast_native))
+        msg = f"检测到纯底原生文本 WCAG 对比度不足（{', '.join(uniq_lc[:5])}），建议用 palette.ensure_contrast_hex 校准至 >=4.5:1。"
+        (errors if strict_aesthetic else warnings).append(msg)
+    # --- v2.5.0 动效治理：反百叶滥用 & 反单一折扇单调套娃 ---
+    mid_blinds = [p for p in blinds_pages if total_visible >= 5 and 3 <= p <= total_visible - 1]
+    if len(blinds_pages) > 2 or mid_blinds:
+        anti_ai_flags.add("overused-blinds")
+        warnings.append(
+            f"百叶切换 blinds 出现于 P{', P'.join(map(str, blinds_pages))}，建议仅用于首幕揭幕与终章幕落（全稿 <=2 次），中段改用原生 Morph。"
+        )
+    if len(fan_pages) >= 5:
+        anti_ai_flags.add("monotonous-motion")
+        warnings.append(
+            f"折扇原语 folding_fan 在全稿跨 {len(fan_pages)} 页高频出现（P{', P'.join(map(str, fan_pages[:6]))}），易显单调套路，建议按题材改用 depth_rail / accordion_deck / stage_anchor / parallax_frame。"
         )
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
