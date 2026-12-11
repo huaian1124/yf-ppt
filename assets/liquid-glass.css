@@ -54,3 +54,25 @@
   }
   .yf-glass-refracted > .yf-glass-lens { display: block; }
 }
+/* Apple 2026 HIG：亮底透明玻璃 35% 压暗保护 + 降透明/高对比无障碍实底降级 */
+.glass-clear-dim {
+  background-color: rgb(12 14 18 / 35%) !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :where([data-yf-glass="clear"], [data-yf-glass="tinted"]) {
+    background-color: var(--yf-glass-base) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .yf-glass-lens { display: none !important; }
+}
+@media (prefers-contrast: more) {
+  :where([data-yf-glass="clear"], [data-yf-glass="tinted"]) {
+    background-color: var(--yf-glass-base) !important;
+    border-width: 1.5px !important;
+    border-color: var(--yf-glass-ink) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .yf-glass-lens { display: none !important; }
+}

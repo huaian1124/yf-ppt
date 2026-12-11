@@ -32,6 +32,8 @@ EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]")
 CLICHE_NAME_RE = re.compile(
     r"(?i)\b(?:sarah\s+chen|marcus\s+chen|alex\s+rivera|emily\s+zhang|elena\s+rostova|john\s+doe|jane\s+doe|acme\s+corp|techcorp|innovatex)\b|某某科技|示例有限公司"
 )
+# 中英盘古空格检测：仅匹配中文与 3+ 字母英文单词紧密粘连（天然豁免 AI/3C/ROS2/1080p/2026年 等工程写法）
+CJK_LATIN_STICKY_RE = re.compile(r"[\u4e00-\u9fff][A-Za-z]{3,}(?![0-9])|(?<![A-Za-z0-9])[A-Za-z]{3,}[\u4e00-\u9fff]")
 CN_STEP_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_STEP_RE = re.compile(r"第([一二三四五六七八九\d])[步章]")
 
@@ -202,6 +204,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     low_res_fullbleed_pages: list[str] = []
     min_fullbleed_w: int | None = None
     low_contrast_native: list[str] = []
+    cjk_latin_sticky_hits = 0
     short_notes_pages: list[int] = []
     floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
     blinds_pages: list[int] = []
@@ -275,6 +278,9 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     if em_cnt:
                         page_emojis += em_cnt
                         total_emojis += em_cnt
+                    # 豁免 URL 与代码路径后统计明显中英粘连
+                    if "http://" not in txt_clean and "https://" not in txt_clean and "\\" not in txt_clean:
+                        cjk_latin_sticky_hits += len(CJK_LATIN_STICKY_RE.findall(txt_clean))
                     is_footer_or_header = (shape.top >= deck.slide_height * 0.87 or shape.top <= deck.slide_height * 0.11)
                     if not is_footer_or_header:
                         compact_len = len(re.sub(r"\s+", "", txt_clean))
@@ -520,6 +526,9 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         uniq_lc = list(dict.fromkeys(low_contrast_native))
         msg = f"检测到纯底原生文本 WCAG 对比度不足（{', '.join(uniq_lc[:5])}），建议用 palette.ensure_contrast_hex 校准至 >=4.5:1。"
         (errors if strict_aesthetic else warnings).append(msg)
+    if cjk_latin_sticky_hits >= 6:
+        anti_ai_flags.add("cjk-latin-spacing")
+        warnings.append(f"检测到 {cjk_latin_sticky_hits} 处中英文词紧密粘连，建议在中英文之间加半角空格提升阅读呼吸感。")
     # --- v2.5.0 动效治理：反百叶滥用 & 反单一折扇单调套娃 ---
     mid_blinds = [p for p in blinds_pages if total_visible >= 5 and 3 <= p <= total_visible - 1]
     if len(blinds_pages) > 2 or mid_blinds:

@@ -22,7 +22,10 @@
 
 ## 液态玻璃
 
-用于照片封面、章节标题和简短指标。正文、表格和密集数据页用实底。近照突出边缘折射，短文案放在卡片内部。先按照片明暗选单页 `data-polarity`，再在缩放后核对对比度。参考 [Liquid Glass UI 的 Card 文档](https://liquidglass.onemorethink.dev/docs/card)。
+遵循 Apple 2026 HIG **两层纪律**：液态玻璃仅属于**悬浮功能层**（照片封面主卡、章节标题、导航条、简短核心指标与行动 CTA）；普通正文卡片、列表行、表格与密集数据页一律使用实底（`#fff` / `.unified-panel` + 发丝线），严禁每张卡都涂磨砂或玻璃叠玻璃。
+
+- **明暗与 35% 亮底压暗**：先按照片明暗设单页 `data-polarity`；`clear` 透明玻璃压在明亮照片或高光背景上时，加 `.glass-clear-dim`（约 35% 暗罩护字）并在缩放后核对对比度。
+- **三重无障碍自动降级**：`assets/liquid-glass.css` 已内置 `prefers-reduced-motion`、`prefers-reduced-transparency`（隐藏折射层退回实底）与 `prefers-contrast: more`（实底 + 强边框）。参考 [Liquid Glass UI 的 Card 文档](https://liquidglass.onemorethink.dev/docs/card)。
 
 在新建演示的 `web/slides/sNN.html` 写入以下标记。图片路径相对 `web/index.html`。把照片作为幻灯片直属节点并放在卡片前，使用内置居中铺满样式。每页首张 `clear` 卡片折射这张静态照片。用 `tinted` 给摘要卡添加实色材质。
 

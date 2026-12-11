@@ -185,6 +185,67 @@ class V250AppleAndEssayFinaleTests(unittest.TestCase):
             self.assertFalse(bad["frames"][2]["ok"])
             self.assertGreater(bad["recommended_scrim_left"], 0.35)
 
+    def test_v251_dark_hairline_glass_discipline_and_pangu_spacing(self) -> None:
+        # 1. 深色 data-polarity="dark" 发丝线/阴影自适应 + liquid-glass.css 三重无障碍降级
+        html = deck_shell.assemble_deck_html(
+            [{"slide_number": 1, "bg": "#151311", "html": '<div class="unified-panel"><div class="hairline-row">暗底发丝</div></div>'}],
+            theme={"palette": "apple-keynote"},
+            title="深色自适应测试",
+        )
+        self.assertIn('[data-polarity="dark"]', html)
+        self.assertIn("--hairline: rgba(255, 255, 255, 0.14)", html)
+        glass_css = (REPO / "assets" / "liquid-glass.css").read_text(encoding="utf-8")
+        for tok in (".glass-clear-dim", "prefers-reduced-transparency: reduce", "prefers-contrast: more"):
+            self.assertIn(tok, glass_css)
+
+        # 2. verify_deck.audit_html_glass_discipline 精准捕获正文滥用玻璃与表格玻璃
+        import verify_deck
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_html = Path(tmp) / "bad_glass.html"
+            bad_html.write_text(
+                '<section class="slide"><div data-yf-glass="clear">A</div><div data-yf-glass="clear">B</div>'
+                '<div data-yf-glass="tinted"><table><tr><td>1</td></tr></table></div></section>',
+                encoding="utf-8",
+            )
+            warns = verify_deck.audit_html_glass_discipline(bad_html)
+            self.assertTrue(any("liquid-glass-overuse" in w for w in warns), warns)
+            self.assertTrue(any("liquid-glass-on-table" in w for w in warns), warns)
+
+            # 3. 盘古空格低误报检测：抓出 6+ 处中英粘连，但不误伤 ROS2/1080p/2026年/AI
+            prs = Presentation()
+            prs.slide_width, prs.slide_height = 12192000, 6858000
+            s = prs.slides.add_slide(prs.slide_layouts[6])
+            s.background.fill.solid()
+            s.background.fill.fore_color.rgb = RGBColor.from_string("F5F5F7")
+            tb = s.shapes.add_textbox(800000, 1400000, 9000000, 1800000)
+            r = tb.text_frame.paragraphs[0].add_run()
+            r.text = "使用Python开发并接入Apple规范，基于Design系统完成Slide构建，输出Native文件支持Keynote展示。"
+            r.font.size = Pt(15)
+            r.font.color.rgb = RGBColor.from_string("1D1D1F")
+            s.notes_slide.notes_text_frame.text = "用于验证中英文词密集粘连时触发盘古空格轻预警。"
+            sticky_pptx = Path(tmp) / "sticky.pptx"
+            prs.save(sticky_pptx)
+            rep = verify_first_draft.audit(sticky_pptx)
+            self.assertIn("cjk-latin-spacing", rep["quality"]["anti_ai_flags"])
+
+            # 工程合法写法不误报
+            prs2 = Presentation()
+            prs2.slide_width, prs2.slide_height = 12192000, 6858000
+            s2 = prs2.slides.add_slide(prs2.slide_layouts[6])
+            s2.background.fill.solid()
+            s2.background.fill.fore_color.rgb = RGBColor.from_string("F5F5F7")
+            tb2 = s2.shapes.add_textbox(800000, 1400000, 9000000, 1800000)
+            r2 = tb2.text_frame.paragraphs[0].add_run()
+            r2.text = "2026年跑通 ROS2 与 C++17 真机抓取，支持 1080p 与 120fps，3C产线AI落地达91.5%。"
+            r2.font.size = Pt(15)
+            r2.font.color.rgb = RGBColor.from_string("1D1D1F")
+            s2.notes_slide.notes_text_frame.text = "用于验证常见工程术语与日期数字写法不会被盘古空格误报。"
+            clean_pptx = Path(tmp) / "clean_eng.pptx"
+            prs2.save(clean_pptx)
+            rep2 = verify_first_draft.audit(clean_pptx, strict_aesthetic=True)
+            self.assertNotIn("cjk-latin-spacing", rep2["quality"]["anti_ai_flags"])
+
 
 if __name__ == "__main__":
     unittest.main()

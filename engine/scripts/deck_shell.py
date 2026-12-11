@@ -1115,6 +1115,12 @@ def assemble_deck_html(
     .unified-panel {{ background: var(--surface-2, #FFFFFF); border-radius: 22px; box-shadow: var(--shadow-panel); overflow: hidden; }}
     .hairline-row {{ padding: 20px 28px; border-bottom: 1px solid var(--hairline); }}
     .hairline-row:last-child {{ border-bottom: none; }}
+    [data-polarity="dark"] {{
+      --hairline: rgba(255, 255, 255, 0.14);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 10px 28px rgba(0, 0, 0, 0.44);
+      --shadow-panel: 0 2px 6px rgba(0, 0, 0, 0.42), 0 18px 46px rgba(0, 0, 0, 0.52);
+      --surface-2: rgba(255, 255, 255, 0.06);
+    }}
     .track-display {{ letter-spacing: -0.025em; }}
     .track-h2 {{ letter-spacing: -0.015em; }}
     .glass-clear-dim {{ background: rgba(12, 14, 18, 0.35); }}

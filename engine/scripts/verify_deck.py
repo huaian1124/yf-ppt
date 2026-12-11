@@ -1934,6 +1934,8 @@ def capture_html_slides(
     if interactive_check.get("page_errors"):
         issues.append(f"interactive {vp_w}x{vp_h} page errors: {interactive_check['page_errors']}")
 
+    warnings.extend(audit_html_glass_discipline(html_path))
+
     return {
         "ok": len(issues) == 0,
         "width": width,
@@ -1943,6 +1945,29 @@ def capture_html_slides(
         "slides": results,
         "interactive_viewport_check": interactive_check,
     }
+
+
+def audit_html_glass_discipline(html_path: Path) -> list[str]:
+    """Apple 2026 HIG Liquid Glass 两层纪律轻检查：拦截单页玻璃面泛滥（>=3）或在正文表格上滥用玻璃。"""
+    try:
+        src = html_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    if "data-yf-glass" not in src:
+        return []
+    warns: list[str] = []
+    sections = re.findall(r"<section\b[^>]*class=[\"'][^\"']*\bslide\b[^>]*>[\s\S]*?</section>", src, re.I)
+    for idx, sec in enumerate(sections, 1):
+        glass_hits = re.findall(r"\bdata-yf-glass\s*=", sec, re.I)
+        if len(glass_hits) >= 3:
+            warns.append(
+                f"Slide {idx}: liquid-glass-overuse — 检测到 {len(glass_hits)} 处 data-yf-glass，Apple HIG 要求液态玻璃仅限悬浮功能层/封面主卡，正文请改用实底 .unified-panel。"
+            )
+        if re.search(r"<[a-z0-9]+\b[^>]*\bdata-yf-glass\s*=[^>]*>[\s\S]*?<table\b", sec, re.I):
+            warns.append(
+                f"Slide {idx}: liquid-glass-on-table — 禁止在数据表格/密集正文容器上使用 data-yf-glass，请改用实底。"
+            )
+    return warns
 
 
 def render_pptx_to_pngs(
