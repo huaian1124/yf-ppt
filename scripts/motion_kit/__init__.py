@@ -10,6 +10,8 @@ from .ooxml import (
     add_bg_dim,
     add_capsule_wave,
     add_cinema_curtain,
+    add_decision_action_finale,
+    add_defense_anchor_finale,
     add_depth_rail,
     add_folding_fan_blades,
     add_gradient_scrim,
@@ -25,6 +27,7 @@ from .ooxml import (
     build_edge_rotor_png,
     build_optical_lens_png,
     build_sunburst_png,
+    infer_finale_mode,
     place_z,
     px,
     set_alpha_mod,
@@ -496,6 +499,89 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     prefix=str(layer.get("prefix") or "!!essay-"),
                     behind_cursor=behind_cursor,
                 )
+                injected += len(created)
+            elif kind in ("smart_finale", "defense_finale", "decision_finale"):
+                # 统一智能尾页路由器：AI 可显式指定 mode，或传 mode="auto" 由全稿标题/议题自动自主选择
+                deck_title = str(meta.get("title") or "")
+                deck_ctx = " ".join(
+                    [deck_title]
+                    + [str(s.get("title") or "") for s in (meta.get("slides") or [])[:6]]
+                )
+                forced_mode = (
+                    "defense" if kind == "defense_finale"
+                    else ("decision" if kind == "decision_finale" else str(layer.get("mode", "auto")))
+                )
+                resolved_mode, _ = infer_finale_mode(
+                    deck_ctx, {**layer, "mode": forced_mode}, primary_title=deck_title
+                )
+                if resolved_mode == "decision":
+                    target_pol = str(layer.get("polarity") or deck_pal["polarity"]).strip().lower()
+                    fin_pal = (
+                        deck_pal
+                        if target_pol == deck_pal["polarity"]
+                        else build_aesthetic_palette(deck_pal["accent"], polarity=target_pol)
+                    )
+                    created = add_decision_action_finale(
+                        slide, canvas,
+                        headline=str(layer.get("headline") or layer.get("line2") or layer.get("line1") or "下一步推进建议"),
+                        summary=str(layer.get("summary") or layer.get("sub") or ""),
+                        actions=layer.get("actions"),
+                        kicker=str(layer.get("kicker") or "NEXT STEPS · DECISION"),
+                        footer=str(layer.get("footer") or layer.get("bl") or ""),
+                        polarity=target_pol,
+                        bg_hex=str(layer.get("bg") or fin_pal["surfaces"]["surface_1"]),
+                        surface_hex=str(layer.get("surface") or fin_pal["surfaces"]["surface_2"]),
+                        ink_hex=str(layer.get("ink") or fin_pal["semantic"]["text_primary"]),
+                        muted_hex=str(layer.get("muted") or fin_pal["semantic"]["text_secondary"]),
+                        accent_fill=str(layer.get("accent_fill") or fin_pal["semantic"]["accent_fill"]),
+                        accent_text=str(layer.get("accent_text") or fin_pal["semantic"]["accent_text"]),
+                        font_name=str(layer.get("font", "Noto Sans SC")),
+                        stagger=bool(layer.get("stagger", False)),
+                        prefix=str(layer.get("prefix") or "!!decision-"),
+                        behind_cursor=behind_cursor,
+                    )
+                elif resolved_mode == "defense":
+                    created = add_defense_anchor_finale(
+                        slide, canvas,
+                        line1=str(layer.get("line1") or ""),
+                        line2=str(layer.get("line2") or layer.get("headline") or ""),
+                        anchors=layer.get("anchors"),
+                        kicker=str(layer.get("kicker") or ""),
+                        identity=str(layer.get("identity") or layer.get("bl") or ""),
+                        page_tag=str(layer.get("page_tag") or layer.get("tr") or ""),
+                        scrim_color=str(layer.get("scrim_color") or pal_dark),
+                        scrim_alpha=float(layer.get("scrim_alpha", 0.56)),
+                        accent_hex=str(layer.get("accent") or deck_pal["accent_scale"]["400"]),
+                        text_color=str(layer.get("text_color", "F4EFE6")),
+                        muted_color=str(layer.get("muted_color", "D2CBBF")),
+                        font_name=str(layer.get("font", "Noto Sans SC")),
+                        stagger=bool(layer.get("stagger", True)),
+                        base_delay_ms=int(layer.get("base_delay_ms", 380)),
+                        prefix=str(layer.get("prefix") or "!!defense-"),
+                        behind_cursor=behind_cursor,
+                    )
+                else:
+                    created = add_visual_essay_finale(
+                        slide, canvas,
+                        line1=str(layer.get("line1") or ""),
+                        line2=str(layer.get("line2") or layer.get("headline") or ""),
+                        kicker=str(layer.get("kicker") or ""),
+                        sub=str(layer.get("sub") or layer.get("summary") or ""),
+                        tl=str(layer.get("tl") or ""),
+                        tr=str(layer.get("tr") or layer.get("page_tag") or ""),
+                        bl=str(layer.get("bl") or layer.get("identity") or ""),
+                        br=str(layer.get("br") or ""),
+                        pocket=str(layer.get("pocket", "mid_left")),
+                        scrim_color=str(layer.get("scrim_color") or pal_dark),
+                        scrim_alpha=float(layer.get("scrim_alpha", 0.38)),
+                        text_color=str(layer.get("text_color", "FFFFFF")),
+                        muted_color=str(layer.get("muted_color", "D6DCE6")),
+                        font_name=str(layer.get("font", "Noto Sans SC")),
+                        stagger=bool(layer.get("stagger", True)),
+                        base_delay_ms=int(layer.get("base_delay_ms", 800)),
+                        prefix=str(layer.get("prefix") or "!!essay-"),
+                        behind_cursor=behind_cursor,
+                    )
                 injected += len(created)
             else:
                 raise ValueError(f"未知的 motion_layers 类型：{kind}")

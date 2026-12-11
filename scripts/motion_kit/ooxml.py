@@ -4,6 +4,7 @@ from __future__ import annotations
 from io import BytesIO
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps
@@ -1632,4 +1633,333 @@ def add_visual_essay_finale(
         if sh_sub is not None:
             builders.append(_make_fade_in_builder(sh_sub.shape_id, d0 + 1400, 700))
         append_slide_timing_effects(slide, builders)
+    return created
+
+
+_DEFENSE_SCENE_RE = re.compile(
+    r"(?i)答辩|论文|毕设|毕业设计|开题|中期检查|中期汇报|结题|职业规划|大赛|竞赛|竞聘|述职|求职|面试|作品集|\b(?:thesis|defense|dissertation|interview|portfolio)\b"
+)
+_DECISION_SCENE_RE = re.compile(
+    r"(?i)立项|预算|复盘|周报|月报|财报|经营|排期|架构评审|方案评审|需求评审|技术评审|排期评审|立项评审|评审会|"
+    r"项目汇报|工作汇报|经营汇报|季度总结|年度总结|季度规划|年度规划|推进计划|"
+    r"\b(?:okr|kpi|budget|launch\s+plan|q[1-4]\s*(?:review|plan|roadmap)|roadmap\s*review|project\s*proposal)\b"
+)
+_ESSAY_STRONG_RE = re.compile(
+    r"(?i)发布会|新品发布|全球发布|春季发布|秋季发布|年度发布|品牌故事|演讲|盛典|\b(?:keynote|ted|manifesto|launch\s+event)\b"
+)
+_ESSAY_SCENE_RE = re.compile(
+    r"(?i)发布会|新品发布|全球发布|演讲|分享|路演|品牌|盛典|愿景|故事|公益|纪录|\b(?:keynote|launch\s+event|ted|story|vision|manifesto)\b"
+)
+
+
+def infer_finale_mode(
+    context_text: str,
+    layer: dict[str, Any] | None = None,
+    *,
+    primary_title: str = "",
+) -> tuple[str, str]:
+    """按全稿主标题、内页语境与数据结构自主决策尾页模式，返回 (mode, reason)。
+
+    mode ∈ {'decision', 'defense', 'essay'}：
+    - decision：业务汇报/立项评审 → 拍板结论 + 统一发丝 Next Steps 行动单（防误套抒情鸡汤）
+    - defense：答辩/竞赛/竞聘 → 行业意象 + 核心主张 + 3 项硬指标记忆锚
+    - essay：公开演讲/发布会/品牌分享 → 电影随笔高光尾页
+    """
+    cfg = layer or {}
+    explicit = str(cfg.get("mode") or "auto").strip().lower()
+    if explicit in ("decision", "defense", "essay"):
+        return explicit, "explicit"
+    if cfg.get("actions"):
+        return "decision", "has_actions_payload"
+    if cfg.get("anchors"):
+        return "defense", "has_anchors_payload"
+
+    # 1. 全稿主标题优先定调（避免内页「架构突破」「方案拆解」反客为主劫持整场发布会或答辩）
+    title = str(primary_title or "").strip()
+    if title:
+        if _DEFENSE_SCENE_RE.search(title):
+            return "defense", "matched_primary_defense"
+        if _DECISION_SCENE_RE.search(title):
+            return "decision", "matched_primary_decision"
+        if _ESSAY_STRONG_RE.search(title):
+            return "essay", "matched_primary_essay"
+
+    # 2. 结合全文语境综合判定（先保答辩，再判硬性业务 vs 强舞台信号）
+    text = str(context_text or "")
+    if _DEFENSE_SCENE_RE.search(text):
+        return "defense", "matched_defense_scene"
+    has_dec = bool(_DECISION_SCENE_RE.search(text))
+    if _ESSAY_STRONG_RE.search(text) and not has_dec:
+        return "essay", "matched_strong_essay"
+    if has_dec:
+        return "decision", "matched_decision_scene"
+    if _ESSAY_SCENE_RE.search(text):
+        return "essay", "matched_essay_scene"
+    return "essay", "default_essay"
+
+
+def add_defense_anchor_finale(
+    slide: Any,
+    canvas: tuple[float, float],
+    *,
+    line1: str,
+    line2: str,
+    anchors: list[dict[str, str]] | None = None,
+    kicker: str = "",
+    identity: str = "",
+    page_tag: str = "",
+    scrim_color: str = "151311",
+    scrim_alpha: float = 0.56,
+    accent_hex: str = "E2855E",
+    text_color: str = "F4EFE6",
+    muted_color: str = "D2CBBF",
+    font_name: str = "Noto Sans SC",
+    stagger: bool = True,
+    base_delay_ms: int = 380,
+    prefix: str = "!!defense-",
+    behind_cursor: list[int] | None = None,
+) -> list[Any]:
+    """答辩/竞赛/竞聘记忆锚尾页：上半部核心主张 + 底部 3 项硬核成果记忆锚条，Q&A 挂屏 5-15 分钟锁死评委记忆点。"""
+    from pptx.enum.text import PP_ALIGN
+
+    w, h = float(canvas[0]), float(canvas[1])
+    created: list[Any] = []
+
+    if float(scrim_alpha) > 0.01:
+        created.append(add_gradient_scrim(
+            slide, (0.0, 0.0, w * 0.68, h),
+            color_hex=scrim_color, peak_alpha=float(scrim_alpha), mid_alpha=float(scrim_alpha) * 0.55,
+            direction="left", name=f"{prefix}scrim-left", z="behind", behind_cursor=behind_cursor,
+        ))
+        created.append(add_gradient_scrim(
+            slide, (0.0, h * 0.56, w, h * 0.44),
+            color_hex=scrim_color, peak_alpha=min(0.84, float(scrim_alpha) + 0.18),
+            direction="bottom", name=f"{prefix}scrim-bottom", z="behind", behind_cursor=behind_cursor,
+        ))
+
+    def _add_tb(name: str, x_px: float, y_px: float, w_px: float, h_px: float,
+                txt: str, pt: float, *, bold: bool = False, color: str = text_color,
+                align: Any = PP_ALIGN.LEFT) -> Any:
+        tb = slide.shapes.add_textbox(px(x_px), px(y_px), px(w_px), px(h_px))
+        tb.name = name
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+        p = tf.paragraphs[0]
+        p.alignment = align
+        r = p.add_run()
+        r.text = txt
+        r.font.name = font_name
+        r.font.size = Pt(pt)
+        r.font.bold = bold
+        r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
+        created.append(tb)
+        return tb
+
+    left_x = w * 0.065
+    beat1: list[Any] = []
+    cur_y = h * 0.16
+    if kicker:
+        beat1.append(_add_tb(f"{prefix}kicker", left_x, cur_y, w * 0.52, 42, kicker, 14.0, bold=True, color=accent_hex))
+        cur_y += 54.0
+    if line1:
+        beat1.append(_add_tb(f"{prefix}line1", left_x, cur_y, w * 0.58, 72, line1, 30.0, bold=False, color=muted_color))
+        cur_y += 74.0
+    beat1.append(_add_tb(f"{prefix}line2", left_x, cur_y, w * 0.64, 128, line2, 48.0, bold=True, color=text_color))
+
+    # 底部通栏 3 项硬核记忆锚条（最多 3 项，克制发丝竖线分隔，杜绝喧宾夺主）
+    items = (anchors or [])[:3]
+    beat2: list[Any] = []
+    if items:
+        bar_x, bar_y, bar_w, bar_h = left_x, h * 0.61, w * 0.87, h * 0.22
+        panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(bar_x), px(bar_y), px(bar_w), px(bar_h))
+        panel.name = f"{prefix}anchor-bar"
+        panel.adjustments[0] = 0.08
+        _set_solid_alpha(panel, scrim_color, 0.82)
+        panel.line.color.rgb = RGBColor.from_string("4A443D")
+        panel.line.width = Pt(0.9)
+        set_outer_shadow(panel, None)
+        place_z(slide, panel, "behind", behind_cursor=behind_cursor)
+        created.append(panel)
+
+        col_w = bar_w / len(items)
+        for idx, item in enumerate(items):
+            cx = bar_x + idx * col_w
+            if idx > 0:
+                div = slide.shapes.add_shape(
+                    MSO_SHAPE.RECTANGLE, px(cx), px(bar_y + bar_h * 0.20), px(1.5), px(bar_h * 0.60)
+                )
+                div.name = f"{prefix}div-{idx}"
+                _set_solid_alpha(div, "FFFFFF", 0.16)
+                div.line.fill.background()
+                created.append(div)
+            val_txt = str(item.get("value") or "")
+            lbl_txt = str(item.get("label") or "")
+            beat2.append(_add_tb(
+                f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
+                val_txt, 34.0, bold=True, color=accent_hex,
+            ))
+            beat2.append(_add_tb(
+                f"{prefix}lbl-{idx}", cx + 36, bar_y + 122, col_w - 64, 74,
+                lbl_txt, 14.5, bold=False, color=text_color,
+            ))
+
+    if identity:
+        beat2.append(_add_tb(f"{prefix}id", left_x, h * 0.895, w * 0.66, 48, identity, 12.5, color=muted_color))
+    if page_tag:
+        beat2.append(_add_tb(
+            f"{prefix}pg", w * 0.78, h * 0.895, w * 0.155, 48, page_tag, 12.5, color=muted_color, align=PP_ALIGN.RIGHT
+        ))
+
+    if stagger:
+        d0 = max(0, int(base_delay_ms))
+        builders = [_make_fade_in_builder(sh.shape_id, d0, 480) for sh in beat1]
+        builders.extend(_make_fade_in_builder(sh.shape_id, d0 + 480, 520) for sh in beat2)
+        append_slide_timing_effects(slide, builders)
+    return created
+
+
+def add_decision_action_finale(
+    slide: Any,
+    canvas: tuple[float, float],
+    *,
+    headline: str,
+    summary: str = "",
+    actions: list[dict[str, str]] | None = None,
+    kicker: str = "NEXT STEPS · DECISION",
+    footer: str = "",
+    polarity: str = "light",
+    bg_hex: str = "F5F5F7",
+    surface_hex: str = "FFFFFF",
+    ink_hex: str = "1D1D1F",
+    muted_hex: str = "525257",
+    accent_fill: str = "0062CE",
+    accent_text: str = "0062CE",
+    font_name: str = "Noto Sans SC",
+    stagger: bool = False,
+    prefix: str = "!!decision-",
+    behind_cursor: list[int] | None = None,
+) -> list[Any]:
+    """业务汇报/立项评审决策单尾页（Apple HIG 统一面板发丝线）：左拍板结论 + 右 3-4 行行动项（动作/负责人/节点），绝不误套鸡汤风景。"""
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+
+    w, h = float(canvas[0]), float(canvas[1])
+    is_dark = str(polarity or "light").strip().lower() == "dark"
+    created: list[Any] = []
+
+    # 1. 纯净底色铺底（确保原生 WCAG 对比度可精确核验）
+    bg_rect = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, px(w), px(h))
+    bg_rect.name = f"{prefix}bg"
+    bg_rect.fill.solid()
+    bg_rect.fill.fore_color.rgb = RGBColor.from_string(bg_hex.lstrip("#").upper())
+    bg_rect.line.fill.background()
+    set_outer_shadow(bg_rect, None)
+    place_z(slide, bg_rect, "behind", behind_cursor=behind_cursor)
+    created.append(bg_rect)
+
+    def _add_tb(name: str, x_px: float, y_px: float, w_px: float, h_px: float,
+                txt: str, pt: float, *, bold: bool = False, color: str = ink_hex,
+                align: Any = PP_ALIGN.LEFT) -> Any:
+        tb = slide.shapes.add_textbox(px(x_px), px(y_px), px(w_px), px(h_px))
+        tb.name = name
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+        p = tf.paragraphs[0]
+        p.alignment = align
+        r = p.add_run()
+        r.text = txt
+        r.font.name = font_name
+        r.font.size = Pt(pt)
+        r.font.bold = bold
+        r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
+        created.append(tb)
+        return tb
+
+    # 2. 左侧核心拍板结论区
+    lx = w * 0.06
+    lw = w * 0.36
+    _add_tb(f"{prefix}kicker", lx, h * 0.16, lw, 42, kicker, 14.0, bold=True, color=accent_text)
+    _add_tb(f"{prefix}headline", lx, h * 0.225, lw, 240, headline, 34.0, bold=True, color=ink_hex)
+    if summary:
+        _add_tb(f"{prefix}summary", lx, h * 0.50, lw, 220, summary, 15.0, bold=False, color=muted_hex)
+    if footer:
+        _add_tb(f"{prefix}footer", lx, h * 0.895, w * 0.88, 44, footer, 12.0, color=muted_hex)
+
+    # 3. 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（最多 4 项）
+    px_x, px_y, px_w, px_h = w * 0.455, h * 0.155, w * 0.485, h * 0.68
+    panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x), px(px_y), px(px_w), px(px_h))
+    panel.name = f"{prefix}panel"
+    panel.adjustments[0] = 0.045
+    panel.fill.solid()
+    panel.fill.fore_color.rgb = RGBColor.from_string(surface_hex.lstrip("#").upper())
+    panel.line.color.rgb = RGBColor.from_string("36322E" if is_dark else "E2E0DC")
+    panel.line.width = Pt(0.8)
+    set_outer_shadow(panel, "lens-soft")
+    place_z(slide, panel, "behind", behind_cursor=behind_cursor)
+    created.append(panel)
+
+    rows = (actions or [
+        {"action": "确认核心方案范围与阶段交付口径", "owner": "项目负责人", "due": "本周五", "tag": "待拍板"},
+        {"action": "完成首期资源排期与测试环境冻结", "owner": "工程团队", "due": "下周三", "tag": "执行"},
+        {"action": "组织首轮里程碑复盘与指标核验", "owner": "质量评审组", "due": "T+14天", "tag": "验收"},
+    ])[:4]
+
+    row_h = px_h / len(rows)
+    anim_targets: list[Any] = []
+    for idx, item in enumerate(rows):
+        ry = px_y + idx * row_h
+        if idx > 0:
+            line = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, px(px_x + 36), px(ry), px(px_w - 72), px(1.2)
+            )
+            line.name = f"{prefix}hairline-{idx}"
+            _set_solid_alpha(line, "FFFFFF" if is_dark else "000000", 0.12 if is_dark else 0.08)
+            line.line.fill.background()
+            created.append(line)
+
+        act_txt = str(item.get("action") or "")
+        owner = str(item.get("owner") or "")
+        due = str(item.get("due") or "")
+        tag = str(item.get("tag") or "")
+
+        meta_parts = [p for p in (f"负责：{owner}" if owner else "", f"节点：{due}" if due else "") if p]
+        meta_txt = "  ·  ".join(meta_parts)
+
+        text_w = px_w - (236 if tag else 84)
+        sh_act = _add_tb(f"{prefix}act-{idx}", px_x + 40, ry + row_h * 0.22, text_w, 72, act_txt, 17.5, bold=True, color=ink_hex)
+        anim_targets.append(sh_act)
+        if meta_txt:
+            sh_meta = _add_tb(f"{prefix}meta-{idx}", px_x + 40, ry + row_h * 0.58, text_w, 46, meta_txt, 14.0, color=muted_hex)
+            anim_targets.append(sh_meta)
+        if tag:
+            pill = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x + px_w - 178), px(ry + row_h * 0.30), px(138), px(52)
+            )
+            pill.name = f"{prefix}tag-{idx}"
+            pill.adjustments[0] = 0.25
+            # 仅首条最高优状态使用主色高亮，其余保持冷静中性灰（遵循 Apple HIG 克制用色原则）
+            is_hi = idx == 0
+            pill.fill.solid()
+            pill.fill.fore_color.rgb = RGBColor.from_string(
+                (accent_fill if is_hi else ("2F2B27" if is_dark else "ECEAE6")).lstrip("#").upper()
+            )
+            pill.line.fill.background()
+            tf = pill.text_frame
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+            p = tf.paragraphs[0]
+            p.alignment = PP_ALIGN.CENTER
+            r = p.add_run()
+            r.text = tag
+            r.font.name = font_name
+            r.font.size = Pt(14.0)
+            r.font.bold = True
+            r.font.color.rgb = RGBColor.from_string(
+                ("FFFFFF" if is_hi else ("E6E2DC" if is_dark else ink_hex)).lstrip("#").upper()
+            )
+            created.append(pill)
+
+    if stagger and anim_targets:
+        append_slide_timing_effects(slide, [_make_fade_in_builder(sh.shape_id, 180, 360) for sh in anim_targets])
     return created

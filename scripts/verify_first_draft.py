@@ -36,6 +36,25 @@ CLICHE_NAME_RE = re.compile(
 CJK_LATIN_STICKY_RE = re.compile(r"[\u4e00-\u9fff][A-Za-z]{3,}(?![0-9])|(?<![A-Za-z0-9])[A-Za-z]{3,}[\u4e00-\u9fff]")
 CN_STEP_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_STEP_RE = re.compile(r"第([一二三四五六七八九\d])[步章]")
+# v2.6.0 尾页防呆门禁：通用干瘪致谢页 + 严谨业务汇报误套抒情/空白尾页
+GENERIC_THANK_YOU_RE = re.compile(
+    r"(?i)^(?:感谢(?:观看|聆听|各位|大家|评委|老师|指导|支持)?|谢谢(?:大家|观看|聆听|各位|评委)?|"
+    r"敬请(?:批评)?指正|批评指正|汇报完毕|演示完毕|报告完毕|"
+    r"thank\s*you(?:\s*(?:all|very\s*much|for\s*(?:watching|listening)))?|"
+    r"thanks(?:\s*for\s*(?:watching|listening))?|q\s*&\s*a|the\s*end)[!！。.\s·—\-]*$"
+)
+PAGE_NUM_STRIP_RE = re.compile(r"(?i)\b(?:p\s*\d+|\d+\s*/\s*\d+)\b|第\s*\d+\s*页")
+STRICT_BUSINESS_RE = re.compile(
+    r"(?i)立项|预算|季度复盘|月度复盘|半年度复盘|年度经营|财报|架构评审|方案评审|需求评审|经营分析|运营复盘|排期评审|"
+    r"\b(?:okr|kpi|budget|q[1-4]\s*review|roadmap\s*review|launch\s*plan)\b"
+)
+NON_BUSINESS_EXEMPT_RE = re.compile(
+    r"(?i)答辩|论文|毕设|毕业设计|职业规划|大赛|竞赛|竞聘|发布会|品牌故事|演讲|盛典|\b(?:thesis|defense|keynote|ted|manifesto)\b"
+)
+DECISION_ACTION_SIGNAL_RE = re.compile(
+    r"(?i)下一步|行动|负责|节点|排期|拍板|决策|审批|预算|里程碑|推进|计划|落地|风险|诉求|结论|本周|下周|本月|下月|"
+    r"\b(?:next\s*steps?|action|owner|due|eta|decision|milestone|q[1-4])\b|\d+\s*[月周日天]|\d+/\d+"
+)
 
 
 def hidden(shape):
@@ -209,6 +228,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
     blinds_pages: list[int] = []
     fan_pages: list[int] = []
+    slide_text_records: list[tuple[int, str, bool]] = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
@@ -340,6 +360,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                 ("!!capsule-", "capsule_wave"), ("!!wheel-", "wheel_anchor"), ("!!ring_", "aperture_rings"),
                 ("!!rotor-", "edge_rotor"), ("!!orbit-", "orbit_ring"), ("!!ribbon-", "ribbon_bar"),
                 ("!!parallax-", "parallax_pair"), ("!!essay-", "visual_essay_finale"),
+                ("!!defense-", "defense_finale"), ("!!decision-", "decision_finale"),
                 ("!!rail-", "depth_rail"), ("!!stage-", "stage_anchor"),
                 ("!!acc-card-", "accordion_deck"), ("!!pframe-", "parallax_frame"),
             ):
@@ -361,6 +382,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             wall_text_pages.append(f"P{page}({page_body_chars}字)")
         # 装饰大数字与「第一步/第X章」双编号冲突检查
         joined_txt = " ".join(slide_texts)
+        slide_text_records.append((page, joined_txt, any(k.startswith("!!decision-") for k in current)))
         if dec_nums_on_page:
             for m_step in CN_STEP_RE.finditer(joined_txt):
                 raw_s = m_step.group(1)
@@ -541,6 +563,27 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         warnings.append(
             f"折扇原语 folding_fan 在全稿跨 {len(fan_pages)} 页高频出现（P{', P'.join(map(str, fan_pages[:6]))}），易显单调套路，建议按题材改用 depth_rail / accordion_deck / stage_anchor / parallax_frame。"
         )
+    # --- v2.6.0 尾页场景路由与防呆门禁 ---
+    if total_visible >= 4 and slide_text_records:
+        last_page, last_txt, last_has_decision_prim = slide_text_records[-1]
+        stripped_last = PAGE_NUM_STRIP_RE.sub("", last_txt).strip()
+        compact_last = re.sub(r"\s+", "", stripped_last)
+        if stripped_last and len(compact_last) <= 14 and GENERIC_THANK_YOU_RE.fullmatch(stripped_last):
+            anti_ai_flags.add("generic-thank-you-finale")
+            warnings.append(
+                f"末页（P{last_page}）仅含通用致谢占位语（{stripped_last}），建议按场景改用 smart_finale（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。"
+            )
+        opening_ctx = " ".join(txt for _, txt, _ in slide_text_records[:3])
+        if (
+            STRICT_BUSINESS_RE.search(opening_ctx)
+            and not NON_BUSINESS_EXEMPT_RE.search(opening_ctx)
+            and not last_has_decision_prim
+            and not DECISION_ACTION_SIGNAL_RE.search(last_txt)
+        ):
+            anti_ai_flags.add("finale-scene-mismatch")
+            warnings.append(
+                f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（负责人/节点），疑似误套抒情或空泛尾页；建议改用 smart_finale(mode='decision')。"
+            )
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     quality = {
