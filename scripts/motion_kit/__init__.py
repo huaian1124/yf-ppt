@@ -317,6 +317,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                     rot_deg=float(layer.get("rot", 0.0)),
                     color_hex=str(layer.get("color") or pal_accent),
                     alpha=float(layer.get("alpha", 0.92)),
+                    stroke_pt=float(layer.get("stroke_pt", 0.0)),
                     name=str(layer.get("name") or "!!orbit-cring"),
                     z=layer.get("z", "front"), behind_cursor=behind_cursor,
                 )
@@ -623,6 +624,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                         muted_hex=str(layer.get("muted") or fin_pal["semantic"]["text_secondary"]),
                         accent_fill=str(layer.get("accent_fill") or fin_pal["semantic"]["accent_fill"]),
                         accent_text=str(layer.get("accent_text") or fin_pal["semantic"]["accent_text"]),
+                        shadow_tint=str(layer.get("shadow_tint") or fin_pal["shadow_tint"]),
                         font_name=str(layer.get("font", "Noto Sans SC")),
                         stagger=bool(layer.get("stagger", False)),
                         prefix=str(layer.get("prefix") or "!!decision-"),

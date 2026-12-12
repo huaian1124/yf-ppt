@@ -28,7 +28,8 @@ NS = {
 MEDIA_TYPES = {"audio", "video", "media"}
 MEDIA_NODES = MEDIA_TYPES | {"audioFile", "videoFile", "snd"}
 TOOL_LEAK_RE = re.compile(
-    r"(?i)\b(?:yf-?ppt|demo|placeholder|todo)\b|"
+    r"(?i)\b(?:yf-?ppt|placeholder|todo)\b|"
+    r"(?<!product\s)(?<!live\s)(?<!tech\s)(?<!feature\s)\bdemo\b(?!\s*day\b)|"
     r"(?:模板|工具|版本|极简)自测|自测\s*[·:：]|极简样例|待补充|占位文字|"
     r"\bv\d+\.\d+\.\d+\s*(?:内部)?(?:草稿|自测|测试版|样例|模板|demo)\b|"
     r"(?:yf-?ppt|技能|模板|草稿|自测)[^\n]{0,12}\bv\d+\.\d+\.\d+\b"

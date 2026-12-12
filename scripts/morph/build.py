@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 import sys

@@ -49,27 +49,35 @@ def ensure_contrast_hex(
     *,
     avoid_tailwind: bool = True,
 ) -> str:
-    """保持品牌色相 h 不变，沿 OKLCH 明度 L 做最小偏移确保对比度 >= min_ratio（源自 Apple HIG tokens 校准思路）。"""
+    """保持品牌色相 h 不变，沿 OKLCH 明度 L 双向搜索最小偏移确保对比度 >= min_ratio（兼容中间调背景）。"""
     cur = f"#{_parse_hex(fg_hex)[0]:02X}{_parse_hex(fg_hex)[1]:02X}{_parse_hex(fg_hex)[2]:02X}"
     if wcag_contrast(cur, bg_hex) >= min_ratio and (not avoid_tailwind or cur.lstrip("#") not in TAILWIND_BANNED_HEXES):
         return cur
     L, C, h = hex_to_oklch(cur)
     bg_L = wcag_luminance(bg_hex)
-    # 浅底压暗、深底提亮，小步优先保留原始视觉韵味
-    direction = -1.0 if bg_L > 0.35 else 1.0
+    # 浅底优先压暗、深底优先提亮；主方向不达标时再尝试反方向，避免中间调背景漏解
+    primary_dir = -1.0 if bg_L > 0.35 else 1.0
     best_hex = cur
     best_ratio = wcag_contrast(cur, bg_hex)
-    for step in range(1, 55):
-        cand_L = max(0.06, min(0.97, L + direction * step * 0.015))
-        cand_C = C * (1.0 - max(0.0, (step - 18) * 0.018))
-        cand = oklch_to_hex(cand_L, max(0.0, cand_C), h)
-        r = wcag_contrast(cand, bg_hex)
-        if r > best_ratio:
-            best_ratio = r
-            best_hex = cand
-        if r >= min_ratio and (not avoid_tailwind or cand.lstrip("#") not in TAILWIND_BANNED_HEXES):
-            return cand
-    return best_hex
+    best_clean_hex: str | None = None
+    best_clean_ratio = -1.0
+
+    for direction in (primary_dir, -primary_dir):
+        for step in range(1, 62):
+            cand_L = max(0.04, min(0.98, L + direction * step * 0.015))
+            cand_C = C * (1.0 - max(0.0, (step - 18) * 0.018))
+            cand = oklch_to_hex(cand_L, max(0.0, cand_C), h)
+            r = wcag_contrast(cand, bg_hex)
+            is_clean = (not avoid_tailwind) or (cand.lstrip("#") not in TAILWIND_BANNED_HEXES)
+            if r > best_ratio:
+                best_ratio = r
+                best_hex = cand
+            if is_clean and r > best_clean_ratio:
+                best_clean_ratio = r
+                best_clean_hex = cand
+            if r >= min_ratio and is_clean:
+                return cand
+    return best_clean_hex if best_clean_hex is not None else best_hex
 
 
 def detect_tailwind_hexes(hex_values: list[str] | set[str]) -> list[str]:
@@ -174,37 +182,57 @@ def build_aesthetic_palette(
     }
     accent_scale = {k: oklch_to_hex(L, C, ah) for k, (L, C) in accent_stops.items()}
 
-    # 中性灰倾向：若提供了明显有色相的深/浅底色则随底色，否则按品牌色相微染（暖品牌配暖灰、冷品牌配冷灰）
+    # 中性灰倾向：若提供了显式底色则保留底色极性与彩度特征，低彩度中性底色压低微染系数防偏色
     nh = ah
+    chroma_scale = 1.0
+    norm_bg: str | None = None
+    bgL, bgC = 0.0, 0.0
     if bg_hex:
-        _, bgC, bgh = hex_to_oklch(bg_hex)
+        br, bg_g, bb = _parse_hex(bg_hex)
+        norm_bg = f"#{br:02X}{bg_g:02X}{bb:02X}"
+        bgL, bgC, bgh = hex_to_oklch(norm_bg)
         if bgC >= 0.012:
             nh = bgh
+        else:
+            # 低彩度底色（如 apple-keynote #F5F5F7）抑制品牌染色，保持冷静中性
+            chroma_scale = max(0.15, bgC / 0.012)
+            if bgC >= 0.003:
+                nh = bgh
     # 严格控制微染彩度 <= 0.013，形成克制高级的冷/暖灰倾向而非脏灰
     neutral_stops = {
-        "50": (0.978, 0.004),
-        "100": (0.950, 0.006),
-        "200": (0.895, 0.008),
-        "300": (0.820, 0.010),
-        "400": (0.700, 0.011),
-        "500": (0.560, 0.011),
-        "600": (0.440, 0.011),
-        "700": (0.340, 0.012),
-        "800": (0.255, 0.012),
-        "900": (0.195, 0.012),
-        "950": (0.145, 0.011),
+        "50": (0.978, 0.004 * chroma_scale),
+        "100": (0.950, 0.006 * chroma_scale),
+        "200": (0.895, 0.008 * chroma_scale),
+        "300": (0.820, 0.010 * chroma_scale),
+        "400": (0.700, 0.011 * chroma_scale),
+        "500": (0.560, 0.011 * chroma_scale),
+        "600": (0.440, 0.011 * chroma_scale),
+        "700": (0.340, 0.012 * chroma_scale),
+        "800": (0.255, 0.012 * chroma_scale),
+        "900": (0.195, 0.012 * chroma_scale),
+        "950": (0.145, 0.011 * chroma_scale),
     }
     neutral_scale = {k: oklch_to_hex(L, C, nh) for k, (L, C) in neutral_stops.items()}
 
     is_dark = str(polarity or "dark").strip().lower() == "dark"
     base_accent = f"#{_parse_hex(accent_hex)[0]:02X}{_parse_hex(accent_hex)[1]:02X}{_parse_hex(accent_hex)[2]:02X}"
     if is_dark:
-        # 深色模式：拒绝纯黑 #000，表面随层级逐级提高明度，强调色略提亮降刺眼度
-        surfaces = {
-            "surface_1": neutral_scale["950"],
-            "surface_2": neutral_scale["900"],
-            "surface_3": neutral_scale["800"],
-        }
+        # 深色模式：保留显式深底作为 surface_1 并逐级递增明度，拒绝纯黑 #000
+        if norm_bg and bgL < 0.45:
+            s2_L = min(0.32, max(bgL + 0.055, 0.195))
+            s3_L = min(0.40, max(s2_L + 0.060, 0.255))
+            s2_c = max(bgC * 0.9, 0.011 * chroma_scale)
+            surfaces = {
+                "surface_1": norm_bg,
+                "surface_2": oklch_to_hex(s2_L, min(0.018, s2_c), nh),
+                "surface_3": oklch_to_hex(s3_L, min(0.020, s2_c), nh),
+            }
+        else:
+            surfaces = {
+                "surface_1": neutral_scale["950"],
+                "surface_2": neutral_scale["900"],
+                "surface_3": neutral_scale["800"],
+            }
         s1, s2 = surfaces["surface_1"], surfaces["surface_2"]
         accent_fill = ensure_contrast_hex(base_accent, "#FFFFFF", 4.5)
         accent_text = ensure_contrast_hex(accent_scale["400"], s2, 4.5)
@@ -219,17 +247,25 @@ def build_aesthetic_palette(
             "accent_fg": accent_text,
             "accent_soft": oklch_to_hex(0.28, base_c * 0.42, ah),
             "gridline": neutral_scale["700"],
-            "status_ok": "#34D399",
-            "status_warn": "#FBBF24",
-            "status_err": "#F87171",
+            "status_ok": ensure_contrast_hex("#34D399", s2, 4.5),
+            "status_warn": ensure_contrast_hex("#FBBF24", s2, 4.5),
+            "status_err": ensure_contrast_hex("#F87171", s2, 4.5),
         }
         ref_bg = s2
     else:
-        surfaces = {
-            "surface_1": neutral_scale["50"],
-            "surface_2": "#FFFFFF",
-            "surface_3": neutral_scale["100"],
-        }
+        if norm_bg and bgL >= 0.55:
+            s3_L = max(0.86, min(bgL - 0.030, 0.955))
+            surfaces = {
+                "surface_1": norm_bg,
+                "surface_2": "#FFFFFF",
+                "surface_3": oklch_to_hex(s3_L, min(0.012, max(bgC * 0.85, 0.006 * chroma_scale)), nh),
+            }
+        else:
+            surfaces = {
+                "surface_1": neutral_scale["50"],
+                "surface_2": "#FFFFFF",
+                "surface_3": neutral_scale["100"],
+            }
         s1, s2 = surfaces["surface_1"], surfaces["surface_2"]
         accent_fill = ensure_contrast_hex(base_accent, "#FFFFFF", 4.5)
         # 浅底高亮文字同时保证在主背景 surface_1 与纯白面板 surface_2 上均 >= 4.5:1
@@ -247,20 +283,23 @@ def build_aesthetic_palette(
             "accent_fg": accent_text,
             "accent_soft": accent_scale["50"],
             "gridline": neutral_scale["200"],
-            "status_ok": "#047857",
-            "status_warn": "#B45309",
-            "status_err": "#B91C1C",
+            "status_ok": ensure_contrast_hex("#047857", s1, 4.5),
+            "status_warn": ensure_contrast_hex("#B45309", s1, 4.5),
+            "status_err": ensure_contrast_hex("#B91C1C", s1, 4.5),
         }
         ref_bg = s1
 
-    # 环境染色阴影色：沿用中性底色相 nh，明度 L=0.14 伴克制彩度 C=0.028，绝非纯黑 000000
-    shadow_tint = oklch_to_hex(0.14, 0.028, nh)
+    # 环境染色阴影色：沿用中性底色相 nh，明度 L=0.14 伴克制彩度，绝非纯黑 000000
+    shadow_tint = oklch_to_hex(0.14, max(0.008, 0.028 * chroma_scale), nh)
     contrast_report = {
         "text_primary": round(wcag_contrast(semantic["text_primary"], ref_bg), 2),
         "text_secondary": round(wcag_contrast(semantic["text_secondary"], ref_bg), 2),
         "text_muted": round(wcag_contrast(semantic["text_muted"], ref_bg), 2),
         "accent_text": round(wcag_contrast(semantic["accent_text"], ref_bg), 2),
         "white_on_accent_fill": round(wcag_contrast("#FFFFFF", semantic["accent_fill"]), 2),
+        "status_ok": round(wcag_contrast(semantic["status_ok"], ref_bg), 2),
+        "status_warn": round(wcag_contrast(semantic["status_warn"], ref_bg), 2),
+        "status_err": round(wcag_contrast(semantic["status_err"], ref_bg), 2),
     }
 
     return {
@@ -274,8 +313,8 @@ def build_aesthetic_palette(
         "semantic": semantic,
         "contrast_report": contrast_report,
         "shadow_tint": shadow_tint,
-        "chart_gridline": neutral_scale["200"],
-        "chart_ink": neutral_scale["800"],
+        "chart_gridline": semantic["gridline"],
+        "chart_ink": semantic["text_primary"],
     }
 
 

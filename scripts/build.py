@@ -84,8 +84,16 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
     from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_MARK
     from pptx.util import Pt
 
-    kinds = {"column": XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
-             "bar": XL_CHART_TYPE.BAR_CLUSTERED}
+    kinds = {
+        "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
+        "stacked_column": XL_CHART_TYPE.COLUMN_STACKED,
+        "bar": XL_CHART_TYPE.BAR_CLUSTERED,
+        "stacked_bar": XL_CHART_TYPE.BAR_STACKED,
+        "line": XL_CHART_TYPE.LINE_MARKERS,
+        "area": XL_CHART_TYPE.AREA,
+        "doughnut": XL_CHART_TYPE.DOUGHNUT,
+        "pie": XL_CHART_TYPE.PIE,
+    }
     x, y, w, h = spec["box"]
     if min(x, y) < 0 or min(w, h) <= 0:
         raise ValueError(f"图表边界无效：{spec['id']}")
@@ -96,44 +104,71 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         if len(series["values"]) != len(categories):
             raise ValueError(f"图表 {spec['id']} 的类别数和数据点数需要一致。")
         data.add_series(series["name"], series["values"])
-    kind = spec.get("type", "column")
+    kind = str(spec.get("type", "column")).strip().lower()
+    if kind not in kinds:
+        raise ValueError(f"图表 {spec['id']} 类型不支持：{kind}（可用：{', '.join(kinds)}）")
+    is_radial = kind in ("pie", "doughnut")
+    is_stacked = kind in ("stacked_column", "stacked_bar")
     frame = slide.shapes.add_chart(kinds[kind], round(x * px), round(y * py), round(w * px), round(h * py), data)
     frame.name = spec.get("title", spec["id"])
     chart = frame.chart
     # 禁用 Office 从单一数据系列自动生成的图表标题。
     chart._chartSpace.chart.get_or_add_autoTitleDeleted().set("val", "1")
-    chart.has_legend = len(spec["series"]) > 1
-    default_font = "Noto Sans SC" if _has_local_font_hint("Noto Sans SC") else "Microsoft YaHei"
+    chart.has_legend = bool(spec.get("legend", is_radial or len(spec["series"]) > 1))
+    if _has_local_font_hint("Noto Sans SC"):
+        default_font = "Noto Sans SC"
+    elif sys.platform == "darwin":
+        default_font = "PingFang SC"
+    elif sys.platform == "win32":
+        default_font = "Microsoft YaHei"
+    else:
+        default_font = "Noto Sans CJK SC"
     chart.font.name = spec.get("font", default_font)
     chart.font.size = Pt(spec.get("font_size", 17))
-    default_ink = (palette or {}).get("chart_ink", "#26221E")
-    default_grid = (palette or {}).get("chart_gridline", "#DDD7CE")
-    default_series_color = (palette or {}).get("accent", "#B84A27")
+    pal = palette or {}
+    default_ink = pal.get("chart_ink", "#26221E")
+    default_grid = pal.get("chart_gridline", "#DDD7CE")
+    default_series_color = pal.get("accent", "#B84A27")
     ink = RGBColor.from_string(spec.get("ink", default_ink).lstrip("#"))
     chart.font.color.rgb = ink
-    for axis in (chart.category_axis, chart.value_axis):
-        axis.major_tick_mark = XL_TICK_MARK.NONE
-        axis.minor_tick_mark = XL_TICK_MARK.NONE
-        axis.tick_labels.font.name = chart.font.name
-        axis.tick_labels.font.size = chart.font.size
-        axis.tick_labels.font.color.rgb = ink
-    chart.value_axis.has_major_gridlines = True
-    chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(
-        spec.get("gridline_color", default_grid).lstrip("#")
-    )
-    for field in ("minimum_scale", "maximum_scale", "major_unit"):
-        if field in spec:
-            setattr(chart.value_axis, field, spec[field])
+    if chart.has_legend:
+        try:
+            chart.legend.font.name = chart.font.name
+            chart.legend.font.size = Pt(max(12, int(spec.get("font_size", 17)) - 2))
+            chart.legend.font.color.rgb = ink
+        except Exception:
+            pass
     num_fmt = spec.get("number_format")
-    if num_fmt:
-        chart.value_axis.tick_labels.number_format = str(num_fmt)
-        chart.value_axis.tick_labels.number_format_is_linked = False
+    if not is_radial:
+        for axis in (chart.category_axis, chart.value_axis):
+            axis.major_tick_mark = XL_TICK_MARK.NONE
+            axis.minor_tick_mark = XL_TICK_MARK.NONE
+            axis.tick_labels.font.name = chart.font.name
+            axis.tick_labels.font.size = chart.font.size
+            axis.tick_labels.font.color.rgb = ink
+        chart.value_axis.has_major_gridlines = True
+        chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(
+            spec.get("gridline_color", default_grid).lstrip("#")
+        )
+        for field in ("minimum_scale", "maximum_scale", "major_unit"):
+            if field in spec:
+                setattr(chart.value_axis, field, spec[field])
+        if num_fmt:
+            chart.value_axis.tick_labels.number_format = str(num_fmt)
+            chart.value_axis.tick_labels.number_format_is_linked = False
     plot = chart.plots[0]
-    if kind != "line":
+    if kind in ("column", "stacked_column", "bar", "stacked_bar"):
         plot.gap_width = spec.get("gap_width", 38)
     if spec.get("data_labels", True):
         plot.has_data_labels = True
-        plot.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE if kind == "line" else XL_DATA_LABEL_POSITION.OUTSIDE_END
+        if kind == "line":
+            plot.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE
+        elif is_stacked:
+            plot.data_labels.position = XL_DATA_LABEL_POSITION.CENTER
+        elif kind == "pie":
+            plot.data_labels.position = XL_DATA_LABEL_POSITION.BEST_FIT
+        elif kind in ("column", "bar"):
+            plot.data_labels.position = XL_DATA_LABEL_POSITION.OUTSIDE_END
         plot.data_labels.font.name = chart.font.name
         plot.data_labels.font.size = chart.font.size
         plot.data_labels.font.color.rgb = ink
@@ -142,14 +177,18 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             plot.data_labels.number_format = str(num_fmt)
             plot.data_labels.number_format_is_linked = False
         if kind == "line" and spec.get("label_bg", True) is not False:
-            # 折线图数据标签自动加微衬底，彻底阻断横向网格线穿字
+            # 折线图数据标签自动加微衬底，彻底阻断横向网格线穿字（兼容嵌套 surfaces.surface_2 与平铺 surface_2）
             from pptx.oxml.ns import qn
             from pptx.oxml.xmlchemy import OxmlElement
+            surfaces = pal.get("surfaces") if isinstance(pal.get("surfaces"), dict) else {}
+            is_dark_pal = str(pal.get("polarity") or "").strip().lower() == "dark"
+            fallback_lbg = "#1D1E21" if is_dark_pal else "#FDFBF7"
+            default_lbg = surfaces.get("surface_2") or pal.get("surface_2") or fallback_lbg
             raw_lbg = spec.get("label_bg")
             lbg_hex = (
                 str(raw_lbg).lstrip("#").upper()
                 if isinstance(raw_lbg, str) and len(raw_lbg.lstrip("#")) == 6
-                else str((palette or {}).get("surface_2", "#FDFBF7")).lstrip("#").upper()
+                else str(default_lbg).lstrip("#").upper()
             )
             dlbls_el = plot.data_labels._element
             old_sp = dlbls_el.find(qn("c:spPr"))
@@ -172,8 +211,14 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
                 dlbls_el.insert(list(dlbls_el).index(anchor), sp_pr)
             else:
                 dlbls_el.append(sp_pr)
-    for style, series in zip(spec["series"], plot.series):
-        color = RGBColor.from_string(style.get("color", default_series_color).lstrip("#"))
+    accent_scale = pal.get("accent_scale") if isinstance(pal.get("accent_scale"), dict) else {}
+    radial_defaults = [
+        accent_scale.get(step) for step in ("500", "300", "700", "200", "800", "400", "600", "900")
+        if accent_scale.get(step)
+    ] or [default_series_color, "#4F7CAC", "#C67B30", "#2F6F62", "#8F3A4B", "#6B7280"]
+    for s_idx, (style, series) in enumerate(zip(spec["series"], plot.series)):
+        fallback_s_color = radial_defaults[s_idx % len(radial_defaults)] if s_idx > 0 else default_series_color
+        color = RGBColor.from_string(style.get("color", fallback_s_color).lstrip("#"))
         if kind == "line":
             series.format.line.color.rgb = color
             series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 3.0))))
@@ -188,6 +233,13 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         else:
             series.format.fill.solid()
             series.format.fill.fore_color.rgb = color
+        if is_radial and not style.get("point_colors"):
+            for p_idx, pt_obj in enumerate(series.points):
+                pt_fill = pt_obj.format.fill
+                pt_fill.solid()
+                pt_fill.fore_color.rgb = RGBColor.from_string(
+                    radial_defaults[p_idx % len(radial_defaults)].lstrip("#")
+                )
         for index, hex_color in style.get("point_colors", {}).items():
             pt_obj = series.points[int(index)]
             fill = pt_obj.format.fill
@@ -696,8 +748,14 @@ def main(argv: list[str] | None = None) -> None:
                                 "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style></head>", 1))
                     from html_to_pptx import compile_html_to_pptx
 
-                    result = compile_html_to_pptx(native_source, output, reuse_page=assembled,
-                                         font_profile="windows" if sys.platform == "win32" else "cross-platform")
+                    result = compile_html_to_pptx(
+                        native_source,
+                        output,
+                        reuse_page=assembled,
+                        font_profile="windows" if sys.platform == "win32" else (
+                            "macos" if sys.platform == "darwin" else "cross-platform"
+                        ),
+                    )
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))

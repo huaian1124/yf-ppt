@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 import posixpath
 from pathlib import Path
 import sys
+from tempfile import NamedTemporaryFile
 from urllib.parse import unquote, urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -73,11 +75,22 @@ def read_package(path):
 
 
 def write_package(path, parts):
-    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-        archive.writestr(CONTENT_TYPES, parts[CONTENT_TYPES])
-        for name, data in parts.items():
-            if name != CONTENT_TYPES:
-                archive.writestr(name, data)
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=dest.parent, prefix=".yf-pkg-", suffix=".tmp", delete=False) as tmp:
+            staged = Path(tmp.name)
+        with ZipFile(staged, "w", ZIP_DEFLATED) as archive:
+            archive.writestr(CONTENT_TYPES, parts[CONTENT_TYPES])
+            for name, data in parts.items():
+                if name != CONTENT_TYPES:
+                    archive.writestr(name, data)
+        os.replace(staged, dest)
+        staged = None
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
 
 
 def relationships_part(owner):

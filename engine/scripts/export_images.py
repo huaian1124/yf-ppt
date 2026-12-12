@@ -551,7 +551,7 @@ def export_deck_images(
         print(f"[export_images] warning: {msg}", file=sys.stderr)
     exported: list[dict[str, Any]] = []
     # 编码设置或版本改变时重新生成；旧版回执没有此字段，也会完整重建一次。
-    encoder = f"png-optimize-v1:Pillow-{Image.__version__}"
+    encoder = f"png-level6-v2:Pillow-{Image.__version__}"
     manifest_inputs = [{"path": _input_label(src, resolved_deck), "sha256": sha}
                        for src, _, _, sha in inspected]
     input_digest = compute_images_input_digest(norm_ratio, [(r["path"], r["sha256"]) for r in manifest_inputs])
@@ -587,15 +587,15 @@ def export_deck_images(
             im = raw if raw.mode == mode else raw.convert(mode)
             if (w, h) != (canvas_w, canvas_h):
                 im = im.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-            im.save(stage_imgs / planned_pngs[idx].name, format="PNG", optimize=True)
+            im.save(stage_imgs / planned_pngs[idx].name, format="PNG", compress_level=6)
 
     stage_dir = target_zip.parent / f".yf-images-stage-{uuid4().hex}"
     stage_imgs = stage_dir / "images"
     stage_imgs.mkdir(parents=True, exist_ok=True)
     try:
-        # 并行只写独立暂存文件，提交仍按页号串行；大图降低并发以限制峰值内存。
+        # 并行只写独立暂存文件，提交仍按页号串行；像素预算 32M 兼顾 2K/4K 并发与峰值内存安全。
         max_area = max((inspected[i][1] * inspected[i][2] for i in pending), default=1)
-        workers = min(len(pending), os.cpu_count() or 1, 4, max(1, 8_400_000 // max_area))
+        workers = min(len(pending), os.cpu_count() or 1, 4, max(1, 32_000_000 // max_area))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(encode, pending))

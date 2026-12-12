@@ -35,10 +35,10 @@ def analyze_slide_image(path: Path) -> dict[str, Any]:
             gray = gray.resize((480, max(1, round(h * 480 / w))), Image.Resampling.BILINEAR)
         hist = gray.histogram()
         total = max(1, sum(hist))
-        p01 = _percentile(hist, total, 0.01)
+        p05 = _percentile(hist, total, 0.05)
         p50 = _percentile(hist, total, 0.50)
-        p99 = _percentile(hist, total, 0.99)
-        span = p99 - p01
+        p95 = _percentile(hist, total, 0.95)
+        span = p95 - p05
         dark_pct = round(sum(hist[:72]) / total, 3)
         mid_pct = round(sum(hist[72:184]) / total, 3)
         bright_pct = round(sum(hist[184:]) / total, 3)
@@ -46,9 +46,9 @@ def analyze_slide_image(path: Path) -> dict[str, Any]:
         return {
             "file": path.name,
             "polarity": polarity,
-            "p01": p01,
+            "p05": p05,
             "p50": p50,
-            "p99": p99,
+            "p95": p95,
             "gray_span": span,
             "zones": {"dark": dark_pct, "mid": mid_pct, "bright": bright_pct},
             "flat_warning": span < 110,
@@ -68,7 +68,7 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
     for idx, row in enumerate(pages, 1):
         if row["flat_warning"]:
             warnings.append(
-                f"第 {idx} 页（{row['file']}）灰度动态范围仅 {row['gray_span']}（P01={row['p01']}, P99={row['p99']}），去色后层次偏平，建议拉开字号/明度对比。"
+                f"第 {idx} 页（{row['file']}）灰度动态范围仅 {row['gray_span']}（P05={row['p05']}, P95={row['p95']}），去色后层次偏平，建议拉开字号/明度对比。"
             )
 
     polarities = [r["polarity"] for r in pages]
@@ -81,7 +81,7 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
         cols = 4 if len(pngs) >= 4 else len(pngs)
         rows = math.ceil(len(pngs) / cols)
         tw, th = 480, 270
-        grid = Image.new("RGB", (cols * tw + (cols + 1) * 5, rows * th + (rows + 1) * 5), (15, 23, 42))
+        grid = Image.new("RGB", (cols * tw + (cols + 1) * 5, rows * th + (rows + 1) * 5), (24, 24, 28))
         for idx, p in enumerate(pngs):
             r, c = divmod(idx, cols)
             with Image.open(p) as im:

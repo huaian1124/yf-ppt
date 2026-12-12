@@ -250,6 +250,31 @@ def add_quad_split_ring(
     return shape
 
 
+def _set_run_font(run: Any, font_name: str) -> None:
+    """同步写入 <a:latin> 与 <a:ea>，防止 PowerPoint/WPS 中文回退到默认宋体或等线。"""
+    run.font.name = font_name
+    rpr = run._r.get_or_add_rPr()
+    ea = rpr.find(qn("a:ea"))
+    if ea is None:
+        ea = OxmlElement("a:ea")
+        latin = rpr.find(qn("a:latin"))
+        if latin is not None:
+            rpr.insert(list(rpr).index(latin) + 1, ea)
+        else:
+            rpr.append(ea)
+    ea.set("typeface", font_name)
+
+
+def _derive_shadow_tint(bg_hex: str, shadow_tint: str | None = None) -> str:
+    """基于页面底色推导低明度随境阴影染色，杜绝硬编码冷蓝与浅底白影。"""
+    if shadow_tint and len(str(shadow_tint).lstrip("#")) == 6:
+        return str(shadow_tint).lstrip("#").upper()
+    from .palette import hex_to_oklch, oklch_to_hex
+
+    _, bgC, bgh = hex_to_oklch(bg_hex)
+    return oklch_to_hex(0.14, min(0.028, max(0.008, bgC)), bgh).lstrip("#").upper()
+
+
 def add_open_orbit_ring(
     slide: Any,
     cx: float,
@@ -262,7 +287,7 @@ def add_open_orbit_ring(
     rot_deg: float = 0.0,
     color_hex: str = "B84A27",
     alpha: float = 0.92,
-    stroke_pt: float = 1.6,
+    stroke_pt: float = 0.0,
     name: str = "!!orbit-cring",
     z: str | int = "front",
     behind_cursor: list[int] | None = None,
@@ -285,8 +310,9 @@ def add_open_orbit_ring(
             a = OxmlElement("a:alpha")
             a.set("val", str(max(0, min(100000, round(alpha * 100000)))))
             clr.append(a)
-    if stroke_pt > 0:
-        arc.line.fill.background()
+    if float(stroke_pt) > 0:
+        arc.line.color.rgb = RGBColor.from_string(color_hex.lstrip("#"))
+        arc.line.width = Pt(float(stroke_pt))
     else:
         arc.line.fill.background()
     set_outer_shadow(arc, None)
@@ -1106,6 +1132,18 @@ def set_bookend_blinds_transition(
         elif ch.tag == tag_mc_ac and ch.find(f".//{tag_trans}") is not None:
             sld.remove(ch)
 
+    # 补齐 ECMA-376 mc:Ignorable="p14"，确保 p14:dur 扩展属性在各版 Office 规范兼容
+    from lxml import etree as _etree
+
+    ignorable_attr = f"{{{NS_MC}}}Ignorable"
+    ign_tokens = [tok for tok in (sld.get(ignorable_attr) or "").split() if tok]
+    if "p14" not in ign_tokens:
+        ign_tokens.append("p14")
+    if "mc" not in sld.nsmap or "p14" not in sld.nsmap:
+        _etree.register_namespace("mc", NS_MC)
+        _etree.register_namespace("p14", NS_P14)
+    sld.set(ignorable_attr, " ".join(ign_tokens))
+
     node = parse_xml(
         f'<p:transition xmlns:p="{NS_P}" xmlns:p14="{NS_P14}" spd="{spd}" p14:dur="{dur}">'
         f'<p:blinds dir="{dir_norm}"/></p:transition>'
@@ -1663,7 +1701,7 @@ def add_visual_essay_finale(
         p.alignment = align
         r = p.add_run()
         r.text = txt
-        r.font.name = font_name
+        _set_run_font(r, font_name)
         r.font.size = Pt(pt)
         r.font.bold = bold
         r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
@@ -1825,7 +1863,7 @@ def add_defense_anchor_finale(
         p.alignment = align
         r = p.add_run()
         r.text = txt
-        r.font.name = font_name
+        _set_run_font(r, font_name)
         r.font.size = Pt(pt)
         r.font.bold = bold
         r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
@@ -1944,6 +1982,7 @@ def add_decision_action_finale(
     muted_hex: str = "525257",
     accent_fill: str = "0062CE",
     accent_text: str = "0062CE",
+    shadow_tint: str | None = None,
     font_name: str = "Noto Sans SC",
     stagger: bool = False,
     prefix: str = "!!decision-",
@@ -1978,16 +2017,24 @@ def add_decision_action_finale(
         p.alignment = align
         r = p.add_run()
         r.text = txt
-        r.font.name = font_name
+        _set_run_font(r, font_name)
         r.font.size = Pt(pt)
         r.font.bold = bold
         r.font.color.rgb = RGBColor.from_string(color.lstrip("#").upper())
         created.append(tb)
         return tb
 
-    # 2. 左侧核心拍板结论区
+    # 2. 左侧核心拍板结论区（顶部主色精密强调短线）
     lx = w * 0.06
     lw = w * 0.36
+    accent_bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px(lx), px(h * 0.132), px(56.0), px(4.5))
+    accent_bar.name = f"{prefix}accent-bar"
+    accent_bar.fill.solid()
+    accent_bar.fill.fore_color.rgb = RGBColor.from_string(accent_fill.lstrip("#").upper())
+    accent_bar.line.fill.background()
+    set_outer_shadow(accent_bar, None)
+    created.append(accent_bar)
+
     _add_tb(f"{prefix}kicker", lx, h * 0.16, lw, 42, kicker, 14.0, bold=True, color=accent_text)
     _add_tb(f"{prefix}headline", lx, h * 0.225, lw, 240, headline, 34.0, bold=True, color=ink_hex)
     if summary:
@@ -2021,7 +2068,7 @@ def add_decision_action_finale(
         tag_txt = _as_display_text(it.get("tag"), field_name=f"第 {idx} 条 tag")
         rows.append((act_txt, owner_txt, due_txt, tag_txt))
 
-    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（写入前缀无关语义标记，空清单不重复摘要）
+    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（随境柔影，告别硬编码冷蓝）
     px_x, px_y, px_w, px_h = w * 0.455, h * 0.155, w * 0.485, h * 0.68
     panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x), px(px_y), px(px_w), px(px_h))
     panel.name = f"{prefix}panel" if rows else f"{prefix}panel-empty"
@@ -2031,7 +2078,7 @@ def add_decision_action_finale(
     panel.fill.fore_color.rgb = RGBColor.from_string(surface_hex.lstrip("#").upper())
     panel.line.color.rgb = RGBColor.from_string("36322E" if is_dark else "E2E0DC")
     panel.line.width = Pt(0.8)
-    set_outer_shadow(panel, "lens-soft")
+    set_outer_shadow(panel, "lens-soft", tint_hex=_derive_shadow_tint(bg_hex, shadow_tint))
     place_z(slide, panel, "behind", behind_cursor=behind_cursor)
     created.append(panel)
 
@@ -2044,7 +2091,7 @@ def add_decision_action_finale(
         return created
 
     row_h = px_h / len(rows)
-    anim_targets: list[Any] = []
+    anim_targets: list[tuple[int, Any]] = []
     for idx, (act_txt, owner, due, tag) in enumerate(rows):
         ry = px_y + idx * row_h
         if idx > 0:
@@ -2062,11 +2109,11 @@ def add_decision_action_finale(
         text_w = px_w - (236 if tag else 84)
         sh_act = _add_tb(f"{prefix}act-{idx}", px_x + 40, ry + row_h * 0.22, text_w, 72, act_txt, 17.5, bold=True, color=ink_hex)
         _tag_shape_descr(sh_act, f"yf-finale=decision;role=act;idx={idx}")
-        anim_targets.append(sh_act)
+        anim_targets.append((idx, sh_act))
         if meta_txt:
             sh_meta = _add_tb(f"{prefix}meta-{idx}", px_x + 40, ry + row_h * 0.58, text_w, 46, meta_txt, 14.0, color=muted_hex)
             _tag_shape_descr(sh_meta, f"yf-finale=decision;role=meta;idx={idx}")
-            anim_targets.append(sh_meta)
+            anim_targets.append((idx, sh_meta))
         if tag:
             pill = slide.shapes.add_shape(
                 MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x + px_w - 178), px(ry + row_h * 0.30), px(138), px(52)
@@ -2088,14 +2135,18 @@ def add_decision_action_finale(
             p.alignment = PP_ALIGN.CENTER
             r = p.add_run()
             r.text = tag
-            r.font.name = font_name
+            _set_run_font(r, font_name)
             r.font.size = Pt(14.0)
             r.font.bold = True
             r.font.color.rgb = RGBColor.from_string(
                 ("FFFFFF" if is_hi else ("E6E2DC" if is_dark else ink_hex)).lstrip("#").upper()
             )
             created.append(pill)
+            anim_targets.append((idx, pill))
 
     if stagger and anim_targets:
-        append_slide_timing_effects(slide, [_make_fade_in_builder(sh.shape_id, 180, 360) for sh in anim_targets])
+        append_slide_timing_effects(
+            slide,
+            [_make_fade_in_builder(sh.shape_id, 140 + row_idx * 130, 360) for row_idx, sh in anim_targets],
+        )
     return created

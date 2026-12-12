@@ -50,6 +50,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v290_review_fixes",
     "test_v2100_review_fixes",
     "test_v2110_review_fixes",
+    "test_v2120_optimization",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -126,7 +127,24 @@ def _parse_runner_counts(label: str, combined: str) -> tuple[int, int, bool]:
 
 def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
     t0 = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+    try:
+        proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+    except subprocess.TimeoutExpired as exc:
+        dt = time.perf_counter() - t0
+        out = exc.output.decode("utf-8", "replace") if isinstance(exc.output, bytes) else (exc.output or "")
+        err = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        detail = (err + "\n" + out).strip()
+        msg = f"子进程超时（>{exc.timeout}s）" + (f"\n{detail}" if detail else "")
+        return {
+            "label": label,
+            "ok": False,
+            "returncode": 124,
+            "seconds": round(dt, 2),
+            "ran": 0,
+            "parsed_count": False,
+            "skipped": 0,
+            "output": msg,
+        }
     dt = time.perf_counter() - t0
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
     ran, skipped, parsed_count = _parse_runner_counts(label, combined)

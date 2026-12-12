@@ -88,6 +88,8 @@ def main() -> int:
     parser.add_argument("--mode", choices=tuple(PACKAGES_BY_MODE), default="all",
                         help="inspect 检查旧稿，morph 改平滑动效，cinematic 做电影级改版，build 从网页构建，all 准备模板引擎")
     parser.add_argument("--refresh", action="store_true", help="重新检查并安装当前模式的依赖")
+    parser.add_argument("--skip-browser", action="store_true",
+                        help="跳过 Playwright Chromium 下载（适用于已安装系统 Chrome/Edge 的环境）")
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         parser.error("初始化需要 Python 3.10 或更新版本。")
@@ -98,7 +100,7 @@ def main() -> int:
     python = runtime / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     packages = PACKAGES_BY_MODE[args.mode]
     stamp = runtime / ".stamp"
-    key = args.mode + (NATIVE_SHA256 if args.mode == "all" else "")
+    key = args.mode + (":no-browser" if args.skip_browser else "") + (NATIVE_SHA256 if args.mode == "all" else "")
     engine = None
     try:
         runtime.mkdir(parents=True, exist_ok=True)
@@ -109,7 +111,7 @@ def main() -> int:
             if not python.is_file():
                 venv.create(runtime, with_pip=True)
             subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", *packages], check=True)
-            if args.mode in ("build", "all"):
+            if args.mode in ("build", "all") and not args.skip_browser:
                 subprocess.run([str(python), "-m", "playwright", "install", "chromium"], check=True)
         if args.mode == "all":
             engine = ensure_template_engine(runtime)

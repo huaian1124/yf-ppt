@@ -1985,7 +1985,7 @@ def render_pptx_to_pngs(
             tmp_dir = Path(tmp)
             pdf_format = ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
                           if include_hidden else "pdf")
-            profile = [f"-env:UserInstallation={(tmp_dir / 'profile').as_uri()}"] if include_hidden else []
+            profile = [f"-env:UserInstallation={(tmp_dir / 'profile').as_uri()}"]
             proc = subprocess.run(
                 [soffice, *profile, "--headless", "--convert-to", pdf_format, "--outdir", str(tmp_dir), str(pptx_path)],
                 capture_output=True,
@@ -2001,11 +2001,18 @@ def render_pptx_to_pngs(
                 saved = []
                 with pymupdf.open(pdfs[0]) as document:
                     for i, page in enumerate(document, 1):
-                        matrix = pymupdf.Matrix(1920 / page.rect.width, 1080 / page.rect.height)
+                        pw, ph = max(1.0, float(page.rect.width)), max(1.0, float(page.rect.height))
+                        # 按 PDF 真实宽高比等比缩放，避免 4:3 / 3:4 / 9:16 / 1:1 被强拉变形
+                        if pw >= ph:
+                            scale = min(1920.0 / pw, 1080.0 / ph)
+                        else:
+                            scale = min(1080.0 / pw, 1920.0 / ph)
+                        target_w, target_h = max(1, round(pw * scale)), max(1, round(ph * scale))
+                        matrix = pymupdf.Matrix(target_w / pw, target_h / ph)
                         raster = page.get_pixmap(matrix=matrix, alpha=False, annots=False)
                         image = Image.frombytes("RGB", (raster.width, raster.height), raster.samples)
-                        if image.size != (1920, 1080):
-                            image = image.resize((1920, 1080), Image.Resampling.LANCZOS)
+                        if image.size != (target_w, target_h):
+                            image = image.resize((target_w, target_h), Image.Resampling.LANCZOS)
                         dst = out_dir / f"pptx-s{i}.png"
                         image.save(dst)
                         saved.append(str(dst))
@@ -2095,7 +2102,10 @@ end tell
                             text=True,
                             timeout=60,
                         )
-                        pages = sorted(tmp_dir.glob("slide-*.png"))
+                        pages = sorted(
+                            tmp_dir.glob("slide-*.png"),
+                            key=lambda path: (int(m.group(1)), path.name) if (m := re.search(r"(\d+)$", path.stem)) else (0, path.name),
+                        )
                         if p2.returncode == 0 and pages:
                             saved = []
                             for i, src in enumerate(pages, start=1):

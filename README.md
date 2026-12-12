@@ -1,11 +1,11 @@
-# yf-PPT v2.11.0
+# yf-PPT v2.12.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.11.0 保留可编辑首稿、模板改稿、原生转场和离线网页工作流，重点强化成品防覆盖、局部导出隔离、组图增量加速与 Pillow 13 适配：
+yf-PPT 是一项开源演示制作 Agent Skill。v2.12.0 保留可编辑首稿、模板改稿、原生转场和离线网页工作流，重点完成**暗底图表可读性修复、8 种原生图表扩展、OOXML 真交错与中文字体锁定、渲染与原子写入加固、旗舰审美手册与 Antigravity 专属适配**：
 
-- 已手工修改或来源无法确认的 PPTX 和 ZIP 会保留。新稿可用 `--out-name` 另存，组图可同时指定 `--out-dir` 与 `--out-zip`。
-- 有项目清单时，局部选图不能覆盖默认的整稿文件。预览按画幅、页序与内容核对下载链接。
-- 组图首次导出按图像尺寸限制并行数，复用已核验的未改页。网页支持常用 `srcset` 图片。尾页不会静默忽略同时提供的指标与行动。
-- 构建环境推荐 Python 3.11 以上和 Pillow 13。安装与兼容说明见[安装指南](references/install.md)。
+- **视觉与图表引擎升级**：暗色主题原生图表 `chart_ink`/`chart_gridline` 与折线标签衬底自动跟随深浅极性；显式 `bg_hex` 保真并启用双向 WCAG 对比度搜索；原生图表从 3 种扩展至 **8 种**（新增 `stacked_column`/`stacked_bar`/`area`/`doughnut`/`pie`）。
+- **OOXML 动效与字体加固**：决策尾页实现真实逐行交错（`140 + row * 130 ms`）、顶部强调短线、随境柔影及全尾页 `<a:latin>`+`<a:ea>` 中文字体锁定；百叶切换补齐 `mc:Ignorable="p14"`；修复 `orbit_ring` 描边死分支与 `aesthetic_audit.py` 真实 `P95 - P05` 区间。
+- **稳定性、性能与低 Token 重构**：LibreOffice 始终隔离 `UserInstallation`、PyMuPDF 按画幅等比渲染、Keynote 按数字页号排序；`export_images.py` 升级 `compress_level=6` 与 `32M` 并发预算；`morph` 原子写入且 `setup_runtime.py` 支持 `--skip-browser`；重构 `SKILL.md` 6 条极简红线并新增 [旗舰审美手册](references/aesthetic-mastery.md) 与 [Antigravity 指南](references/antigravity.md)。
+- **防覆盖与环境建议**：手工修改或来源不明的 PPTX/ZIP/编号图均前置保护；推荐 Python 3.11+ 与 Pillow 13，详见[安装指南](references/install.md)。
 
 ## 能做什么
 
@@ -28,9 +28,9 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.11.0 保留可编辑首稿�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.11.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.12.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
-| Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
+| Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
 
 新工作台可以运行 `python "<技能目录>/scripts/setup_runtime.py" "<项目目录>"`。只验收 PPTX 时加 `--mode inspect`，新建可编辑 PPTX 时加 `--mode build`，电影级改版时加 `--mode cinematic`。默认模式也会准备原模板引擎。之后使用初始化输出的 Python。 [首次使用与依赖](references/install.md#一次初始化)
