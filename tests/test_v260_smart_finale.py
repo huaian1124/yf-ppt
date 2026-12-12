@@ -278,7 +278,9 @@ class SmartFinaleTests(unittest.TestCase):
                 finale_manual_texts=["感谢观看！", "04 / 04"],
             )
             res_ty = verify_first_draft.audit(pptx_ty, strict_aesthetic=True)
+            self.assertFalse(res_ty["ok"], "严格模式应阻断干瘪感谢观看尾页")
             self.assertIn("generic-thank-you-finale", res_ty["quality"]["anti_ai_flags"])
+            self.assertIn("generic-thank-you-finale", res_ty["rule_tiers"]["blocking"])
 
         # 2. 拦截严谨业务立项评审误套纯抒情鸡汤尾页
         with tempfile.TemporaryDirectory() as tmp:
@@ -298,7 +300,9 @@ class SmartFinaleTests(unittest.TestCase):
                 finale_manual_texts=["向上的高度，源于向下的积累", "愿我们跨越山海，共同奔赴下一段征程。"],
             )
             res_mis = verify_first_draft.audit(pptx_mis, strict_aesthetic=True)
+            self.assertFalse(res_mis["ok"], "严格模式应阻断严谨业务汇报误套抒情尾页")
             self.assertIn("finale-scene-mismatch", res_mis["quality"]["anti_ai_flags"])
+            self.assertIn("finale-scene-mismatch", res_mis["rule_tiers"]["blocking"])
 
         # 3. 零误报边界：含 KPI 词的毕业论文答辩，末页走核心主张，不应误报 finale-scene-mismatch
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,6 +322,7 @@ class SmartFinaleTests(unittest.TestCase):
                 finale_manual_texts=["以数据实证支撑供应链韧性建模", "核心成果：预测误差降 18.6%，开源代码与数据集 1 套。"],
             )
             res_ok = verify_first_draft.audit(pptx_ok, strict_aesthetic=True)
+            self.assertTrue(res_ok["ok"], res_ok["errors"])
             self.assertNotIn("finale-scene-mismatch", res_ok["quality"]["anti_ai_flags"])
             self.assertNotIn("generic-thank-you-finale", res_ok["quality"]["anti_ai_flags"])
 

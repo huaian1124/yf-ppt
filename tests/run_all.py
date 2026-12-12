@@ -103,6 +103,13 @@ def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
     }
 
 
+def _probe_binary(env_var: str, binary: str) -> str | None:
+    env_val = os.environ.get(env_var)
+    if env_val and Path(env_val).is_file():
+        return env_val
+    return shutil.which(binary)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-python", help="可选：安装了 Playwright 的 .yf-ppt-runtime Python 路径")
@@ -110,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="并发工作进程数（默认 min(8, CPU核心数)）")
     parser.add_argument("--serial", action="store_true", help="串行模式（用于测速对比）")
     parser.add_argument("--no-node", action="store_true", help="跳过 Node 插件契约测试")
+    parser.add_argument("--release-gate", "--strict", dest="release_gate", action="store_true",
+                        help="发布前强门禁：要求零缺失依赖、零未调度作业、零跳过且全部测试通过")
     parser.add_argument("--json", dest="as_json", action="store_true", help="以紧凑 JSON 输出结果")
     args = parser.parse_args(argv)
 
@@ -118,12 +127,31 @@ def main(argv: list[str] | None = None) -> int:
     rt_py = _discover_runtime_python(args.runtime_python)
     rt_mods = _probe_modules(rt_py, ("playwright",)) if rt_py and Path(rt_py).resolve() != Path(main_py).resolve() else set()
     pw_py = main_py if "playwright" in main_mods else (rt_py if "playwright" in rt_mods else None)
+    ffmpeg_exe = _probe_binary("YF_PPT_FFMPEG", "ffmpeg")
+    ffprobe_exe = _probe_binary("YF_PPT_FFPROBE", "ffprobe")
+    node_exe = shutil.which("node")
+
+    missing_dependencies: list[str] = []
+    if pw_py is None:
+        missing_dependencies.append("playwright")
+    if ffmpeg_exe is None:
+        missing_dependencies.append("ffmpeg")
+    if ffprobe_exe is None:
+        missing_dependencies.append("ffprobe")
+    if not args.no_node and node_exe is None:
+        missing_dependencies.append("node")
+    for mod in ("cv2", "scipy", "pymupdf"):
+        if mod not in main_mods:
+            missing_dependencies.append(mod)
 
     jobs: list[tuple[str, list[str]]] = []
+    omitted_jobs: list[dict[str, str]] = []
     for path in sorted(TESTS_DIR.glob("test_*.py")):
         if path.name in PLAYWRIGHT_TEST_FILES:
             if pw_py:
                 jobs.append((path.stem, [pw_py, "-X", "utf8", "-B", "-m", "unittest", f"tests.{path.stem}"]))
+            else:
+                omitted_jobs.append({"label": path.stem, "reason": "missing playwright"})
             continue
         # 若主 Python 缺 Playwright 而独立 runtime 具备 Playwright，将 test_build 拆分为核心测(主Py) + 浏览器测(PW Py)
         if path.name == "test_build.py" and pw_py and pw_py != main_py:
@@ -136,10 +164,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             jobs.append((path.stem, [main_py, "-X", "utf8", "-B", "-m", "unittest", f"tests.{path.stem}"]))
 
-    node_exe = shutil.which("node")
     node_test = TESTS_DIR / "dsh_plugin.test.mjs"
-    if not args.no_node and node_exe and node_test.is_file():
-        jobs.append(("dsh_plugin.test.mjs", [node_exe, "--test", str(node_test)]))
+    if node_test.is_file():
+        if args.no_node:
+            omitted_jobs.append({"label": "dsh_plugin.test.mjs", "reason": "disabled via --no-node"})
+        elif node_exe:
+            jobs.append(("dsh_plugin.test.mjs", [node_exe, "--test", str(node_test)]))
+        else:
+            omitted_jobs.append({"label": "dsh_plugin.test.mjs", "reason": "missing node"})
 
     # LPT（最长作业优先）排序：重型浏览器与图像处理任务先入池，消除多核末尾长尾等待
     heavy_priority = {
@@ -161,29 +193,61 @@ def main(argv: list[str] | None = None) -> int:
 
     results.sort(key=lambda r: -r["seconds"])
     failed = [r for r in results if not r["ok"]]
+    skipped_jobs = [{"label": r["label"], "skipped": r["skipped"]} for r in results if r["skipped"] > 0]
+    total_skipped = sum(r["skipped"] for r in results)
+
+    gate_violations: list[str] = []
+    if missing_dependencies:
+        gate_violations.append("缺失必需依赖: " + ", ".join(missing_dependencies))
+    if omitted_jobs:
+        gate_violations.append("存在未调度作业: " + ", ".join(f"{o['label']}({o['reason']})" for o in omitted_jobs))
+    if total_skipped > 0:
+        gate_violations.append(
+            "存在跳过测试: " + ", ".join(f"{s['label']}={s['skipped']}" for s in skipped_jobs)
+        )
+    release_gate_passed = (not failed) and (not gate_violations)
+    overall_ok = release_gate_passed if args.release_gate else (not failed)
+
     summary = {
-        "ok": not failed,
+        "ok": overall_ok,
+        "release_gate": args.release_gate,
+        "release_gate_passed": release_gate_passed,
+        "gate_violations": gate_violations,
         "wall_seconds": wall,
         "workers": max_workers,
         "jobs": len(results),
         "total_tests": sum(r["ran"] for r in results),
-        "total_skipped": sum(r["skipped"] for r in results),
+        "total_skipped": total_skipped,
         "playwright_routed": pw_py is not None,
+        "missing_dependencies": missing_dependencies,
+        "omitted_jobs": omitted_jobs,
+        "skipped_jobs": skipped_jobs,
         "slowest": [{"label": r["label"], "s": r["seconds"], "ran": r["ran"]} for r in results[:8]],
         "failures": [{"label": r["label"], "rc": r["returncode"], "output": r["output"][-800:]} for r in failed],
     }
     if args.as_json:
         print(json.dumps(summary, ensure_ascii=False))
     else:
-        status = "PASS" if summary["ok"] else "FAIL"
-        print(f"[yf-ppt tests] {status} | {summary['total_tests']} tests ({summary['total_skipped']} skipped) | "
-              f"{summary['jobs']} jobs x {max_workers}w | wall={wall:.2f}s | playwright={'ON' if pw_py else 'OFF'}")
+        status = "PASS" if overall_ok else "FAIL"
+        gate_tag = " [RELEASE-GATE]" if args.release_gate else ""
+        print(
+            f"[yf-ppt tests{gate_tag}] {status} | {summary['total_tests']} tests ({total_skipped} skipped) | "
+            f"{summary['jobs']} jobs x {max_workers}w | wall={wall:.2f}s | playwright={'ON' if pw_py else 'OFF'}"
+        )
+        if missing_dependencies or omitted_jobs or skipped_jobs:
+            print(
+                f"  [WARN] missing_deps={missing_dependencies} | "
+                f"omitted={[o['label'] for o in omitted_jobs]} | "
+                f"skipped={[(s['label'], s['skipped']) for s in skipped_jobs]}"
+            )
         for r in results[:8]:
             mark = "OK" if r["ok"] else "FAIL"
             print(f"  {r['seconds']:5.2f}s  [{mark:4s}] {r['label']} ({r['ran']} tests)")
         for f in failed:
             print(f"\n--- FAILED: {f['label']} (rc={f['returncode']}) ---\n{f['output']}\n")
-    return 0 if summary["ok"] else 1
+        if args.release_gate and gate_violations:
+            print("\n--- RELEASE GATE BLOCKED ---\n" + "\n".join(gate_violations) + "\n")
+    return 0 if overall_ok else 1
 
 
 if __name__ == "__main__":

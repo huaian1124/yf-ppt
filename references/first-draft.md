@@ -1,4 +1,4 @@
-# 可编辑原生首稿（v2.6.0 单页速查）
+# 可编辑原生首稿（v2.7.0 单页速查）
 
 标准：**`1920×1080` 逻辑画布 × 2K 级清晰度（矢量无限分辨率 + 2×DPR 切片 + 1.5× 圆镜 + 2K 底图）、120fps 流畅、可编辑字表图、无硬盒有机动效、去 AI 味策展审美**。读本页直接开工。
 
@@ -64,4 +64,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/th
 ## 4. 图表、表格与闭环验收
 
 - **原生图表**：外框与图题放 HTML，绘图区写 `data-yf-native-chart="<id>"`；`yf-deck.json` 填 `charts`（`column|bar|line`, `box`, `categories`, `series`, `number_format`, `line_width_pt`, `marker_size`, `point_colors`；字体/主色/网格线默认自动继承 OKLCH 主题令牌）。`<table>`/`<ul>` 自动保留粗体、徽标色与圆点 `•`。
-- **验收与终审二问**：产 `dist/deck.pptx`/`deck.html`/`review.html`；跑 `verify_first_draft.py --compact --strict-aesthetic`（含纯底原生文本 WCAG 实测与全量反 AI 味/反单调门禁）+ `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**
+- **验收与终审二问**：产 `dist/deck.pptx`（或 `--out-name <自定义名>.pptx`，预览自动追踪最新产物与 SHA-256；修改标题或图层自动失效旧摘要）/`deck.html`/`review.html`；`build.py first-draft` 与 `verify_first_draft.py --compact --strict-aesthetic` 统一按 `rule_tiers` 阻断 7 项必过红线（Tailwind 色/工具痕迹/正文<14pt/AI假名/WCAG不足/干瘪感谢页/业务尾页错配），并如实分层报告 `asset_resolution`（`>=2560px` 才达真 2K）、`static_precheck` 与 `playback_telemetry(unmeasured)`；另跑 `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**

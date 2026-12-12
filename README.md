@@ -1,6 +1,6 @@
-# yf-PPT v2.6.0
+# yf-PPT v2.7.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.6.0 在 **2K 级清晰度**、**120fps 原生平滑动效**、**5 大题材原生动效家族**、**Apple 2026 HIG 数学对比度内核**与 **Anti-Slop 硬门禁**基础上，正式将 **「尾页按场景自主三选一」** 沉淀为引擎级智能路由与防呆门禁：① 新增 `smart_finale` 智能尾页路由器与 `infer_finale_mode` 确定性题材推理（支持 `mode:"auto"` 结合全稿标题/议题/数据结构自主分派，亦可显式选择 `decision` 业务决策单、`defense` 答辩 3 项硬指标记忆锚、`essay` 电影随笔高光尾页）；② 新增 `verify_first_draft.py` 尾页防呆门禁（`generic-thank-you-finale` 拦截干瘪「感谢观看」、`finale-scene-mismatch` 拦截严谨业务/评审汇报误套抒情或空泛尾页）。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.7.0 在 **2K 级清晰度**、**120fps 原生平滑动效**、**5 大题材原生动效家族**、**Apple 2026 HIG 视觉内核**与 **AI 自主三选一智能尾页路由（`smart_finale`）** 基础上，完成 5 项架构与验收严谨性升级：① `build.py` 输入摘要纳入整稿/页标题与 `shadow_tint`（修改标题即刻失效旧摘要），并支持 `--out-name` 自定义导出文件名预览与哈希追踪；② 统一默认首稿构建（`build.py first-draft`）与严格验收（`--strict-aesthetic`）判据，按 `rule_tiers` 分离 7 项必过阻断红线（含干瘪感谢页与严谨业务尾页错配）与审美建议；③ `verify_first_draft.py` 清晰分离 `asset_resolution`（`>=2560px` 才达 2K）、`static_precheck` 与 `playback_telemetry(unmeasured)`；④ `tests/run_all.py` 显式单列缺失依赖、未调度作业与跳过项，新增 `--release-gate` 发布前强门禁。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.6.0 在 **2K 级清晰度**�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.6.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.7.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
@@ -39,7 +39,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.6.0 在 **2K 级清晰度**�
 - 预览台用当前源码、素材、图表和备注确认可下载版本。看到待重新导出提示时，重新构建目标格式。旧项目的 `dist/` 里仍可手工打开上次成品。
 - 承接同一份稿时保留 `yf-deck.json`、`web/` 和 `assets/`，换电脑后按需重新安装原字体。生图工具由各工作台提供，有已选封面和配图时可直接沿用。
 - 可用 `python -X utf8 "<技能目录>/scripts/inspect_pptx.py" "改稿.pptx" --baseline "原稿.pptx" --allow-pages 2 5` 检查改动是否只涉及原稿第 2 和第 5 页。省去 `--allow-pages` 可查看全部差异，单独检查一份 PPTX 时也省去 `--baseline`。 [结构验收和页序约定](references/native-pptx.md#只读结构验收)
-- 维护者可以从源码目录一键并发运行全量测试（自动路由 Playwright 并并发执行 Node 契约）：`python tests/run_all.py`（亦可指定 `--runtime-python <path>` 或 `--serial`）。[发布验收与兼容范围](https://github.com/huaian1124/yf-ppt/releases/latest)会随版本更新。
+- 维护者可以从源码目录一键并发运行全量测试（自动路由 Playwright 并并发执行 Node 契约）：`python tests/run_all.py`（发布前必跑强门禁：`python tests/run_all.py --release-gate --runtime-python <path>`，强制零缺失依赖、零未调度、零跳过）。[发布验收与兼容范围](https://github.com/huaian1124/yf-ppt/releases/latest)会随版本更新。
 
 ## 许可与上游
 

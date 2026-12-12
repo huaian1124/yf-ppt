@@ -23,6 +23,7 @@ ASSET_ATTR = re.compile(r"(\s(?:src|poster)\s*=\s*)(['\"])(.*?)\2", re.I | re.S)
 CSS_URL = re.compile(r"\burl\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)'\"\s]+))\s*\)", re.I)
 CHART_MARKER = re.compile(r"\sdata-yf-native-chart\s*=\s*(['\"])([A-Za-z0-9_-]+)\1")
 CANVAS_MARKER = re.compile(r"\bdata-canvas\s*=\s*['\"](\d+x\d+)['\"]", re.I)
+LATEST_PPTX_POINTER = ".yf-latest-pptx.json"
 
 
 def local_file(deck: Path, base: Path, raw: str) -> Path:
@@ -221,11 +222,42 @@ def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -
     pptx.save(path)
 
 
+def _normalize_out_name(raw: str | None) -> str:
+    name = Path(raw or "deck.pptx").name.strip() or "deck.pptx"
+    if not name.lower().endswith(".pptx"):
+        name += ".pptx"
+    return name
+
+
+def _resolve_preview_pptx_name(deck: Path, explicit_name: str | None) -> str:
+    if explicit_name:
+        return _normalize_out_name(explicit_name)
+    pointer = deck / "dist" / LATEST_PPTX_POINTER
+    if pointer.is_file():
+        try:
+            data = json.loads(pointer.read_text(encoding="utf-8"))
+            cand = _normalize_out_name(str(data.get("name") or ""))
+            if (deck / "dist" / cand).is_file():
+                return cand
+        except (OSError, ValueError, TypeError):
+            pass
+    return "deck.pptx"
+
+
 def pptx_input_digest(bundled: bytes, meta: dict) -> str:
     digest = hashlib.sha256(bundled)
-    annotations = [{k: row.get(k) for k in ("notes", "sources", "charts", "motion_layers")} for row in meta["slides"]]
+    # 纳入实际参与尾页智能路由与动效染色的整稿标题、各页标题及 shadow_tint，避免仅改标题后预览仍指向过期旧稿
+    annotations = [
+        {k: row.get(k) for k in ("title", "notes", "sources", "charts", "motion_layers", "shadow_tint")}
+        for row in meta["slides"]
+    ]
     digest.update(b"\0")
-    digest.update(json.dumps([meta.get("canvas"), annotations], sort_keys=True).encode("utf-8"))
+    digest.update(
+        json.dumps(
+            [meta.get("title"), meta.get("canvas"), meta.get("shadow_tint"), annotations],
+            sort_keys=True,
+        ).encode("utf-8")
+    )
     return digest.hexdigest()
 
 
@@ -240,7 +272,16 @@ def current_pptx(path: Path, input_digest: str | None) -> bool:
         return False
 
 
-def review(deck: Path, meta: dict, entry: Path, bundled: bytes | None, *, ratio: str, html_only: bool) -> None:
+def review(
+    deck: Path,
+    meta: dict,
+    entry: Path,
+    bundled: bytes | None,
+    *,
+    ratio: str,
+    html_only: bool,
+    pptx_name: str | None = None,
+) -> None:
     def url(rel: str) -> str:
         path = (deck / rel).resolve()
         if not path.is_file() or not path.is_relative_to(deck):
@@ -256,11 +297,15 @@ def review(deck: Path, meta: dict, entry: Path, bundled: bytes | None, *, ratio:
 
     preview = entry.with_name(".yf-preview.html") if bundled is not None else None
     html_path = deck / "dist/deck.html"
-    pptx_path = deck / "dist/deck.pptx"
+    resolved_pptx_name = _resolve_preview_pptx_name(deck, pptx_name)
+    pptx_rel = f"dist/{resolved_pptx_name}"
+    pptx_path = deck / pptx_rel
     html = url("dist/deck.html") if bundled is not None and html_path.is_file() and html_path.read_bytes() == bundled else ""
     pptx = ""
+    pptx_sha256 = ""
     if not html_only and bundled is not None and current_pptx(pptx_path, pptx_input_digest(bundled, meta)):
-        pptx = url("dist/deck.pptx")
+        pptx = url(pptx_rel)
+        pptx_sha256 = hashlib.sha256(pptx_path.read_bytes()).hexdigest()
     pending = []
     if html_path.is_file() and not html:
         pending.append("HTML")
@@ -282,7 +327,7 @@ def review(deck: Path, meta: dict, entry: Path, bundled: bytes | None, *, ratio:
         "title": meta["title"], "ratio": ratio, "slides": slides, "covers": covers,
         "chosen": meta.get("chosen_cover", 0), "entry": url("web/.yf-preview.html") if preview else "",
         "source": url(entry.relative_to(deck).as_posix()),
-        "html": html, "pptx": pptx, "images": url("dist/images.zip"),
+        "html": html, "pptx": pptx, "pptxSha256": pptx_sha256, "images": url("dist/images.zip"),
         "exportNotice": f"{'、'.join(pending)} 待重新导出。历史成品仍保存在 dist 目录。" if pending else "",
     }
     safe_json = json.dumps(model, ensure_ascii=False).replace("<", "\\u003c")
@@ -306,7 +351,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("action", choices=("preview", "export", "first-draft"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
-    parser.add_argument("--out-name", default="deck.pptx", help="导出 PPTX 文件名（默认 deck.pptx，目标被占用时可指定新文件名）")
+    parser.add_argument("--out-name", default=None, help="导出/预览目标 PPTX 文件名（默认 deck.pptx；preview 未指定时自动追踪最近导出文件）")
+    parser.add_argument("--no-strict-aesthetic", action="store_true", help="首稿构建时关闭必过反 AI 味与尾页红线阻断（默认开启以与严格验收一致）")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
@@ -336,6 +382,7 @@ def main(argv: list[str] | None = None) -> None:
         preview = entry.with_name(".yf-preview.html")
         if not preview.is_file() or preview.read_bytes() != bundled:
             preview.write_bytes(bundled)
+    exported_pptx_name: str | None = args.out_name
     if args.action in ("export", "first-draft"):
         if bundled is None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
@@ -346,6 +393,7 @@ def main(argv: list[str] | None = None) -> None:
             offline.write_bytes(bundled)
             receipt = None
             draft_report = None
+            latest_pointer = None
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
@@ -371,18 +419,23 @@ def main(argv: list[str] | None = None) -> None:
                     if args.action == "first-draft":
                         from verify_first_draft import audit
 
-                        outcome = audit(output)
+                        outcome = audit(output, strict_aesthetic=not args.no_strict_aesthetic)
                         if not outcome["ok"]:
-                            raise ValueError("原生首稿未通过结构与转场核验\n" + "\n".join(outcome["errors"]))
+                            raise ValueError("原生首稿未通过结构、转场与必过红线核验\n" + "\n".join(outcome["errors"]))
                         draft_report = tmp / "deck.first-draft.json"
                         draft_report.write_text(json.dumps(outcome, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    out_sha = hashlib.sha256(output.read_bytes()).hexdigest()
                     receipt = tmp / "deck.yf.json"
                     receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta),
-                                                   "output": hashlib.sha256(output.read_bytes()).hexdigest()}), encoding="utf-8")
-                    out_name = Path(args.out_name).name
-                    if not out_name.lower().endswith(".pptx"):
-                        out_name += ".pptx"
+                                                   "output": out_sha}), encoding="utf-8")
+                    out_name = _normalize_out_name(args.out_name)
+                    exported_pptx_name = out_name
                     final_pptx = dist / out_name
+                    latest_pointer = tmp / LATEST_PPTX_POINTER
+                    latest_pointer.write_text(
+                        json.dumps({"name": out_name, "sha256": out_sha}, ensure_ascii=False),
+                        encoding="utf-8",
+                    )
                     output.replace(final_pptx)
                 finally:
                     if native_source != entry:
@@ -390,11 +443,13 @@ def main(argv: list[str] | None = None) -> None:
             offline.replace(dist / "deck.html")
             if receipt is not None:
                 receipt.replace(final_pptx.with_suffix(".yf.json"))
+            if latest_pointer is not None:
+                latest_pointer.replace(dist / LATEST_PPTX_POINTER)
             if draft_report is not None:
                 draft_report.replace(final_pptx.with_suffix(".first-draft.json"))
             elif receipt is not None:
                 final_pptx.with_suffix(".first-draft.json").unlink(missing_ok=True)
-    review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only)
+    review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name)
     print(deck / "review.html")
 
 

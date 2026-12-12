@@ -55,6 +55,16 @@ DECISION_ACTION_SIGNAL_RE = re.compile(
     r"(?i)下一步|行动|负责|节点|排期|拍板|决策|审批|预算|里程碑|推进|计划|落地|风险|诉求|结论|本周|下周|本月|下月|"
     r"\b(?:next\s*steps?|action|owner|due|eta|decision|milestone|q[1-4])\b|\d+\s*[月周日天]|\d+/\d+"
 )
+# v2.7.0 统一必过红线与审美建议分层：以下 7 项在默认首稿构建（first-draft）与 --strict-aesthetic 中强制阻断
+BLOCKING_AESTHETIC_FLAGS = frozenset({
+    "tailwind-default-palette",
+    "tool-or-demo-leak",
+    "small-body-font",
+    "ai-cliche-names",
+    "low-contrast-native-text",
+    "generic-thank-you-finale",
+    "finale-scene-mismatch",
+})
 
 
 def hidden(shape):
@@ -221,6 +231,8 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     emoji_pages: list[str] = []
     total_emojis = 0
     low_res_fullbleed_pages: list[str] = []
+    below_2k_fullbleed_pages: list[str] = []
+    fullbleed_images_checked = 0
     min_fullbleed_w: int | None = None
     low_contrast_native: list[str] = []
     cjk_latin_sticky_hits = 0
@@ -277,9 +289,12 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     try:
                         img_w = int(shape.image.size[0])
                         if img_w >= 400:
+                            fullbleed_images_checked += 1
                             min_fullbleed_w = img_w if min_fullbleed_w is None else min(min_fullbleed_w, img_w)
                             if img_w < 1920:
                                 low_res_fullbleed_pages.append(f"P{page}({img_w}px)")
+                            elif img_w < 2560:
+                                below_2k_fullbleed_pages.append(f"P{page}({img_w}px)")
                     except Exception:
                         pass
             if shape.has_chart or shape.has_table:
@@ -563,16 +578,18 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         warnings.append(
             f"折扇原语 folding_fan 在全稿跨 {len(fan_pages)} 页高频出现（P{', P'.join(map(str, fan_pages[:6]))}），易显单调套路，建议按题材改用 depth_rail / accordion_deck / stage_anchor / parallax_frame。"
         )
-    # --- v2.6.0 尾页场景路由与防呆门禁 ---
+    # --- v2.6.0/v2.7.0 尾页场景路由与防呆必过红线（默认首稿与 strict_aesthetic 强制阻断） ---
     if total_visible >= 4 and slide_text_records:
         last_page, last_txt, last_has_decision_prim = slide_text_records[-1]
         stripped_last = PAGE_NUM_STRIP_RE.sub("", last_txt).strip()
         compact_last = re.sub(r"\s+", "", stripped_last)
         if stripped_last and len(compact_last) <= 14 and GENERIC_THANK_YOU_RE.fullmatch(stripped_last):
             anti_ai_flags.add("generic-thank-you-finale")
-            warnings.append(
-                f"末页（P{last_page}）仅含通用致谢占位语（{stripped_last}），建议按场景改用 smart_finale（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。"
+            msg = (
+                f"末页（P{last_page}）仅含通用致谢占位语（{stripped_last}），请按场景改用 smart_finale"
+                "（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。"
             )
+            (errors if strict_aesthetic else warnings).append(msg)
         opening_ctx = " ".join(txt for _, txt, _ in slide_text_records[:3])
         if (
             STRICT_BUSINESS_RE.search(opening_ctx)
@@ -581,11 +598,35 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             and not DECISION_ACTION_SIGNAL_RE.search(last_txt)
         ):
             anti_ai_flags.add("finale-scene-mismatch")
-            warnings.append(
-                f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（负责人/节点），疑似误套抒情或空泛尾页；建议改用 smart_finale(mode='decision')。"
+            msg = (
+                f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（负责人/节点），"
+                "疑似误套抒情或空泛尾页；请改用 smart_finale(mode='decision')。"
             )
+            (errors if strict_aesthetic else warnings).append(msg)
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
+    if min_fullbleed_w is None:
+        res_tier = "vector-only"
+        meets_1080p = True
+        meets_2k: bool | None = None
+    elif min_fullbleed_w >= 2560:
+        res_tier = "2k+"
+        meets_1080p = True
+        meets_2k = True
+    elif min_fullbleed_w >= 1920:
+        res_tier = "1080p-only"
+        meets_1080p = True
+        meets_2k = False
+    else:
+        res_tier = "below-1080p"
+        meets_1080p = False
+        meets_2k = False
+
+    size_mb = round(size_bytes / 1_000_000, 2)
+    size_within_budget = size_bytes <= 15_000_000
+    no_fragmented_images = not any("碎片小图" in w for w in warnings)
+    static_smoothness_pass = size_within_budget and no_fragmented_images
+
     quality = {
         "hero_morph_ratio": hero_ratio,
         "rotated_morph_pairs": rotated_morph_pairs,
@@ -595,14 +636,39 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         "organic_primitives": sorted(organic_primitives),
         "anti_ai_flags": sorted(anti_ai_flags),
         "media_files": media_files,
-        "size_mb": round(size_bytes / 1_000_000, 2),
+        "asset_resolution": {
+            "fullbleed_images_checked": fullbleed_images_checked,
+            "min_fullbleed_width_px": min_fullbleed_w,
+            "meets_1080p": meets_1080p,
+            "meets_2k": meets_2k,
+            "tier": res_tier,
+            "below_2k_pages": below_2k_fullbleed_pages,
+        },
+        "static_precheck": {
+            "size_mb": size_mb,
+            "size_within_budget": size_within_budget,
+            "no_fragmented_images": no_fragmented_images,
+            "static_smoothness_pass": static_smoothness_pass,
+        },
+        "playback_telemetry": {
+            "measured_fps": None,
+            "status": "unmeasured",
+            "note": "未在桌面 PowerPoint/WPS 实测真实放映帧率；以上仅代表静态包体与素材预检结果。",
+        },
+        # 向后兼容摘要字段：hi_res_2k_ready 严格要求 >=2560px（或纯矢量），1920px 不再冒充真 2K
+        "size_mb": size_mb,
         "min_fullbleed_width_px": min_fullbleed_w,
-        "hi_res_2k_ready": (min_fullbleed_w is None or min_fullbleed_w >= 1920),
-        "fps120_ready": size_bytes <= 15_000_000 and not any("碎片小图" in w for w in warnings),
+        "hi_res_2k_ready": (min_fullbleed_w is None or min_fullbleed_w >= 2560),
+        "fps120_ready": static_smoothness_pass,
+    }
+    rule_tiers = {
+        "blocking": sorted(anti_ai_flags & BLOCKING_AESTHETIC_FLAGS),
+        "advisory": sorted(anti_ai_flags - BLOCKING_AESTHETIC_FLAGS),
     }
     return {
         "ok": not errors, "sha256": sha256(path.read_bytes()).hexdigest(),
         "visible_slides": len(pages), "media_relations": len(media),
+        "strict_aesthetic": strict_aesthetic, "rule_tiers": rule_tiers,
         "quality": quality, "warnings": warnings, "pages": pages, "errors": errors,
     }
 
@@ -611,12 +677,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pptx", type=Path)
     parser.add_argument("--compact", action="store_true", help="输出单行精简摘要，降低上下文 Token 消耗")
-    parser.add_argument("--strict-aesthetic", action="store_true", help="将 Tailwind 默认色、工具痕迹与正文 <14pt 升级为阻断错误")
+    parser.add_argument(
+        "--strict-aesthetic",
+        action="store_true",
+        help="将 7 项必过红线（Tailwind 色/工具痕迹/正文<14pt/AI假名/WCAG不足/干瘪感谢页/业务尾页错配）升级为阻断错误",
+    )
     args = parser.parse_args()
     result = audit(args.pptx, strict_aesthetic=args.strict_aesthetic)
     if args.compact:
         slim = {
             "ok": result["ok"], "slides": result["visible_slides"],
+            "rule_tiers": result["rule_tiers"],
             "quality": result["quality"], "warnings": result["warnings"], "errors": result["errors"],
         }
         print(json.dumps(slim, ensure_ascii=False))
