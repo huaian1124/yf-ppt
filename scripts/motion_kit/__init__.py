@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -281,7 +282,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
     pal_sub = deck_pal["semantic"]["text_secondary"].lstrip("#")
     cache: dict[str, bytes] = {}
     injected = 0
-    for slide, entry in zip(pptx.slides, meta.get("slides") or []):
+    for page_no, (slide, entry) in enumerate(zip(pptx.slides, meta.get("slides") or []), 1):
         layers = entry.get("motion_layers") or []
         if not layers:
             continue
@@ -588,6 +589,11 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 resolved_mode, _ = infer_finale_mode(
                     deck_ctx, {**layer, "mode": forced_mode}, primary_title=deck_title
                 )
+                unused = [field for field, mode in (("actions", "decision"), ("anchors", "defense"))
+                          if layer.get(field) and resolved_mode != mode]
+                if unused:
+                    print(f"yf-PPT 提示：第 {page_no} 页采用 {resolved_mode} 尾页，未展示 {', '.join(unused)}。"
+                          "如需同时展示行动和指标，请分成两页。", file=sys.stderr)
                 if resolved_mode == "decision":
                     target_pol = str(layer.get("polarity") or deck_pal["polarity"]).strip().lower()
                     fin_pal = (

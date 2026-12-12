@@ -1,6 +1,11 @@
-# yf-PPT v2.10.0
+# yf-PPT v2.11.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.10.0 针对 v2.9.0 深度复审发现的 **8 组多页组图完整性、同名手工图保护、尾页绕过、标准库主题保真与表格/裁切验收盲区**完成全量封口：① **组图完整性与防覆盖**：`export_images.py` 新增 `inspect_deck_reference_images` 按数字页号统一解析 `s1`/`s01`（根治 10–12 页补零漏页），显式路径缺失不回退旧图、缺页/歧义写入前中止，写入前校验所有同名目标绝不静默覆盖手工或改后图片，自选 `--inputs` 换画幅即刻失效旧 ZIP；② **独立预览事务与标准库主题保真**：`build.py preview` 复用原子事务、重复 `--html-only` 保留 `htmlShot`；`motion_kit/__init__.py` 延迟加载 `.ooxml` 使 `deck_shell.py` 在 `python -S` 下完整保真 `ink-studio`/`apple-keynote` 主题且非法主题名显式报错；③ **无绕过尾页、页内裁切与表格 14pt 门禁**：严审原始字段类型（拒绝 `[]` 转字符串）、写入前缀无关语义标记并逐行校验行动项、全屏位图折算 PowerPoint 内部裁切与画外放大真实可见宽、递归遍历原生表格单元格并报页码及行列。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.11.0 保留可编辑首稿、模板改稿、原生转场和离线网页工作流，重点强化成品防覆盖、局部导出隔离、组图增量加速与 Pillow 13 适配：
+
+- 已手工修改或来源无法确认的 PPTX 和 ZIP 会保留。新稿可用 `--out-name` 另存，组图可同时指定 `--out-dir` 与 `--out-zip`。
+- 有项目清单时，局部选图不能覆盖默认的整稿文件。预览按画幅、页序与内容核对下载链接。
+- 组图首次导出按图像尺寸限制并行数，复用已核验的未改页。网页支持常用 `srcset` 图片。尾页不会静默忽略同时提供的指标与行动。
+- 构建环境推荐 Python 3.11 以上和 Pillow 13。安装与兼容说明见[安装指南](references/install.md)。
 
 ## 能做什么
 
@@ -23,7 +28,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.10.0 针对 v2.9.0 深度复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.10.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.11.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

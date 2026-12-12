@@ -4,14 +4,14 @@
 
 ### 通用技能目录
 
-下载 `yf-PPT.zip`。保留完整 `yf-ppt` 目录，放到当前已选工作区的 `.dsh/skills/yf-ppt/` 或 `.agents/skills/yf-ppt/`，或放到用户目录 `~/.dsh/skills/yf-ppt/`。在使用技能和终端工具的会话中说「用 yf-PPT 把这个项目做成可编辑的 PPT，保留原生表格和数据图表」。会话工具可用时按名称 `yf-ppt` 加载技能。
+从 [GitHub Releases](https://github.com/huaian1124/yf-ppt/releases/latest) 下载 `yf-PPT.zip`。保留完整 `yf-ppt` 目录，放到当前已选工作区的 `.dsh/skills/yf-ppt/` 或 `.agents/skills/yf-ppt/`，或放到用户目录 `~/.dsh/skills/yf-ppt/`。在使用技能和终端工具的会话中说「用 yf-PPT 把这个项目做成可编辑的 PPT，保留原生表格和数据图表」。会话工具可用时按名称 `yf-ppt` 加载技能。
 
 ### Harness 插件包
 
-从 Release 下载 `dsh-yf-ppt-1.15.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
+从 [GitHub Releases](https://github.com/huaian1124/yf-ppt/releases/latest) 下载 `dsh-yf-ppt-2.11.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
 
 ```sh
-dsh plugin --profile web add "<下载目录>/dsh-yf-ppt-1.15.0.tgz"
+dsh plugin --profile web add "<下载目录>/dsh-yf-ppt-2.11.0.tgz"
 ```
 
 完成安装后在该 Profile 开新会话。插件通过 Harness 技能注册接口暴露与 ZIP 相同的 `yf-ppt` 指引和本地资源。Native 插件与技能目录任选一种安装方式。Windows 的 Desktop 自带 CLI 位于安装目录的 `resources/runtime/cli/bin/dsh.cmd`。具体桌面入口以安装版本为准，项目技能目录可直接使用。

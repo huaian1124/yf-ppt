@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -62,7 +63,12 @@ def _norm_path_key(path: Path) -> str:
 
 
 def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # 大压缩包按块读取，避免整包占用内存。保留 Python 3.10 兼容性。
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(256 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def compute_images_input_digest(ratio: str, items: list[tuple[str, str]]) -> str:
@@ -118,12 +124,18 @@ def inspect_deck_reference_images(
         if meta_file.is_file():
             try:
                 raw = json.loads(meta_file.read_text(encoding="utf-8-sig"))
-                if isinstance(raw, dict):
-                    loaded_meta = raw
-            except (OSError, ValueError):
-                loaded_meta = None
+                if not isinstance(raw, dict):
+                    raise ValueError("项目清单必须是对象")
+                loaded_meta = raw
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"无法读取项目清单，保留已有成品：{exc}") from exc
 
-    if ref_dir is None and resolved_deck is not None and isinstance(loaded_meta, dict) and isinstance(loaded_meta.get("slides"), list) and loaded_meta["slides"]:
+    if ref_dir is None and isinstance(loaded_meta, dict) and "slides" in loaded_meta:
+        rows = loaded_meta["slides"]
+        if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("项目清单 slides 需要非空的页面对象列表，未写入组图。")
+
+    if ref_dir is None and resolved_deck is not None and isinstance(loaded_meta, dict) and loaded_meta.get("slides"):
         index_map = _index_numbered_images(resolved_deck / "assets" / "reference")
         slots: list[dict[str, Any]] = []
         for idx, item in enumerate(loaded_meta["slides"], start=1):
@@ -179,7 +191,7 @@ def inspect_deck_reference_images(
     search_dirs: list[Path] = []
     if ref_dir is not None:
         search_dirs.append(ref_dir.resolve())
-    if resolved_deck is not None:
+    elif resolved_deck is not None:
         search_dirs.append((resolved_deck / "assets" / "reference").resolve())
         search_dirs.append(resolved_deck)
 
@@ -188,7 +200,9 @@ def inspect_deck_reference_images(
         if not buckets:
             continue
         slots = []
-        for num in sorted(buckets):
+        for expected, num in enumerate(sorted(buckets), 1):
+            if num != expected:
+                raise ValueError(f"编号图不连续：应为第 {expected} 页，实际找到第 {num} 页；局部导出请使用 --inputs。")
             cands = buckets[num]
             if len(cands) == 1:
                 slots.append({"page": num, "path": cands[0], "source": "indexed", "error": None})
@@ -235,92 +249,35 @@ def resolve_deck_reference_images(
     return list(info["paths"]) if info["complete"] else []
 
 
-def _managed_output_hashes(target_dir: Path, target_zip: Path) -> dict[str, str]:
-    """读取上次同目录导出清单中记录的受管输出文件哈希映射（换目录或无清单返回空字典）。"""
-    if not target_dir.is_dir():
-        return {}
-    receipt, _ = load_zip_receipt(target_zip)
-    if receipt is None:
-        return {}
-    prev_out_dir = receipt.get("out_dir")
-    if not isinstance(prev_out_dir, str) or not prev_out_dir.strip():
-        return {}
-    if _norm_path_key(Path(prev_out_dir)) != _norm_path_key(target_dir):
-        return {}
-    outputs = receipt.get("outputs")
-    if not isinstance(outputs, list):
-        return {}
-    mapping: dict[str, str] = {}
-    for item in outputs:
-        if not isinstance(item, dict):
-            continue
-        raw_name = item.get("name")
-        expected_sha = item.get("sha256")
-        if not isinstance(raw_name, str) or not isinstance(expected_sha, str):
-            continue
-        safe_name = Path(raw_name).name
-        if not NUMBERED_PNG_RE.match(safe_name):
-            continue
-        mapping[_norm_path_key(target_dir / safe_name)] = expected_sha
-    return mapping
+def _verified_outputs(
+    target_dir: Path, receipt: dict, planned_pngs: list[Path],
+) -> tuple[dict[Path, str], list[Path], list[Path]]:
+    """上次目录和内容都匹配的文件，才允许重用、替换或清理。"""
+    stored = receipt.get("out_dir")
+    rows = receipt.get("outputs")
+    managed = {}
+    if (isinstance(stored, str) and stored and isinstance(rows, list)
+            and _norm_path_key(Path(stored)) == _norm_path_key(target_dir)):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name, digest = row.get("name"), row.get("sha256")
+            if isinstance(name, str) and NUMBERED_PNG_RE.fullmatch(name) and isinstance(digest, str):
+                managed[target_dir / name] = digest
 
-
-def _find_protected_overwrite_conflicts(
-    target_dir: Path,
-    target_zip: Path,
-    planned_pngs: list[Path],
-) -> list[Path]:
-    """写入前校验所有即将写入的同名目标：凡无法证明来自同目录上次导出且未手工修改的文件，拒绝静默覆盖。"""
-    if not target_dir.is_dir():
-        return []
-    managed_hashes = _managed_output_hashes(target_dir, target_zip)
-    conflicts: list[Path] = []
-    for dst in planned_pngs:
-        if not dst.is_file():
+    verified, removable, preserved = {}, [], []
+    planned = set(planned_pngs)
+    for path, expected in managed.items():
+        if not path.is_file():
             continue
-        expected_sha = managed_hashes.get(_norm_path_key(dst))
-        if expected_sha is None or _sha256_file(dst) != expected_sha:
-            conflicts.append(dst)
-    return conflicts
-
-
-def _previous_managed_pngs(
-    target_dir: Path,
-    target_zip: Path,
-    planned_keys: set[str],
-) -> tuple[list[Path], list[Path]]:
-    """严格四重锁清理旧产物：返回 (可安全清理的旧产物列表, 因手工修改而被保留的旧文件列表)。
-
-    绝不盲删无清单目录中的任何文件；目录变更时绝不删新目录文件；文件哈希变化时保留并告知。
-    """
-    if not target_dir.is_dir():
-        return [], []
-    managed_hashes = _managed_output_hashes(target_dir, target_zip)
-    if not managed_hashes:
-        return [], []
-
-    removable: list[Path] = []
-    preserved: list[Path] = []
-    receipt, _ = load_zip_receipt(target_zip)
-    for item in (receipt or {}).get("outputs") or []:
-        if not isinstance(item, dict):
-            continue
-        raw_name = item.get("name")
-        if not isinstance(raw_name, str):
-            continue
-        safe_name = Path(raw_name).name
-        if not NUMBERED_PNG_RE.match(safe_name):
-            continue
-        cand = (target_dir / safe_name).resolve()
-        key = _norm_path_key(cand)
-        if key in planned_keys or not cand.is_file():
-            continue
-        expected_sha = managed_hashes.get(key)
-        if expected_sha is not None and _sha256_file(cand) == expected_sha:
-            removable.append(cand)
-        else:
-            preserved.append(cand)
-    return removable, preserved
+        if _sha256_file(path) == expected:
+            if path in planned:
+                verified[path] = expected
+            else:
+                removable.append(path)
+        elif path not in planned:
+            preserved.append(path)
+    return verified, removable, preserved
 
 
 def _rmtree_safe(path: Path) -> None:
@@ -548,7 +505,8 @@ def export_deck_images(
 
     planned_pngs = [target_dir / f"{idx:02d}.png" for idx in range(1, len(inspected) + 1)]
     planned_keys = {_norm_path_key(p) for p in planned_pngs}
-    stale_removals, preserved_modified = _previous_managed_pngs(target_dir, target_zip, planned_keys)
+    previous = load_zip_receipt(target_zip)[0] or {}
+    verified, stale_removals, preserved_modified = _verified_outputs(target_dir, previous, planned_pngs)
 
     danger_keys = planned_keys | {_norm_path_key(p) for p in stale_removals} | {
         _norm_path_key(target_zip),
@@ -560,20 +518,30 @@ def export_deck_images(
             "输出路径与输入源图重合，已中止导出以避免删除或覆盖源图：" + "、".join(conflicts)
         )
 
-    protected_overwrites = _find_protected_overwrite_conflicts(target_dir, target_zip, planned_pngs)
+    protected_overwrites = [p for p in planned_pngs if p.exists() and p not in verified]
     if protected_overwrites:
         raise ValueError(
             "输出目录存在非本工具上次导出或已手工修改的同名图片，已中止导出以防静默覆盖（请先另存或改用新输出目录）："
             + "、".join(str(p) for p in protected_overwrites)
         )
 
+    # 显式选页不能用局部结果覆盖整稿的默认目录和压缩包。
+    meta_path = resolved_deck / "yf-deck.json"
+    if (resolved_inputs or resolved_ref) and meta_path.is_file() and (
+        _norm_path_key(target_zip) == _norm_path_key(resolved_deck / "dist/images.zip")
+        or _norm_path_key(target_dir) == _norm_path_key(resolved_deck / "dist/images")
+    ):
+        meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+        rows = meta.get("slides") if isinstance(meta, dict) else None
+        if not isinstance(meta, dict) or ("slides" in meta and (
+            not isinstance(rows, list) or len(rows) != len(slides) or not all(isinstance(row, dict) for row in rows)
+        )):
+            raise ValueError("选图与项目页数不符或清单无效。局部导出请同时指定独立的 --out-dir 和 --out-zip。")
+    if target_zip.exists() and (not previous or _sha256_file(target_zip) != previous["zip_sha256"]):
+        raise ValueError(f"压缩包未经本工具确认或已修改，保留原件，请另存或改用 --out-zip：{target_zip}")
+
     target_dir.mkdir(parents=True, exist_ok=True)
     target_zip.parent.mkdir(parents=True, exist_ok=True)
-
-    # 2. 在暂存区完整生成全部 PNG、ZIP 与输入校验清单
-    stage_dir = target_zip.parent / f".yf-images-stage-{uuid4().hex}"
-    stage_imgs = stage_dir / "images"
-    stage_imgs.mkdir(parents=True, exist_ok=True)
 
     warnings: list[str] = []
     if preserved_modified:
@@ -582,78 +550,93 @@ def export_deck_images(
         warnings.append(msg)
         print(f"[export_images] warning: {msg}", file=sys.stderr)
     exported: list[dict[str, Any]] = []
-    staged_pngs: list[tuple[str, Path, Path, str]] = []
-    digest_items: list[tuple[str, str]] = []
-    manifest_inputs: list[dict[str, str]] = []
+    # 编码设置或版本改变时重新生成；旧版回执没有此字段，也会完整重建一次。
+    encoder = f"png-optimize-v1:Pillow-{Image.__version__}"
+    manifest_inputs = [{"path": _input_label(src, resolved_deck), "sha256": sha}
+                       for src, _, _, sha in inspected]
+    input_digest = compute_images_input_digest(norm_ratio, [(r["path"], r["sha256"]) for r in manifest_inputs])
+    prior_inputs = previous.get("inputs")
+    if (previous.get("encoder") != encoder or previous.get("ratio") != norm_ratio
+            or not isinstance(prior_inputs, list)
+            or not all(isinstance(it, dict) and isinstance(it.get("path"), str)
+                       and isinstance(it.get("sha256"), str) for it in prior_inputs)
+            or compute_images_input_digest(norm_ratio, [(it["path"], it["sha256"]) for it in prior_inputs])
+            != previous.get("input_digest")):
+        prior_inputs = []
+    pending: list[int] = []
+    for idx, (src, w, h, _) in enumerate(inspected):
+        final_path = planned_pngs[idx]
+        if final_path not in verified or idx >= len(prior_inputs) or prior_inputs[idx] != manifest_inputs[idx]:
+            pending.append(idx)
+        upscaled = w < canvas_w or h < canvas_h
+        if upscaled:
+            warn_msg = (f"{src.name}: source size {w}x{h} is below {norm_ratio} canvas size "
+                        f"{canvas_w}x{canvas_h}; upscaling with Lanczos.")
+            warnings.append(warn_msg)
+            print(f"[export_images] warning: {warn_msg}", file=sys.stderr)
+        exported.append({
+            "slide": idx + 1, "name": final_path.name, "source": str(src), "path": str(final_path),
+            "source_size": [w, h], "size": [canvas_w, canvas_h], "upscaled": upscaled,
+            "resized": (w, h) != (canvas_w, canvas_h),
+        })
 
+    def encode(idx: int) -> None:
+        src, w, h, _ = inspected[idx]
+        with Image.open(src) as raw:
+            mode = "RGBA" if raw.mode in ("RGBA", "LA") else "RGB"
+            im = raw if raw.mode == mode else raw.convert(mode)
+            if (w, h) != (canvas_w, canvas_h):
+                im = im.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+            im.save(stage_imgs / planned_pngs[idx].name, format="PNG", optimize=True)
+
+    stage_dir = target_zip.parent / f".yf-images-stage-{uuid4().hex}"
+    stage_imgs = stage_dir / "images"
+    stage_imgs.mkdir(parents=True, exist_ok=True)
     try:
-        for idx, (src, w, h, src_sha) in enumerate(inspected, start=1):
-            out_name = f"{idx:02d}.png"
-            staged_path = stage_imgs / out_name
-            final_path = target_dir / out_name
-            upscaled = False
-            resized = False
-            with Image.open(src) as raw:
-                im = raw.convert("RGBA") if raw.mode in ("RGBA", "LA") else raw.convert("RGB")
-                if w < canvas_w or h < canvas_h:
-                    upscaled = True
-                    resized = True
-                    warn_msg = (
-                        f"{src.name}: source size {w}x{h} is below {norm_ratio} canvas size "
-                        f"{canvas_w}x{canvas_h}; upscaling with Lanczos."
-                    )
-                    warnings.append(warn_msg)
-                    print(f"[export_images] warning: {warn_msg}", file=sys.stderr)
-                    im = im.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-                elif (w, h) != (canvas_w, canvas_h):
-                    resized = True
-                    im = im.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-                im.save(staged_path, format="PNG", optimize=True)
+        # 并行只写独立暂存文件，提交仍按页号串行；大图降低并发以限制峰值内存。
+        max_area = max((inspected[i][1] * inspected[i][2] for i in pending), default=1)
+        workers = min(len(pending), os.cpu_count() or 1, 4, max(1, 8_400_000 // max_area))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(encode, pending))
+        else:
+            for idx in pending:
+                encode(idx)
+        sources = {planned_pngs[i]: stage_imgs / planned_pngs[i].name for i in pending}
+        staged_pngs = [(p.name, sources.get(p, p), p, _sha256_file(sources[p]) if p in sources else verified[p])
+                       for p in planned_pngs]
+        if (not pending and not stale_removals and target_zip.is_file() and receipt_path.is_file()
+                and previous.get("input_digest") == input_digest and previous.get("scope") == export_scope
+                and previous.get("files") == [p.name for p in planned_pngs]):
+            zip_sha = previous["zip_sha256"]
+        else:
+            staged_zip = stage_dir / target_zip.name
+            with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for arcname, staged_path, _, _ in staged_pngs:
+                    # 大幅照片已用 PNG 无损压缩，避免对同一数据再做一轮 DEFLATE。
+                    method = zipfile.ZIP_STORED if staged_path.stat().st_size >= 1_048_576 else zipfile.ZIP_DEFLATED
+                    zf.write(staged_path, arcname=arcname, compress_type=method)
+            zip_sha = _sha256_file(staged_zip)
+            staged_receipt = stage_dir / receipt_path.name
+            receipt_payload = {
+                "type": "yf-images",
+                "encoder": encoder,
+                "scope": export_scope,
+                "out_dir": str(target_dir),
+                "ratio": norm_ratio,
+                "input_digest": input_digest,
+                "zip_sha256": zip_sha,
+                "files": [arcname for arcname, _, _, _ in staged_pngs],
+                "outputs": [{"name": arcname, "sha256": osha} for arcname, _, _, osha in staged_pngs],
+                "inputs": manifest_inputs,
+            }
+            staged_receipt.write_text(json.dumps(receipt_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            out_sha = _sha256_file(staged_path)
-            label = _input_label(src, resolved_deck)
-            digest_items.append((label, src_sha))
-            manifest_inputs.append({"path": label, "sha256": src_sha})
-            staged_pngs.append((out_name, staged_path, final_path, out_sha))
-            exported.append(
-                {
-                    "slide": idx,
-                    "name": out_name,
-                    "source": str(src),
-                    "path": str(final_path),
-                    "source_size": [w, h],
-                    "size": [canvas_w, canvas_h],
-                    "upscaled": upscaled,
-                    "resized": resized,
-                }
-            )
-
-        staged_zip = stage_dir / target_zip.name
-        with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for arcname, staged_path, _final, _osha in staged_pngs:
-                zf.write(staged_path, arcname=arcname)
-
-        zip_sha = _sha256_file(staged_zip)
-        input_digest = compute_images_input_digest(norm_ratio, digest_items)
-        staged_receipt = stage_dir / receipt_path.name
-        receipt_payload = {
-            "type": "yf-images",
-            "scope": export_scope,
-            "out_dir": str(target_dir),
-            "ratio": norm_ratio,
-            "input_digest": input_digest,
-            "zip_sha256": zip_sha,
-            "files": [arcname for arcname, _, _, _ in staged_pngs],
-            "outputs": [{"name": arcname, "sha256": osha} for arcname, _, _, osha in staged_pngs],
-            "inputs": manifest_inputs,
-        }
-        staged_receipt.write_text(json.dumps(receipt_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-        # 3. 原子替换目标目录与 ZIP，并仅清理同目录且未手工修改的旧受管图；任一步失败全量回滚
-        replacements = [(staged_path, final_path) for _, staged_path, final_path, _ in staged_pngs]
-        replacements.append((staged_zip, target_zip))
-        replacements.append((staged_receipt, receipt_path))
-        _atomic_replace_and_remove(target_zip.parent, replacements, stale_removals)
+            # 3. 原子替换目标目录与 ZIP，并仅清理同目录且未手工修改的旧受管图；任一步失败全量回滚
+            replacements = [(src, dst) for dst, src in sources.items()]
+            replacements.append((staged_zip, target_zip))
+            replacements.append((staged_receipt, receipt_path))
+            _atomic_replace_and_remove(target_zip.parent, replacements, stale_removals)
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 

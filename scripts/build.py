@@ -20,8 +20,9 @@ from uuid import uuid4
 SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
 sys.path.insert(0, str(ENGINE))
+from export_images import _sha256_file
 ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
-ASSET_ATTR = re.compile(r"(\s(?:src|poster)\s*=\s*)(['\"])(.*?)\2", re.I | re.S)
+ASSET_ATTR = re.compile(r"(\s(?:src|poster|srcset)\s*=\s*)(?:(['\"])(.*?)\2|([^\s'\"<>]+))", re.I | re.S)
 CSS_URL = re.compile(r"\burl\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)'\"\s]+))\s*\)", re.I)
 CHART_MARKER = re.compile(r"\sdata-yf-native-chart\s*=\s*(['\"])([A-Za-z0-9_-]+)\1")
 CANVAS_MARKER = re.compile(r"\bdata-canvas\s*=\s*['\"](\d+x\d+)['\"]", re.I)
@@ -51,9 +52,23 @@ def offline_html(deck: Path, entry: Path, source: str) -> str:
 
     if re.search(r"<script\b[^>]*\ssrc\s*=|<link\b[^>]*\bstylesheet\b|@import\s", source, re.I):
         raise ValueError("离线 HTML 需要内联脚本和样式，请先移除外链脚本、样式表和 CSS @import。")
-    source = ASSET_TAG.sub(
-        lambda tag: ASSET_ATTR.sub(lambda a: f"{a[1]}{a[2]}{embed(a[3])}{a[2]}", tag[0]), source
-    )
+    def inline_candidate(candidate: re.Match) -> str:
+        # data URI 中间也有逗号。URL 到空白处结束，尾逗号与描述符留给浏览器。
+        url = candidate[1].rstrip(",")
+        return embed(url) + candidate[0][len(url):]
+
+    def inline_asset(attr: re.Match) -> str:
+        prefix, quote_char, quoted, bare = attr.groups()
+        value = quoted if quote_char else bare
+        if prefix.lstrip().lower().startswith("srcset"):
+            value = re.sub(r"([^,\s]\S*)(?:(?<=,)|[^,]*)", inline_candidate, value)
+        else:
+            value = embed(value)
+        mark = quote_char or '"'
+        return f"{prefix}{mark}{value}{mark}"
+
+    source = ASSET_TAG.sub(lambda tag: ASSET_ATTR.sub(inline_asset, tag[0]), source)
+
     def inline_css(match: re.Match) -> str:
         raw = next(v for v in match.groups() if v is not None)
         embedded = embed(raw)
@@ -262,7 +277,7 @@ def _motion_layer_asset_fingerprints(meta: dict, deck_dir: Path | None) -> list[
     fingerprints: list[list[str]] = []
     for norm_key, resolved in collect_motion_layer_asset_paths(meta, deck_dir):
         if resolved.is_file():
-            digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+            digest = _sha256_file(resolved)
         else:
             digest = "__MISSING__"
         fingerprints.append([norm_key, digest])
@@ -337,7 +352,7 @@ def _current_images_zip(
     if receipt is None:
         return True, False
     try:
-        if receipt.get("zip_sha256") != hashlib.sha256(zip_path.read_bytes()).hexdigest():
+        if receipt.get("zip_sha256") != _sha256_file(zip_path):
             return True, False
     except OSError:
         return True, False
@@ -349,14 +364,13 @@ def _current_images_zip(
         return True, False
 
     info = ref_info if ref_info is not None else inspect_deck_reference_images(deck, meta=meta)
-    scope = str(receipt.get("scope") or "").strip().lower()
 
-    # 1. 整稿清单存在参考图且非局部 --inputs 导出时：必须页位完整无缺页/歧义，且重算摘要严格匹配
-    if scope != "explicit-inputs" and info["any_found"]:
+    # 预览台只能把当前完整页序的压缩包列为整稿，包括显式选择的图片。
+    if info["has_reference_intent"]:
         if not info["complete"]:
             return True, False
         items = [
-            (p.resolve().relative_to(deck).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
+            (p.resolve().relative_to(deck).as_posix(), _sha256_file(p))
             for p in info["paths"]
         ]
         expected_digest = compute_images_input_digest(norm_ratio, items)
@@ -366,8 +380,8 @@ def _current_images_zip(
     recorded = receipt.get("inputs")
     if not isinstance(recorded, list) or not recorded:
         return True, False
-    # 若项目已有清单但未配全参考图且非显式 --inputs（例如单页稿增页无图），旧单页包也须失效
-    if scope != "explicit-inputs" and info["mode"] == "manifest" and info["expected_count"] != len(recorded):
+    # 没有标准参考图时仍然要求页数匹配。
+    if info["mode"] == "manifest" and info["expected_count"] != len(recorded):
         return True, False
     rebuilt_items: list[tuple[str, str]] = []
     for row in recorded:
@@ -376,7 +390,7 @@ def _current_images_zip(
         cand = (deck / row["path"]).resolve()
         if not cand.is_file():
             return True, False
-        actual_sha = hashlib.sha256(cand.read_bytes()).hexdigest()
+        actual_sha = _sha256_file(cand)
         if actual_sha != row["sha256"]:
             return True, False
         rebuilt_items.append((row["path"], actual_sha))
@@ -473,17 +487,21 @@ def _atomic_commit_files(
             _rmtree_safe(backup)
 
 
-def current_pptx(path: Path, input_digest: str | None) -> bool:
+def _current_pptx_sha256(path: Path, input_digest: str | None) -> str:
     if input_digest is None or not path.is_file():
-        return False
+        return ""
     receipt = _load_pptx_receipt(path)
-    if receipt is None:
-        return False
+    if receipt is None or receipt.get("input") != input_digest:
+        return ""
     try:
-        return (receipt["input"] == input_digest
-                and receipt["output"] == hashlib.sha256(path.read_bytes()).hexdigest())
-    except (OSError, KeyError, TypeError):
-        return False
+        digest = _sha256_file(path)
+        return digest if receipt.get("output") == digest else ""
+    except OSError:
+        return ""
+
+
+def current_pptx(path: Path, input_digest: str | None) -> bool:
+    return bool(_current_pptx_sha256(path, input_digest))
 
 
 def _render_review_html(
@@ -530,9 +548,10 @@ def _render_review_html(
     if not html_only and staged.get("pptx_committed"):
         pptx = quote(pptx_rel)
         pptx_sha256 = str(staged.get("pptx_sha256") or "")
-    elif not html_only and bundled is not None and current_pptx(pptx_path, pptx_input_digest(bundled, meta, deck)):
-        pptx = url(pptx_rel)
-        pptx_sha256 = hashlib.sha256(pptx_path.read_bytes()).hexdigest()
+    elif not html_only and bundled is not None:
+        pptx_sha256 = _current_pptx_sha256(pptx_path, pptx_input_digest(bundled, meta, deck))
+        if pptx_sha256:
+            pptx = url(pptx_rel)
 
     from export_images import inspect_deck_reference_images
 
@@ -619,6 +638,9 @@ def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     deck = args.deck.resolve()
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
+    if (not isinstance(meta, dict) or not isinstance(meta.get("slides"), list)
+            or not meta["slides"] or not all(isinstance(row, dict) for row in meta["slides"])):
+        raise ValueError("清单 slides 需要非空的页面对象列表。")
     entry = deck / "web" / "index.html"
     parts = entry.parent / "slides"
     ratio = str(meta.get("ratio", "16:9")).strip().replace("/", ":").replace("×", "x")
@@ -643,6 +665,12 @@ def main(argv: list[str] | None = None) -> None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
         dist = deck / "dist"
         dist.mkdir(exist_ok=True)
+        if not args.html_only:
+            existing = dist / _normalize_out_name(args.out_name)
+            if existing.is_file():
+                prior = _load_pptx_receipt(existing)
+                if not prior or prior["output"] != _sha256_file(existing):
+                    raise ValueError(f"{existing.name} 没有匹配的导出记录或已经手工修改。请使用 --out-name 另存。")
         with export_stage(dist) as tmp:
             offline = tmp / "deck.html"
             offline.write_bytes(bundled)
@@ -682,7 +710,7 @@ def main(argv: list[str] | None = None) -> None:
                             raise ValueError("原生首稿未通过结构、转场与必过红线核验\n" + "\n".join(outcome["errors"]))
                         draft_report = tmp / "deck.first-draft.json"
                         draft_report.write_text(json.dumps(outcome, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                    out_sha = hashlib.sha256(output.read_bytes()).hexdigest()
+                    out_sha = (outcome.get("sha256") if draft_report is not None else None) or _sha256_file(output)
                     receipt = tmp / "deck.pptx.yf.json"
                     receipt.write_text(json.dumps({"type": "yf-pptx",
                                                    "input": pptx_input_digest(bundled, meta, deck),

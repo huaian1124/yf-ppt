@@ -27,10 +27,13 @@ class SetupRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(commands), 1 + browser + templates)
                 self.assertEqual(any("playwright" in cmd and "chromium" in cmd for cmd in commands), browser)
                 self.assertEqual(engine.call_count, int(templates))
+                inspect = ["python-pptx>=1.0,<2", "Pillow>=13,<14; python_version >= '3.11'",
+                           "Pillow>=10,<13; python_version < '3.11'"]
+                self.assertEqual(commands[0][5:8], inspect)
                 if mode == "inspect":
-                    self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2"])
+                    self.assertEqual(commands[0][5:], inspect)
                 if mode == "morph":
-                    self.assertEqual(commands[0][5:], ["python-pptx>=1.0,<2", "Pillow>=10,<14", "numpy>=1.26,<3"])
+                    self.assertEqual(commands[0][5:], inspect + ["numpy>=1.26,<3"])
                 if mode == "cinematic":
                     self.assertIn("PyMuPDF>=1.24.4,<2", commands[0])
                     self.assertIn("opencv-python-headless>=4.8,<5", commands[0])

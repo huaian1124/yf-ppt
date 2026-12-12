@@ -248,7 +248,8 @@ def _start_static_server(root: Path) -> tuple[socketserver.TCPServer, int]:
     handler = functools.partial(_QuietHandler, directory=str(root))
     server = _ThreadingStaticServer(("127.0.0.1", 0), handler)
     port = int(server.server_address[1])
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # 缩短临时服务的退出等待，不改变网页加载或动画等待时间。
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
     return server, port
 

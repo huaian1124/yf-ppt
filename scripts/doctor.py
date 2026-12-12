@@ -29,6 +29,7 @@ def check_environment(*, html_only: bool = False) -> dict:
         except (ImportError, OSError):
             missing.append(label)
 
+    pillow = None if "pillow" in missing else import_module("PIL").__version__
     browser_version = None
     browser_error = ""
     if "playwright" not in missing:
@@ -54,7 +55,7 @@ def check_environment(*, html_only: bool = False) -> dict:
 
     return {
         "python": sys.version.split()[0], "python_path": sys.executable,
-        "missing_packages": missing, "chromium_version": browser_version, "chromium_error": browser_error,
+        "pillow_version": pillow, "missing_packages": missing, "chromium_version": browser_version, "chromium_error": browser_error,
         "html_export": python_ok, "pptx_export": python_ok and not missing and bool(browser_version),
         "html_visual_check": python_ok and "pillow" not in missing and bool(browser_version),
         "pptx_renderer": renderer,
@@ -73,6 +74,10 @@ def main() -> int:
         print(f"Python {result['python']} · {result['python_path']}")
         print(f"离线 HTML {'可构建' if result['html_export'] else '需要 Python 3.10 或更高版本'}")
     if not args.json and not args.html_only:
+        if result["pillow_version"]:
+            print(f"Pillow {result['pillow_version']}")
+            if int(result["pillow_version"].split(".")[0]) < 13:
+                print("处理外部图片前，建议使用 Python 3.11 或更新版本并在项目环境安装 Pillow 13。")
         print(f"可编辑 PPTX {'可导出' if result['pptx_export'] else '当前环境缺少依赖'}")
         print(f"Chromium {result['chromium_version'] or '未成功启动'}")
         print(f"PPTX 渲染 {result['pptx_renderer'] or '未检测到可用的渲染和转图工具'}")

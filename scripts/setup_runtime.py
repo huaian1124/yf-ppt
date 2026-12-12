@@ -16,10 +16,15 @@ from zipfile import BadZipFile, ZipFile
 NATIVE_VERSION = "6.7.2"
 NATIVE_URL = f"https://github.com/hugohe3/ppt-master/releases/download/v{NATIVE_VERSION}/ppt-master-skill-v{NATIVE_VERSION}.zip"
 NATIVE_SHA256 = "b93c5ef3a52ae1f0d1412aa9b85aae6706b769ed3e8cf5b1682dec1cbbf2860f"
-INSPECT_PACKAGES = ("python-pptx>=1.0,<2",)
-MORPH_PACKAGES = (*INSPECT_PACKAGES, "Pillow>=10,<14", "numpy>=1.26,<3")
+# 让目标虚拟环境按自己的 Python 版本选包，兼容既有的 3.10 项目。
+INSPECT_PACKAGES = (
+    "python-pptx>=1.0,<2",
+    "Pillow>=13,<14; python_version >= '3.11'",
+    "Pillow>=10,<13; python_version < '3.11'",
+)
+MORPH_PACKAGES = (*INSPECT_PACKAGES, "numpy>=1.26,<3")
 CINEMATIC_PACKAGES = (*MORPH_PACKAGES, "scipy>=1.11,<2", "opencv-python-headless>=4.8,<5", "PyMuPDF>=1.24.4,<2")
-BUILD_PACKAGES = (*INSPECT_PACKAGES, "Pillow>=10,<14", "playwright>=1.50,<2", "XlsxWriter>=3,<4")
+BUILD_PACKAGES = (*INSPECT_PACKAGES, "playwright>=1.50,<2", "XlsxWriter>=3,<4")
 TEMPLATE_PACKAGES = ("PyYAML>=6,<7", "skia-pathops>=0.9.2,<1", "uharfbuzz>=0.50,<1")
 PACKAGES_BY_MODE = {
     "inspect": INSPECT_PACKAGES, "morph": MORPH_PACKAGES, "cinematic": CINEMATIC_PACKAGES, "build": BUILD_PACKAGES,

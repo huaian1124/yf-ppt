@@ -27,7 +27,7 @@ Codex 和 Claude Code 也支持各自的用户级目录。其他使用 Agent Ski
 
 ## 一次初始化
 
-在全新工作台选择可以运行本机终端的任务。使用 Python 3.10 或更新版本，从已安装的技能目录运行一次初始化。将路径替换为当前技能与演示项目的实际路径。
+推荐在全新工作台使用 Python 3.11 或更新版本，从已安装的技能目录运行一次初始化。将路径替换为当前技能与演示项目的实际路径。
 
 ```sh
 python -X utf8 "<技能目录>/scripts/setup_runtime.py" "<项目目录>"
@@ -45,7 +45,7 @@ python -X utf8 "<技能目录>/scripts/setup_runtime.py" "<项目目录>"
 
 ## 运行依赖
 
-- 使用 Python 3.10 或更新版本。在当前项目的 Python 虚拟环境中运行 `python -m pip install pillow python-pptx playwright`。必要时将 `python` 改成 `python3` 或虚拟环境中的 Python 路径。
+- 使用 Python 3.10 或更新版本。Python 3.11 及以上在当前项目的虚拟环境运行 `python -m pip install "Pillow>=13,<14" python-pptx playwright`。Python 3.10 可以继续运行纯标准库网页流程，旧项目初始化会沿用兼容的 Pillow 版本，处理外部图片前建议升级解释器并创建新的项目环境。必要时将 `python` 改成 `python3` 或虚拟环境中的 Python 路径。
 - HTML 转 PPTX 或视觉核验需要浏览器。优先探测已安装的 Chrome 或 Edge，也可执行 `python -m playwright install chromium`。PPTX 渲染需要 LibreOffice 和 `pdftoppm`。
 - 原模板和旧稿编辑在当前项目使用初始化命令提供的 [PPT Master 引擎](native-pptx.md)。新建稿和普通网页路线使用分享包中的本地引擎。
 - 有生图工具时可生成封面和配图。提供参考图或自行使用现有素材时也能完成制作。浏览器、Python 和生图的可用性随工作台及本机环境而异。
@@ -60,6 +60,6 @@ python "<技能目录>/scripts/doctor.py"
 
 只构建离线 HTML 时加 `--html-only`。命令还支持 `--json`，供工作台判断哪些流程可以运行。LibreOffice 或 Keynote 和 `pdftoppm` 的检测结果用于判断是否能做 PPTX 图像核验。
 
-升级时用新版 `yf-ppt` 文件夹替换原技能目录。原演示项目仍按原有目录使用。预览台遇到缺少本版导出记录的 PPTX 会显示待重新导出，原有文件仍可在项目的 `dist/` 打开。
+升级时用新版 `yf-ppt` 文件夹替换原技能目录。兼容旧导出记录，组图在首次重导时会更新编码记录。若需要覆盖没有回执或手工改过的成品，请改用新文件名或新目录。原演示项目仍按原有目录使用。预览台遇到缺少本版导出记录的 PPTX 会显示待重新导出，原有文件仍可在项目的 `dist/` 打开。
 
 [Agent Skills 规范](https://agentskills.io/specification) · [Codex 技能目录](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [Claude Code 技能目录](https://code.claude.com/docs/en/skills#choose-where-skills-load) · [DeepSeek Harness 技能目录](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md#local-discovery-priority)
