@@ -1,6 +1,6 @@
-# yf-PPT v2.7.0
+# yf-PPT v2.8.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.7.0 在 **2K 级清晰度**、**120fps 原生平滑动效**、**5 大题材原生动效家族**、**Apple 2026 HIG 视觉内核**与 **AI 自主三选一智能尾页路由（`smart_finale`）** 基础上，完成 5 项架构与验收严谨性升级：① `build.py` 输入摘要纳入整稿/页标题与 `shadow_tint`（修改标题即刻失效旧摘要），并支持 `--out-name` 自定义导出文件名预览与哈希追踪；② 统一默认首稿构建（`build.py first-draft`）与严格验收（`--strict-aesthetic`）判据，按 `rule_tiers` 分离 7 项必过阻断红线（含干瘪感谢页与严谨业务尾页错配）与审美建议；③ `verify_first_draft.py` 清晰分离 `asset_resolution`（`>=2560px` 才达 2K）、`static_precheck` 与 `playback_telemetry(unmeasured)`；④ `tests/run_all.py` 显式单列缺失依赖、未调度作业与跳过项，新增 `--release-gate` 发布前强门禁。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.8.0 针对 v2.7.0 深度复审暴露的 **12 组数据完整性、防静默篡改与验收严谨性缺陷**完成全量加固：① **数据与事务安全**：`export_images.py` 拒绝输入输出路径重合防误删源图并写出 `images.yf.json` 输入清单；`build.py` 改为全量暂存后原子事务提交并在文件被占用时全量回滚上一版，摘要覆盖动效图层图片与组图 ZIP，`.yf-latest-pptx.json` 损坏/空值优雅容错；② **零伪造零丢弃尾页**：`smart_finale` 彻底移除假任务/假负责人/假日期兜底，超额行动（>4）与答辩指标（>3）显式报错不静默截断，完整保留数字 `0`；③ **无死角验收与发布门禁**：`verify_first_draft.py` 递归检查组合内文本、统一精确 `14pt` 硬下限、按画内可见面积双维度报告动效位图源图/嵌入图分辨率、剔除页码核验且对 ≥2 页短稿拦截干瘪致谢、放行合法产品版本号（如 `v1.2.3`）；`tests/run_all.py --release-gate` 阻断零作业/零测试/缺核心组/解析失败。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.7.0 在 **2K 级清晰度**�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.7.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.8.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

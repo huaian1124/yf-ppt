@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .ooxml import (
+    _as_display_text,
     add_accordion_deck,
     add_bg_dim,
     add_capsule_wave,
@@ -45,6 +46,37 @@ def _resolve_asset(deck_dir: Path, rel: str) -> Path:
     if not path.is_file():
         raise ValueError(f"motion_layers 找不到素材文件：{rel}")
     return path
+
+
+def collect_motion_layer_asset_paths(meta: dict[str, Any], deck_dir: Path) -> list[tuple[str, Path]]:
+    """汇总所有 motion_layers 实际引用的本地图片素材路径（去重保序），供输入摘要校验。"""
+    seen: set[str] = set()
+    collected: list[tuple[str, Path]] = []
+    base = deck_dir.resolve()
+    for entry in meta.get("slides") or []:
+        for layer in entry.get("motion_layers") or []:
+            if not isinstance(layer, dict):
+                continue
+            raw_refs: list[str] = []
+            for key in ("image", "bg_image", "subject_image", "zoom_image"):
+                val = layer.get(key)
+                if isinstance(val, str) and val.strip():
+                    raw_refs.append(val.strip())
+            imgs = layer.get("images")
+            if isinstance(imgs, list):
+                for val in imgs:
+                    if isinstance(val, str) and val.strip():
+                        raw_refs.append(val.strip())
+            for rel in raw_refs:
+                resolved = (base / rel).resolve()
+                try:
+                    norm_key = resolved.relative_to(base).as_posix()
+                except ValueError:
+                    norm_key = str(resolved)
+                if norm_key not in seen:
+                    seen.add(norm_key)
+                    collected.append((norm_key, resolved))
+    return collected
 
 
 def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
@@ -521,13 +553,21 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                         if target_pol == deck_pal["polarity"]
                         else build_aesthetic_palette(deck_pal["accent"], polarity=target_pol)
                     )
+                    headline_txt = (
+                        _as_display_text(layer.get("headline"))
+                        or _as_display_text(layer.get("line2"))
+                        or _as_display_text(layer.get("line1"))
+                        or "下一步推进建议"
+                    )
+                    summary_txt = _as_display_text(layer.get("summary")) or _as_display_text(layer.get("sub"))
+                    footer_txt = _as_display_text(layer.get("footer")) or _as_display_text(layer.get("bl"))
                     created = add_decision_action_finale(
                         slide, canvas,
-                        headline=str(layer.get("headline") or layer.get("line2") or layer.get("line1") or "下一步推进建议"),
-                        summary=str(layer.get("summary") or layer.get("sub") or ""),
+                        headline=headline_txt,
+                        summary=summary_txt,
                         actions=layer.get("actions"),
-                        kicker=str(layer.get("kicker") or "NEXT STEPS · DECISION"),
-                        footer=str(layer.get("footer") or layer.get("bl") or ""),
+                        kicker=_as_display_text(layer.get("kicker")) or "NEXT STEPS · DECISION",
+                        footer=footer_txt,
                         polarity=target_pol,
                         bg_hex=str(layer.get("bg") or fin_pal["surfaces"]["surface_1"]),
                         surface_hex=str(layer.get("surface") or fin_pal["surfaces"]["surface_2"]),
@@ -543,12 +583,12 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 elif resolved_mode == "defense":
                     created = add_defense_anchor_finale(
                         slide, canvas,
-                        line1=str(layer.get("line1") or ""),
-                        line2=str(layer.get("line2") or layer.get("headline") or ""),
+                        line1=_as_display_text(layer.get("line1")),
+                        line2=_as_display_text(layer.get("line2")) or _as_display_text(layer.get("headline")),
                         anchors=layer.get("anchors"),
-                        kicker=str(layer.get("kicker") or ""),
-                        identity=str(layer.get("identity") or layer.get("bl") or ""),
-                        page_tag=str(layer.get("page_tag") or layer.get("tr") or ""),
+                        kicker=_as_display_text(layer.get("kicker")),
+                        identity=_as_display_text(layer.get("identity")) or _as_display_text(layer.get("bl")),
+                        page_tag=_as_display_text(layer.get("page_tag")) or _as_display_text(layer.get("tr")),
                         scrim_color=str(layer.get("scrim_color") or pal_dark),
                         scrim_alpha=float(layer.get("scrim_alpha", 0.56)),
                         accent_hex=str(layer.get("accent") or deck_pal["accent_scale"]["400"]),
@@ -563,14 +603,14 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
                 else:
                     created = add_visual_essay_finale(
                         slide, canvas,
-                        line1=str(layer.get("line1") or ""),
-                        line2=str(layer.get("line2") or layer.get("headline") or ""),
-                        kicker=str(layer.get("kicker") or ""),
-                        sub=str(layer.get("sub") or layer.get("summary") or ""),
-                        tl=str(layer.get("tl") or ""),
-                        tr=str(layer.get("tr") or layer.get("page_tag") or ""),
-                        bl=str(layer.get("bl") or layer.get("identity") or ""),
-                        br=str(layer.get("br") or ""),
+                        line1=_as_display_text(layer.get("line1")),
+                        line2=_as_display_text(layer.get("line2")) or _as_display_text(layer.get("headline")),
+                        kicker=_as_display_text(layer.get("kicker")),
+                        sub=_as_display_text(layer.get("sub")) or _as_display_text(layer.get("summary")),
+                        tl=_as_display_text(layer.get("tl")),
+                        tr=_as_display_text(layer.get("tr")) or _as_display_text(layer.get("page_tag")),
+                        bl=_as_display_text(layer.get("bl")) or _as_display_text(layer.get("identity")),
+                        br=_as_display_text(layer.get("br")),
                         pocket=str(layer.get("pocket", "mid_left")),
                         scrim_color=str(layer.get("scrim_color") or pal_dark),
                         scrim_alpha=float(layer.get("scrim_alpha", 0.38)),

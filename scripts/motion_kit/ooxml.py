@@ -1192,14 +1192,34 @@ def add_depth_rail(
     return [conn, dot]
 
 
+def _as_display_text(val: Any) -> str:
+    """将值转为展示文本：仅 None 视为空，保留数字 0 / 0.0 与合法短字符串，避免假值吞数字。"""
+    if val is None:
+        return ""
+    return str(val).strip()
+
+
+def _image_source_size(image_path: Path) -> tuple[int, int]:
+    with Image.open(image_path) as raw:
+        im = ImageOps.exif_transpose(raw)
+        return int(im.width), int(im.height)
+
+
+def _tag_picture_source_size(pic: Any, src_size: tuple[int, int]) -> None:
+    """将源图真实像素写入 ECMA-376 标准 cNvPr/@descr，供验收核对源图与嵌入图分辨率。"""
+    c_nv_pr = pic._element.find(f"./{{{NS_P}}}nvPicPr/{{{NS_P}}}cNvPr")
+    if c_nv_pr is not None:
+        c_nv_pr.set("descr", f"yf-src-size={src_size[0]}x{src_size[1]}")
+
+
 def _fit_cover_image_bytes(image_path: Path, target_w: int, target_h: int) -> bytes:
-    """将全幅素材无变形裁切至目标比例，保留最高 2K（2560px 宽）清晰度。"""
+    """将全幅素材无变形裁切至目标比例，保留最高 2K（2560px 宽）清晰度且不对低清源图虚抬上采样。"""
     with Image.open(image_path) as raw:
         im = ImageOps.exif_transpose(raw)
         has_alpha = im.mode in ("RGBA", "LA") or ("transparency" in im.info)
         im = im.convert("RGBA" if has_alpha else "RGB")
-        # 若原图比目标逻辑像素更大，保持 1.33x~2K 上限像素密度
-        out_w = max(target_w, min(2560, im.width))
+        # 严守源图真实上限：绝不将 1280px 等低清图强行拉大至 1920px 掩盖清晰度不足
+        out_w = max(1, min(2560, im.width))
         out_h = max(1, round(out_w * target_h / max(1, target_w)))
         fitted = ImageOps.fit(im, (out_w, out_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
         buf = BytesIO()
@@ -1252,6 +1272,7 @@ def add_stage_anchor(
         mode_l = "cover"
 
     created: list[Any] = []
+    src_size = _image_source_size(image_path)
     if mode_l == "cover":
         ckey = f"stage_cover:{image_path}:{round(bw)}x{round(bh)}"
         if cache is not None and ckey in cache:
@@ -1262,8 +1283,7 @@ def add_stage_anchor(
                 cache[ckey] = blob
         pic = slide.shapes.add_picture(BytesIO(blob), px(bx), px(by), px(bw), px(bh))
     else:
-        with Image.open(image_path) as im:
-            iw, ih = im.size
+        iw, ih = src_size
         scale = min(bw / max(1, iw), bh / max(1, ih))
         fw, fh = iw * scale, ih * scale
         fx = bx + (bw - fw) * 0.5
@@ -1271,6 +1291,7 @@ def add_stage_anchor(
         pic = slide.shapes.add_picture(str(image_path), px(fx), px(fy), px(fw), px(fh))
 
     pic.name = name
+    _tag_picture_source_size(pic, src_size)
     set_outer_shadow(pic, None)
     place_z(slide, pic, z, behind_cursor=behind_cursor)
     created.append(pic)
@@ -1413,6 +1434,7 @@ def add_parallax_frame(
     else:
         bx, by, bw, bh = 0.0, 0.0, w, h
 
+    src_size = _image_source_size(image_path)
     ckey = f"pframe_cover:{image_path}:{round(w)}x{round(h)}"
     if cache is not None and ckey in cache:
         blob = cache[ckey]
@@ -1423,6 +1445,7 @@ def add_parallax_frame(
 
     pic = slide.shapes.add_picture(BytesIO(blob), px(bx), px(by), px(bw), px(bh))
     pic.name = name
+    _tag_picture_source_size(pic, src_size)
     if st == "framed":
         if rim_color and float(rim_pt) > 0.05:
             pic.line.color.rgb = RGBColor.from_string(str(rim_color).lstrip("#"))
@@ -1469,6 +1492,7 @@ def add_parallax_pair(
     bx = (w - bw) * 0.5 + float(bg_offset[0])
     by = (h - bh) * 0.5 + float(bg_offset[1])
 
+    bg_src_size = _image_source_size(bg_image)
     bg_key = f"parallax_bg:{bg_image}:{round(bw)}x{round(bh)}"
     if cache is not None and bg_key in cache:
         bg_blob = cache[bg_key]
@@ -1479,6 +1503,7 @@ def add_parallax_pair(
 
     bg_pic = slide.shapes.add_picture(BytesIO(bg_blob), px(bx), px(by), px(bw), px(bh))
     bg_pic.name = f"{prefix}bg"
+    _tag_picture_source_size(bg_pic, bg_src_size)
     set_outer_shadow(bg_pic, None)
     place_z(slide, bg_pic, z, behind_cursor=behind_cursor)
     created: list[Any] = [bg_pic]
@@ -1698,6 +1723,10 @@ def infer_finale_mode(
     return "essay", "default_essay"
 
 
+MAX_DEFENSE_ANCHORS = 3
+MAX_DECISION_ACTIONS = 4
+
+
 def add_defense_anchor_finale(
     slide: Any,
     canvas: tuple[float, float],
@@ -1767,8 +1796,18 @@ def add_defense_anchor_finale(
         cur_y += 74.0
     beat1.append(_add_tb(f"{prefix}line2", left_x, cur_y, w * 0.64, 128, line2, 48.0, bold=True, color=text_color))
 
-    # 底部通栏 3 项硬核记忆锚条（最多 3 项，克制发丝竖线分隔，杜绝喧宾夺主）
-    items = (anchors or [])[:3]
+    # 底部通栏硬核记忆锚条（上限 3 项，超额显式报错拒绝静默丢弃；数字 0 完整保留）
+    raw_items = list(anchors) if anchors is not None else []
+    if len(raw_items) > MAX_DEFENSE_ANCHORS:
+        dropped = [
+            _as_display_text(it.get("label")) or _as_display_text(it.get("value")) or f"第{idx}项"
+            for idx, it in enumerate(raw_items[MAX_DEFENSE_ANCHORS:], start=MAX_DEFENSE_ANCHORS + 1)
+        ]
+        raise ValueError(
+            f"答辩记忆锚尾页最多承载 {MAX_DEFENSE_ANCHORS} 项指标，当前传入 {len(raw_items)} 项，"
+            f"请精简或拆页展示以免丢弃：{'、'.join(dropped)}"
+        )
+    items = raw_items
     beat2: list[Any] = []
     if items:
         bar_x, bar_y, bar_w, bar_h = left_x, h * 0.61, w * 0.87, h * 0.22
@@ -1793,8 +1832,8 @@ def add_defense_anchor_finale(
                 _set_solid_alpha(div, "FFFFFF", 0.16)
                 div.line.fill.background()
                 created.append(div)
-            val_txt = str(item.get("value") or "")
-            lbl_txt = str(item.get("label") or "")
+            val_txt = _as_display_text(item.get("value"))
+            lbl_txt = _as_display_text(item.get("label"))
             beat2.append(_add_tb(
                 f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
                 val_txt, 34.0, bold=True, color=accent_hex,
@@ -1886,10 +1925,26 @@ def add_decision_action_finale(
     if footer:
         _add_tb(f"{prefix}footer", lx, h * 0.895, w * 0.88, 44, footer, 12.0, color=muted_hex)
 
-    # 3. 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（最多 4 项）
+    # 3. 校验行动项数量与真实性：严禁捏造未提供的默认任务/负责人/日期，超额拒绝静默丢弃
+    raw_rows = list(actions) if actions is not None else []
+    if len(raw_rows) > MAX_DECISION_ACTIONS:
+        dropped = [
+            _as_display_text(it.get("action")) or f"第{idx}项"
+            for idx, it in enumerate(raw_rows[MAX_DECISION_ACTIONS:], start=MAX_DECISION_ACTIONS + 1)
+        ]
+        raise ValueError(
+            f"业务决策尾页最多承载 {MAX_DECISION_ACTIONS} 条行动项，当前传入 {len(raw_rows)} 条，"
+            f"请精简或拆页展示以免丢弃：{'、'.join(dropped)}"
+        )
+    rows = [
+        it for it in raw_rows
+        if isinstance(it, dict) and any(_as_display_text(it.get(k)) for k in ("action", "owner", "due", "tag"))
+    ]
+
+    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（空清单绝不捏造人物/角色/日期）
     px_x, px_y, px_w, px_h = w * 0.455, h * 0.155, w * 0.485, h * 0.68
     panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x), px(px_y), px(px_w), px(px_h))
-    panel.name = f"{prefix}panel"
+    panel.name = f"{prefix}panel" if rows else f"{prefix}panel-empty"
     panel.adjustments[0] = 0.045
     panel.fill.solid()
     panel.fill.fore_color.rgb = RGBColor.from_string(surface_hex.lstrip("#").upper())
@@ -1899,11 +1954,11 @@ def add_decision_action_finale(
     place_z(slide, panel, "behind", behind_cursor=behind_cursor)
     created.append(panel)
 
-    rows = (actions or [
-        {"action": "确认核心方案范围与阶段交付口径", "owner": "项目负责人", "due": "本周五", "tag": "待拍板"},
-        {"action": "完成首期资源排期与测试环境冻结", "owner": "工程团队", "due": "下周三", "tag": "执行"},
-        {"action": "组织首轮里程碑复盘与指标核验", "owner": "质量评审组", "due": "T+14天", "tag": "验收"},
-    ])[:4]
+    if not rows:
+        # 仅保留已提供的结论摘要或明确提示缺字段，不写入任何虚构负责人、角色或排期
+        fallback_txt = _as_display_text(summary) or "待补充具体行动项、负责人与时间节点。"
+        _add_tb(f"{prefix}empty-note", px_x + 48, px_y + px_h * 0.40, px_w - 96, 120, fallback_txt, 16.0, color=muted_hex)
+        return created
 
     row_h = px_h / len(rows)
     anim_targets: list[Any] = []
@@ -1918,10 +1973,10 @@ def add_decision_action_finale(
             line.line.fill.background()
             created.append(line)
 
-        act_txt = str(item.get("action") or "")
-        owner = str(item.get("owner") or "")
-        due = str(item.get("due") or "")
-        tag = str(item.get("tag") or "")
+        act_txt = _as_display_text(item.get("action"))
+        owner = _as_display_text(item.get("owner"))
+        due = _as_display_text(item.get("due"))
+        tag = _as_display_text(item.get("tag"))
 
         meta_parts = [p for p in (f"负责：{owner}" if owner else "", f"节点：{due}" if due else "") if p]
         meta_txt = "  ·  ".join(meta_parts)

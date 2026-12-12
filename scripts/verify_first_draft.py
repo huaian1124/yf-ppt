@@ -27,7 +27,14 @@ NS = {
 }
 MEDIA_TYPES = {"audio", "video", "media"}
 MEDIA_NODES = MEDIA_TYPES | {"audioFile", "videoFile", "snd"}
-TOOL_LEAK_RE = re.compile(r"(?i)\b(?:yf-?ppt|demo|placeholder|todo|v\d+\.\d+\.\d+)\b|(?:模板|工具|版本|极简)自测|自测\s*[·:：]|极简样例|待补充|占位文字")
+TOOL_LEAK_RE = re.compile(
+    r"(?i)\b(?:yf-?ppt|demo|placeholder|todo)\b|"
+    r"(?:模板|工具|版本|极简)自测|自测\s*[·:：]|极简样例|待补充|占位文字|"
+    r"\bv\d+\.\d+\.\d+\s*(?:内部)?(?:草稿|自测|测试版|样例|模板|demo)\b|"
+    r"(?:yf-?ppt|技能|模板|草稿|自测)[^\n]{0,12}\bv\d+\.\d+\.\d+\b"
+)
+STANDALONE_SEMVER_RE = re.compile(r"(?i)\bv\d+\.\d+\.\d+\b")
+SRC_SIZE_TAG_RE = re.compile(r"\byf-src-size=(\d+)x(\d+)\b")
 EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]")
 CLICHE_NAME_RE = re.compile(
     r"(?i)\b(?:sarah\s+chen|marcus\s+chen|alex\s+rivera|emily\s+zhang|elena\s+rostova|john\s+doe|jane\s+doe|acme\s+corp|techcorp|innovatex)\b|某某科技|示例有限公司"
@@ -43,7 +50,7 @@ GENERIC_THANK_YOU_RE = re.compile(
     r"thank\s*you(?:\s*(?:all|very\s*much|for\s*(?:watching|listening)))?|"
     r"thanks(?:\s*for\s*(?:watching|listening))?|q\s*&\s*a|the\s*end)[!！。.\s·—\-]*$"
 )
-PAGE_NUM_STRIP_RE = re.compile(r"(?i)\b(?:p\s*\d+|\d+\s*/\s*\d+)\b|第\s*\d+\s*页")
+PAGE_NUM_STRIP_RE = re.compile(r"(?i)(?:^|[\s·|—\-])(?:p\s*\d+|0?\d+\s*/\s*0?\d+|第\s*\d+\s*页)(?=$|[\s·|—\-])")
 STRICT_BUSINESS_RE = re.compile(
     r"(?i)立项|预算|季度复盘|月度复盘|半年度复盘|年度经营|财报|架构评审|方案评审|需求评审|经营分析|运营复盘|排期评审|"
     r"\b(?:okr|kpi|budget|q[1-4]\s*review|roadmap\s*review|launch\s*plan)\b"
@@ -51,9 +58,10 @@ STRICT_BUSINESS_RE = re.compile(
 NON_BUSINESS_EXEMPT_RE = re.compile(
     r"(?i)答辩|论文|毕设|毕业设计|职业规划|大赛|竞赛|竞聘|发布会|品牌故事|演讲|盛典|\b(?:thesis|defense|keynote|ted|manifesto)\b"
 )
+# 业务决策尾页必须命中实质行动/决策语义词，孤立日期（如 04/04 或 5月）不得单独充当行动证据
 DECISION_ACTION_SIGNAL_RE = re.compile(
-    r"(?i)下一步|行动|负责|节点|排期|拍板|决策|审批|预算|里程碑|推进|计划|落地|风险|诉求|结论|本周|下周|本月|下月|"
-    r"\b(?:next\s*steps?|action|owner|due|eta|decision|milestone|q[1-4])\b|\d+\s*[月周日天]|\d+/\d+"
+    r"(?i)下一步|行动|负责|节点|排期|拍板|决策|审批|预算|里程碑|推进|计划|落地|风险|诉求|结论|"
+    r"\b(?:next\s*steps?|action|owner|due|eta|decision|milestone)\b"
 )
 # v2.7.0 统一必过红线与审美建议分层：以下 7 项在默认首稿构建（first-draft）与 --strict-aesthetic 中强制阻断
 BLOCKING_AESTHETIC_FLAGS = frozenset({
@@ -79,6 +87,62 @@ def editable_items(shapes):
             yield from editable_items(shape.shapes)
         elif shape.has_chart or shape.has_table or (shape.has_text_frame and shape.text.strip()):
             yield shape
+
+
+def _iter_leaf_shapes_with_bounds(
+    shapes,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
+):
+    """递归遍历所有可见叶子形状，并将组合（GROUP）内子坐标精确映射到幻灯片绝对坐标系。"""
+    for shape in shapes:
+        if hidden(shape):
+            continue
+        abs_l = offset_x + float(shape.left or 0) * scale_x
+        abs_t = offset_y + float(shape.top or 0) * scale_y
+        abs_w = float(shape.width or 0) * scale_x
+        abs_h = float(shape.height or 0) * scale_y
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            xfrm = shape._element.find("p:grpSpPr/a:xfrm", NS)
+            ch_off = xfrm.find("a:chOff", NS) if xfrm is not None else None
+            ch_ext = xfrm.find("a:chExt", NS) if xfrm is not None else None
+            cx = float(ch_off.get("x", "0")) if ch_off is not None else 0.0
+            cy = float(ch_off.get("y", "0")) if ch_off is not None else 0.0
+            cw = float(ch_ext.get("cx", "0")) if ch_ext is not None else 0.0
+            ch = float(ch_ext.get("cy", "0")) if ch_ext is not None else 0.0
+            if cw > 0 and ch > 0:
+                nsx = abs_w / cw
+                nsy = abs_h / ch
+                nox = abs_l - cx * nsx
+                noy = abs_t - cy * nsy
+            else:
+                nsx, nsy, nox, noy = scale_x, scale_y, abs_l, abs_t
+            yield from _iter_leaf_shapes_with_bounds(shape.shapes, nox, noy, nsx, nsy)
+        else:
+            yield shape, abs_l, abs_t, abs_w, abs_h
+
+
+def _visible_canvas_ratio(left: float, top: float, width: float, height: float, slide_w: float, slide_h: float) -> float:
+    """计算形状与幻灯片画布实际交集的可见覆盖面积比例（过滤画外待入场对象）。"""
+    ix1 = max(0.0, left)
+    iy1 = max(0.0, top)
+    ix2 = min(slide_w, left + width)
+    iy2 = min(slide_h, top + height)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    return ((ix2 - ix1) * (iy2 - iy1)) / max(1.0, slide_w * slide_h)
+
+
+def _picture_source_width(shape, embedded_w: int) -> int:
+    c_nv_pr = shape._element.find("./p:nvPicPr/p:cNvPr", NS)
+    if c_nv_pr is not None:
+        descr = c_nv_pr.get("descr") or ""
+        m = SRC_SIZE_TAG_RE.search(descr)
+        if m:
+            return int(m.group(1))
+    return embedded_w
 
 
 def _anchor_metrics(old, new, width, height):
@@ -226,13 +290,17 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     polarity_seq: list[tuple[int, str]] = []
     small_body_pages: list[str] = []
     tool_leak_hits: list[str] = []
+    standalone_version_hits: list[str] = []
     cliche_name_hits: list[str] = []
     wall_text_pages: list[str] = []
     emoji_pages: list[str] = []
     total_emojis = 0
     low_res_fullbleed_pages: list[str] = []
     below_2k_fullbleed_pages: list[str] = []
+    raster_images_checked = 0
     fullbleed_images_checked = 0
+    min_source_w: int | None = None
+    min_embedded_w: int | None = None
     min_fullbleed_w: int | None = None
     low_contrast_native: list[str] = []
     cjk_latin_sticky_hits = 0
@@ -240,7 +308,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     floating_num_positions: dict[str, list[tuple[int, float, float]]] = {}
     blinds_pages: list[int] = []
     fan_pages: list[int] = []
-    slide_text_records: list[tuple[int, str, bool]] = []
+    slide_text_records: list[tuple[int, str, bool, bool]] = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
@@ -273,39 +341,54 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         bg_el = slide._element.find("p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr", NS)
         if bg_el is not None and bg_el.get("val"):
             slide_solid_bg = bg_el.get("val").strip().upper()
+        leaf_shapes = list(_iter_leaf_shapes_with_bounds(slide.shapes))
         has_large_bg_pic = any(
             sh.shape_type == MSO_SHAPE_TYPE.PICTURE
-            and (sh.width * sh.height) / max(1, deck.slide_width * deck.slide_height) >= 0.45
-            for sh in slide.shapes
+            and _visible_canvas_ratio(al, at, aw, ah, float(deck.slide_width), float(deck.slide_height)) >= 0.45
+            for sh, al, at, aw, ah in leaf_shapes
         )
-        for shape in slide.shapes:
+        # 1. 递归审计所有可见叶子形状（含组合 GROUP 内文本与全部可见动效位图）
+        for shape, abs_l, abs_t, abs_w, abs_h in leaf_shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                area = (shape.width * shape.height) / max(1, deck.slide_width * deck.slide_height)
-                if area < 0.015 and not shape.name.startswith("!!"):
+                vis_area = _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h, float(deck.slide_width), float(deck.slide_height))
+                if vis_area > 0.001:
+                    raster_images_checked += 1
+                if vis_area < 0.015 and vis_area > 0.0 and not shape.name.startswith("!!"):
                     small_pics += 1
-                elif 0.04 <= area <= 0.85:
+                elif 0.04 <= vis_area <= 0.85:
                     has_content_visual = True
-                if area >= 0.75 and not shape.name.startswith("!!"):
+                # 按实际画内可见覆盖面积检查全屏/大背景位图（含 !!pframe-/!!stage-/!!parallax-，仅排除程序化光斑/轮盘）
+                if vis_area >= 0.65 and not shape.name.startswith(("!!sunburst", "!!rotor-")):
                     try:
-                        img_w = int(shape.image.size[0])
-                        if img_w >= 400:
+                        emb_w = int(shape.image.size[0])
+                        src_w = _picture_source_width(shape, emb_w)
+                        eff_w = min(src_w, emb_w)
+                        if max(src_w, emb_w) >= 400:
                             fullbleed_images_checked += 1
-                            min_fullbleed_w = img_w if min_fullbleed_w is None else min(min_fullbleed_w, img_w)
-                            if img_w < 1920:
-                                low_res_fullbleed_pages.append(f"P{page}({img_w}px)")
-                            elif img_w < 2560:
-                                below_2k_fullbleed_pages.append(f"P{page}({img_w}px)")
+                            min_source_w = src_w if min_source_w is None else min(min_source_w, src_w)
+                            min_embedded_w = emb_w if min_embedded_w is None else min(min_embedded_w, emb_w)
+                            min_fullbleed_w = eff_w if min_fullbleed_w is None else min(min_fullbleed_w, eff_w)
+                            if eff_w < 1920:
+                                tag = f"P{page}(源{src_w}px/嵌{emb_w}px)" if src_w != emb_w else f"P{page}({eff_w}px)"
+                                low_res_fullbleed_pages.append(tag)
+                            elif eff_w < 2560:
+                                tag = f"P{page}(源{src_w}px/嵌{emb_w}px)" if src_w != emb_w else f"P{page}({eff_w}px)"
+                                below_2k_fullbleed_pages.append(tag)
                     except Exception:
                         pass
             if shape.has_chart or shape.has_table:
                 has_content_visual = True
-            if shape.has_text_frame and not hidden(shape):
+            if shape.has_text_frame:
                 txt_clean = shape.text.strip()
                 if txt_clean:
                     slide_texts.append(txt_clean)
                     m_leak = TOOL_LEAK_RE.search(txt_clean)
                     if m_leak:
                         tool_leak_hits.append(f"P{page}:{m_leak.group(0)}")
+                    else:
+                        m_ver = STANDALONE_SEMVER_RE.search(txt_clean)
+                        if m_ver:
+                            standalone_version_hits.append(f"P{page}:{m_ver.group(0)}")
                     m_cliche = CLICHE_NAME_RE.search(txt_clean)
                     if m_cliche:
                         cliche_name_hits.append(f"P{page}:{m_cliche.group(0)}")
@@ -316,7 +399,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     # 豁免 URL 与代码路径后统计明显中英粘连
                     if "http://" not in txt_clean and "https://" not in txt_clean and "\\" not in txt_clean:
                         cjk_latin_sticky_hits += len(CJK_LATIN_STICKY_RE.findall(txt_clean))
-                    is_footer_or_header = (shape.top >= deck.slide_height * 0.87 or shape.top <= deck.slide_height * 0.11)
+                    is_footer_or_header = (abs_t >= deck.slide_height * 0.87 or abs_t <= deck.slide_height * 0.11)
                     if not is_footer_or_header:
                         compact_len = len(re.sub(r"\s+", "", txt_clean))
                         page_body_chars += compact_len
@@ -333,10 +416,11 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                                 dec_nums_on_page.add(int(txt_clean))
                                 if shape.name.startswith("!!"):
                                     floating_num_positions.setdefault(shape.name, []).append(
-                                        (page, (shape.left + shape.width / 2) / max(1, deck.slide_width),
-                                         (shape.top + shape.height / 2) / max(1, deck.slide_height))
+                                        (page, (abs_l + abs_w / 2) / max(1, deck.slide_width),
+                                         (abs_t + abs_h / 2) / max(1, deck.slide_height))
                                     )
-                            if (not is_footer_or_header) and len(txt_clean) >= 8 and pt_val < 13.5:
+                            # 统一硬下限 14pt（留 0.05pt 浮点容差，12pt 与 13.5pt 均严格拦截）
+                            if (not is_footer_or_header) and len(txt_clean) >= 8 and pt_val < 13.95:
                                 body_pts.append(pt_val)
                             # Apple HIG 静态 WCAG 实测：仅检查实色填充容器内文字或无大照片纯色底幻灯片上的显式文字
                             sh_fill_el = shape._element.find("./p:spPr/a:solidFill/a:srgbClr", NS)
@@ -345,7 +429,6 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                             if sh_fill_el is not None and sh_fill_el.get("val") and sh_fill_alpha is None:
                                 eff_bg = sh_fill_el.get("val").strip().upper()
                             elif slide_solid_bg and not has_large_bg_pic and sh_fill_el is None:
-                                # 确保当前文本框未叠在其他实色卡片形状上，才直接按幻灯片纯底校验
                                 eff_bg = slide_solid_bg
                             r_clr_el = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr", NS)
                             r_clr_alpha = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr/a:alpha", NS)
@@ -355,12 +438,14 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                                 ratio = wcag_contrast(fg_hex, eff_bg)
                                 if ratio < floor and not (sh_fill_el is None and any(
                                     other is not shape and other.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE
-                                    and other.left <= shape.left + shape.width * 0.5 <= other.left + other.width
-                                    and other.top <= shape.top + shape.height * 0.5 <= other.top + other.height
+                                    and ol <= abs_l + abs_w * 0.5 <= ol + ow
+                                    and ot <= abs_t + abs_h * 0.5 <= ot + oh
                                     and other._element.find("./p:spPr/a:solidFill/a:srgbClr", NS) is not None
-                                    for other in slide.shapes
+                                    for other, ol, ot, ow, oh in leaf_shapes
                                 )):
                                     low_contrast_native.append(f"P{page}({ratio:.2f}:1<{floor:.1f}:1)")
+        # 2. 顶层 Morph 锚点与 useBgFill 溢出核验
+        for shape in slide.shapes:
             if shape._element.get("useBgFill") == "1":
                 # 原生折扇 pie (!!fan_) 故意以画布角为满圆圆心，仅扇面落画内，旋转时背景锁死无裁切穿帮
                 if not shape.name.startswith(("!!fan_", "!!wheel-")):
@@ -397,7 +482,9 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             wall_text_pages.append(f"P{page}({page_body_chars}字)")
         # 装饰大数字与「第一步/第X章」双编号冲突检查
         joined_txt = " ".join(slide_texts)
-        slide_text_records.append((page, joined_txt, any(k.startswith("!!decision-") for k in current)))
+        has_decision_actions = any(k.startswith("!!decision-act-") for k in current)
+        has_decision_empty = any(k.startswith("!!decision-panel-empty") for k in current)
+        slide_text_records.append((page, joined_txt, has_decision_actions, has_decision_empty))
         if dec_nums_on_page:
             for m_step in CN_STEP_RE.finditer(joined_txt):
                 raw_s = m_step.group(1)
@@ -510,6 +597,11 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         anti_ai_flags.add("tool-or-demo-leak")
         msg = f"检测到工具名/版本号/DEMO 占位痕迹（{', '.join(tool_leak_hits[:6])}），正式交付前须清除。"
         (errors if strict_aesthetic else warnings).append(msg)
+    if standalone_version_hits:
+        anti_ai_flags.add("standalone-version-tag")
+        warnings.append(
+            f"检测到孤立版本号（{', '.join(standalone_version_hits[:6])}）；如为合法产品/固件版本号可忽略，若属工具草稿号请清除。"
+        )
     if small_body_pages:
         anti_ai_flags.add("small-body-font")
         msg = f"正文出现低于 14pt 投影可读下限的文本（{', '.join(small_body_pages[:6])}）；1920×1080 下 1px=0.5pt，HTML 正文须 >=28px。"
@@ -578,10 +670,10 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         warnings.append(
             f"折扇原语 folding_fan 在全稿跨 {len(fan_pages)} 页高频出现（P{', P'.join(map(str, fan_pages[:6]))}），易显单调套路，建议按题材改用 depth_rail / accordion_deck / stage_anchor / parallax_frame。"
         )
-    # --- v2.6.0/v2.7.0 尾页场景路由与防呆必过红线（默认首稿与 strict_aesthetic 强制阻断） ---
-    if total_visible >= 4 and slide_text_records:
-        last_page, last_txt, last_has_decision_prim = slide_text_records[-1]
-        stripped_last = PAGE_NUM_STRIP_RE.sub("", last_txt).strip()
+    # --- v2.6.0/v2.8.0 尾页场景路由与防呆必过红线（统一剔除页码；通用致谢 >=2 页均生效，业务核验不再被空决策面板绕过） ---
+    if total_visible >= 2 and slide_text_records:
+        last_page, last_txt, last_has_decision_actions, last_has_decision_empty = slide_text_records[-1]
+        stripped_last = PAGE_NUM_STRIP_RE.sub(" ", last_txt).strip()
         compact_last = re.sub(r"\s+", "", stripped_last)
         if stripped_last and len(compact_last) <= 14 and GENERIC_THANK_YOU_RE.fullmatch(stripped_last):
             anti_ai_flags.add("generic-thank-you-finale")
@@ -590,23 +682,31 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                 "（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。"
             )
             (errors if strict_aesthetic else warnings).append(msg)
-        opening_ctx = " ".join(txt for _, txt, _ in slide_text_records[:3])
-        if (
-            STRICT_BUSINESS_RE.search(opening_ctx)
-            and not NON_BUSINESS_EXEMPT_RE.search(opening_ctx)
-            and not last_has_decision_prim
-            and not DECISION_ACTION_SIGNAL_RE.search(last_txt)
-        ):
+        if last_has_decision_empty:
             anti_ai_flags.add("finale-scene-mismatch")
             msg = (
-                f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（负责人/节点），"
-                "疑似误套抒情或空泛尾页；请改用 smart_finale(mode='decision')。"
+                f"末页（P{last_page}）启用了决策尾页版式但未提供有效行动项（actions 为空），"
+                "请补充真实行动条目、负责人与时间节点。"
             )
             (errors if strict_aesthetic else warnings).append(msg)
+        elif total_visible >= 4:
+            opening_ctx = " ".join(txt for _, txt, _, _ in slide_text_records[:3])
+            if (
+                STRICT_BUSINESS_RE.search(opening_ctx)
+                and not NON_BUSINESS_EXEMPT_RE.search(opening_ctx)
+                and not last_has_decision_actions
+                and not DECISION_ACTION_SIGNAL_RE.search(stripped_last)
+            ):
+                anti_ai_flags.add("finale-scene-mismatch")
+                msg = (
+                    f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（负责人/节点），"
+                    "疑似误套抒情或空泛尾页；请改用 smart_finale(mode='decision') 并填入真实行动项。"
+                )
+                (errors if strict_aesthetic else warnings).append(msg)
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     if min_fullbleed_w is None:
-        res_tier = "vector-only"
+        res_tier = "vector-only" if raster_images_checked == 0 else "partial-raster"
         meets_1080p = True
         meets_2k: bool | None = None
     elif min_fullbleed_w >= 2560:
@@ -637,7 +737,10 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         "anti_ai_flags": sorted(anti_ai_flags),
         "media_files": media_files,
         "asset_resolution": {
+            "raster_images_checked": raster_images_checked,
             "fullbleed_images_checked": fullbleed_images_checked,
+            "min_source_width_px": min_source_w,
+            "min_embedded_width_px": min_embedded_w,
             "min_fullbleed_width_px": min_fullbleed_w,
             "meets_1080p": meets_1080p,
             "meets_2k": meets_2k,

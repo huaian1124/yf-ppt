@@ -33,6 +33,17 @@ SPLIT_METHOD_TARGETS: dict[str, list[tuple[str, str]]] = {
 }
 RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+([\d.]+)s")
 SKIP_RE = re.compile(r"skipped=(\d+)")
+# 发布前门禁必需存在并实际执行的核心测试组，防止空目录或漏打包测试集时返回 PASS
+REQUIRED_TEST_GROUPS: tuple[str, ...] = (
+    "test_build",
+    "test_first_draft",
+    "test_v230_anti_ai_guardrails",
+    "test_v260_smart_finale",
+    "test_v270_release_integrity",
+    "test_v280_review_fixes",
+    "test_verify_summary",
+    "dsh_plugin.test.mjs",
+)
 
 
 def _probe_modules(py_exe: str, mods: tuple[str, ...]) -> set[str]:
@@ -82,9 +93,11 @@ def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
     ran = 0
     skipped = 0
+    parsed_count = False
     m = RAN_RE.search(combined)
     if m:
         ran = int(m.group(1))
+        parsed_count = True
     ms = SKIP_RE.search(combined)
     if ms:
         skipped = int(ms.group(1))
@@ -92,12 +105,14 @@ def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
         m_pass = re.search(r"pass\s+(\d+)", combined)
         if m_pass:
             ran = int(m_pass.group(1))
+            parsed_count = True
     return {
         "label": label,
         "ok": proc.returncode == 0,
         "returncode": proc.returncode,
         "seconds": round(dt, 2),
         "ran": ran,
+        "parsed_count": parsed_count,
         "skipped": skipped,
         "output": combined.strip() if proc.returncode != 0 else "",
     }
@@ -194,9 +209,31 @@ def main(argv: list[str] | None = None) -> int:
     results.sort(key=lambda r: -r["seconds"])
     failed = [r for r in results if not r["ok"]]
     skipped_jobs = [{"label": r["label"], "skipped": r["skipped"]} for r in results if r["skipped"] > 0]
+    total_tests = sum(r["ran"] for r in results)
     total_skipped = sum(r["skipped"] for r in results)
+    executed_labels = {r["label"] for r in results}
+    unparsed_jobs = [r["label"] for r in results if (not r.get("parsed_count")) or r["ran"] <= 0]
+
+    missing_required_groups: list[str] = []
+    for req in REQUIRED_TEST_GROUPS:
+        if req == "test_build":
+            has_req = ("test_build" in executed_labels) or (
+                "test_build.BuildTests" in executed_labels and "test_build.BuildBrowserTests" in executed_labels
+            )
+        else:
+            has_req = req in executed_labels
+        if not has_req:
+            missing_required_groups.append(req)
 
     gate_violations: list[str] = []
+    if len(results) == 0:
+        gate_violations.append("未调度任何测试作业（jobs=0）")
+    if total_tests == 0:
+        gate_violations.append("实际执行测试总数为 0（total_tests=0）")
+    if missing_required_groups:
+        gate_violations.append("缺少必需测试组: " + ", ".join(missing_required_groups))
+    if unparsed_jobs:
+        gate_violations.append("测试计数解析失败或执行 0 用例: " + ", ".join(unparsed_jobs))
     if missing_dependencies:
         gate_violations.append("缺失必需依赖: " + ", ".join(missing_dependencies))
     if omitted_jobs:
@@ -216,10 +253,12 @@ def main(argv: list[str] | None = None) -> int:
         "wall_seconds": wall,
         "workers": max_workers,
         "jobs": len(results),
-        "total_tests": sum(r["ran"] for r in results),
+        "total_tests": total_tests,
         "total_skipped": total_skipped,
         "playwright_routed": pw_py is not None,
         "missing_dependencies": missing_dependencies,
+        "missing_required_groups": missing_required_groups,
+        "unparsed_jobs": unparsed_jobs,
         "omitted_jobs": omitted_jobs,
         "skipped_jobs": skipped_jobs,
         "slowest": [{"label": r["label"], "s": r["seconds"], "ran": r["ran"]} for r in results[:8]],
