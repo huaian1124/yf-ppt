@@ -1,4 +1,4 @@
-# 可编辑原生首稿（v2.9.0 单页速查）
+# 可编辑原生首稿（v2.10.0 单页速查）
 
 标准：**`1920×1080` 逻辑画布 × 2K 级清晰度（矢量无限分辨率 + 2×DPR 切片 + 1.5× 圆镜 + 2K 底图）、120fps 流畅、可编辑字表图、无硬盒有机动效、去 AI 味策展审美**。读本页直接开工。
 
@@ -64,4 +64,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/th
 ## 4. 图表、表格与闭环验收
 
 - **原生图表**：外框与图题放 HTML，绘图区写 `data-yf-native-chart="<id>"`；`yf-deck.json` 填 `charts`（`column|bar|line`, `box`, `categories`, `series`, `number_format`, `line_width_pt`, `marker_size`, `point_colors`；字体/主色/网格线默认自动继承 OKLCH 主题令牌）。`<table>`/`<ul>` 自动保留粗体、徽标色与圆点 `•`。
-- **验收与终审二问**：产 `dist/deck.pptx`（`--out-name` 自由命名；成品、`.pptx.yf.json`/`.zip.yf.json` 双后缀回执、`web/.yf-preview.html` 与 `review.html` 同事务提交并在二次故障时保留备份；三端共用 `slides[].reference` 有序图单；`--html-only` 保持 `python -S` 纯标准库可用）/`deck.html`/`review.html`；`build.py first-draft` 与 `verify_first_draft.py --compact --strict-aesthetic` 统一解析顶层、组合与继承字号（含短正文均 `>=14pt`）、阻断 7 项必过红线（保留合法产品版本号如 `v1.2.3`），并按画幅有效裁切宽双维度报告全部可见位图分辨率（取消 400px 豁免）、`static_precheck` 与 `playback_telemetry(unmeasured)`；另跑 `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**
+- **验收与终审二问**：产 `dist/deck.pptx`（`--out-name` 自由命名；导出与独立 `preview` 均原子事务提交并在二次故障保留备份、重复导出不误刷 `htmlShot`；组图按数字页号统一 `s1`/`s01`、缺页/歧义/同名手工图写入前中止保护原件、自选 `--inputs` 换画幅重算摘要；`--html-only` 在 `python -S` 纯标准库下保持 `ink-studio`/`apple-keynote` 主题全保真）/`deck.html`/`review.html`；`build.py first-draft` 与 `verify_first_draft.py --compact --strict-aesthetic` 统一检查顶层、组合、**原生表格单元格**与继承字号（含短正文均 `>=14pt`）、前缀无关逐行核验显式尾页、阻断 7 项必过红线，并计入 PowerPoint 内部裁切与画外放大比例双维度报告全屏位图真实有效宽、`static_precheck` 与 `playback_telemetry(unmeasured)`；另跑 `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**

@@ -1192,11 +1192,39 @@ def add_depth_rail(
     return [conn, dot]
 
 
-def _as_display_text(val: Any) -> str:
-    """将值转为展示文本：仅 None 视为空，保留数字 0 / 0.0 与合法短字符串，避免假值吞数字。"""
+def _as_display_text(val: Any, *, field_name: str = "") -> str:
+    """将标量值转为展示文本：仅 None 视为空，保留数字 0 / 0.0，严禁将 list/dict/bool 等容器误转成字面量字符串。"""
     if val is None:
         return ""
+    if isinstance(val, (bool, list, dict, set, tuple)):
+        who = f"字段 {field_name} " if field_name else ""
+        raise ValueError(f"{who}类型无效（期望文本或数值，实得 {type(val).__name__}：{val!r}）")
     return str(val).strip()
+
+
+def _require_text_str(val: Any, desc: str) -> str:
+    """要求严格为非空字符串（用于 action/label 等文本必填项，拒绝空列表/字典/布尔/纯空串）。"""
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError(f"{desc}必须为非空文本（实得 {type(val).__name__}：{val!r}）")
+    return val.strip()
+
+
+def _require_metric_value(val: Any, desc: str) -> str:
+    """要求为非空文本或非 bool 数值（保留 0 / 0.0，拒绝空列表/字典/布尔/None）。"""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{desc}必须为非空文本或数值（实得 {type(val).__name__}：{val!r}）")
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    raise ValueError(f"{desc}必须为非空文本或数值（实得 {type(val).__name__}：{val!r}）")
+
+
+def _tag_shape_descr(shape: Any, descr: str) -> None:
+    """为原生形状写入前缀无关的 ECMA-376 cNvPr/@descr 语义标签，防止自定义 prefix 绕过内容核验。"""
+    c_nv_pr = shape._element.find(f"./{{{NS_P}}}nvSpPr/{{{NS_P}}}cNvPr")
+    if c_nv_pr is not None:
+        c_nv_pr.set("descr", descr)
 
 
 def _image_source_size(image_path: Path) -> tuple[int, int]:
@@ -1836,16 +1864,14 @@ def add_defense_anchor_finale(
     for idx, it in enumerate(raw_items, start=1):
         if not isinstance(it, dict):
             raise ValueError(f"答辩记忆锚第 {idx} 项格式无效（期望对象，实得 {type(it).__name__}：{it!r}）")
-        val_txt = _as_display_text(it.get("value"))
-        lbl_txt = _as_display_text(it.get("label"))
-        missing = [k for k, v in (("value", val_txt), ("label", lbl_txt)) if not v]
-        if missing:
-            raise ValueError(f"答辩记忆锚第 {idx} 项缺少必填字段：{'、'.join(missing)}")
+        val_txt = _require_metric_value(it.get("value"), f"答辩记忆锚第 {idx} 项 value")
+        lbl_txt = _require_text_str(it.get("label"), f"答辩记忆锚第 {idx} 项 label")
         items.append((val_txt, lbl_txt))
     beat2: list[Any] = []
     if not items:
         empty_mark = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px(left_x), px(h * 0.61), px(w * 0.87), px(h * 0.22))
         empty_mark.name = f"{prefix}anchors-empty"
+        _tag_shape_descr(empty_mark, "yf-finale=defense;role=anchors-empty")
         _set_solid_alpha(empty_mark, scrim_color, 0.50)
         empty_mark.line.fill.background()
         place_z(slide, empty_mark, "behind", behind_cursor=behind_cursor)
@@ -1854,6 +1880,7 @@ def add_defense_anchor_finale(
         bar_x, bar_y, bar_w, bar_h = left_x, h * 0.61, w * 0.87, h * 0.22
         panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(bar_x), px(bar_y), px(bar_w), px(bar_h))
         panel.name = f"{prefix}anchor-bar"
+        _tag_shape_descr(panel, "yf-finale=defense;role=anchor-bar")
         panel.adjustments[0] = 0.08
         _set_solid_alpha(panel, scrim_color, 0.82)
         panel.line.color.rgb = RGBColor.from_string("4A443D")
@@ -1873,14 +1900,18 @@ def add_defense_anchor_finale(
                 _set_solid_alpha(div, "FFFFFF", 0.16)
                 div.line.fill.background()
                 created.append(div)
-            beat2.append(_add_tb(
+            tb_v = _add_tb(
                 f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
                 val_txt, 34.0, bold=True, color=accent_hex,
-            ))
-            beat2.append(_add_tb(
+            )
+            _tag_shape_descr(tb_v, f"yf-finale=defense;role=val;idx={idx}")
+            beat2.append(tb_v)
+            tb_l = _add_tb(
                 f"{prefix}lbl-{idx}", cx + 36, bar_y + 122, col_w - 64, 74,
                 lbl_txt, 14.5, bold=False, color=text_color,
-            ))
+            )
+            _tag_shape_descr(tb_l, f"yf-finale=defense;role=lbl;idx={idx}")
+            beat2.append(tb_l)
 
     if identity:
         beat2.append(_add_tb(f"{prefix}id", left_x, h * 0.895, w * 0.66, 48, identity, 12.5, color=muted_color))
@@ -1980,18 +2011,21 @@ def add_decision_action_finale(
             f"业务决策尾页最多承载 {MAX_DECISION_ACTIONS} 条行动项，当前传入 {len(raw_rows)} 条，"
             f"请精简或拆页展示以免丢弃：{'、'.join(dropped)}"
         )
-    rows: list[dict[str, Any]] = []
+    rows: list[tuple[str, str, str, str]] = []
     for idx, it in enumerate(raw_rows, start=1):
         if not isinstance(it, dict):
             raise ValueError(f"业务决策尾页第 {idx} 条行动项格式无效（期望对象，实得 {type(it).__name__}：{it!r}）")
-        if not _as_display_text(it.get("action")):
-            raise ValueError(f"业务决策尾页第 {idx} 条行动项缺少必填字段：action（具体动作）")
-        rows.append(it)
+        act_txt = _require_text_str(it.get("action"), f"业务决策尾页第 {idx} 条行动项 action")
+        owner_txt = _as_display_text(it.get("owner"), field_name=f"第 {idx} 条 owner")
+        due_txt = _as_display_text(it.get("due"), field_name=f"第 {idx} 条 due")
+        tag_txt = _as_display_text(it.get("tag"), field_name=f"第 {idx} 条 tag")
+        rows.append((act_txt, owner_txt, due_txt, tag_txt))
 
-    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（空清单不重复摘要、不捏造人物/角色/日期）
+    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（写入前缀无关语义标记，空清单不重复摘要）
     px_x, px_y, px_w, px_h = w * 0.455, h * 0.155, w * 0.485, h * 0.68
     panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x), px(px_y), px(px_w), px(px_h))
     panel.name = f"{prefix}panel" if rows else f"{prefix}panel-empty"
+    _tag_shape_descr(panel, "yf-finale=decision;role=panel" if rows else "yf-finale=decision;role=panel-empty")
     panel.adjustments[0] = 0.045
     panel.fill.solid()
     panel.fill.fore_color.rgb = RGBColor.from_string(surface_hex.lstrip("#").upper())
@@ -2002,15 +2036,16 @@ def add_decision_action_finale(
     created.append(panel)
 
     if not rows:
-        _add_tb(
+        tb_empty = _add_tb(
             f"{prefix}empty-note", px_x + 48, px_y + px_h * 0.40, px_w - 96, 120,
             "未提供有效行动项（需 1–4 条含具体动作的行动条目）。", 16.0, color=muted_hex,
         )
+        _tag_shape_descr(tb_empty, "yf-finale=decision;role=empty-note")
         return created
 
     row_h = px_h / len(rows)
     anim_targets: list[Any] = []
-    for idx, item in enumerate(rows):
+    for idx, (act_txt, owner, due, tag) in enumerate(rows):
         ry = px_y + idx * row_h
         if idx > 0:
             line = slide.shapes.add_shape(
@@ -2021,25 +2056,23 @@ def add_decision_action_finale(
             line.line.fill.background()
             created.append(line)
 
-        act_txt = _as_display_text(item.get("action"))
-        owner = _as_display_text(item.get("owner"))
-        due = _as_display_text(item.get("due"))
-        tag = _as_display_text(item.get("tag"))
-
         meta_parts = [p for p in (f"负责：{owner}" if owner else "", f"节点：{due}" if due else "") if p]
         meta_txt = "  ·  ".join(meta_parts)
 
         text_w = px_w - (236 if tag else 84)
         sh_act = _add_tb(f"{prefix}act-{idx}", px_x + 40, ry + row_h * 0.22, text_w, 72, act_txt, 17.5, bold=True, color=ink_hex)
+        _tag_shape_descr(sh_act, f"yf-finale=decision;role=act;idx={idx}")
         anim_targets.append(sh_act)
         if meta_txt:
             sh_meta = _add_tb(f"{prefix}meta-{idx}", px_x + 40, ry + row_h * 0.58, text_w, 46, meta_txt, 14.0, color=muted_hex)
+            _tag_shape_descr(sh_meta, f"yf-finale=decision;role=meta;idx={idx}")
             anim_targets.append(sh_meta)
         if tag:
             pill = slide.shapes.add_shape(
                 MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x + px_w - 178), px(ry + row_h * 0.30), px(138), px(52)
             )
             pill.name = f"{prefix}tag-{idx}"
+            _tag_shape_descr(pill, f"yf-finale=decision;role=tag;idx={idx}")
             pill.adjustments[0] = 0.25
             # 仅首条最高优状态使用主色高亮，其余保持冷静中性灰（遵循 Apple HIG 克制用色原则）
             is_hi = idx == 0

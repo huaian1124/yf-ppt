@@ -36,6 +36,8 @@ TOOL_LEAK_RE = re.compile(
 STANDALONE_SEMVER_RE = re.compile(r"(?i)\bv\d+\.\d+\.\d+\b")
 SRC_SIZE_TAG_RE = re.compile(r"\byf-src-size=(\d+)x(\d+)\b")
 EFF_SIZE_TAG_RE = re.compile(r"\byf-eff-size=(\d+)x(\d+)\b")
+FINALE_DESCR_RE = re.compile(r"\byf-finale=(decision|defense);role=([a-z-]+)(?:;idx=(\d+))?")
+EMPTY_ACTION_PLACEHOLDER_RE = re.compile(r"未提供有效行动项|待补充具体行动项")
 EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]")
 CLICHE_NAME_RE = re.compile(
     r"(?i)\b(?:sarah\s+chen|marcus\s+chen|alex\s+rivera|emily\s+zhang|elena\s+rostova|john\s+doe|jane\s+doe|acme\s+corp|techcorp|innovatex)\b|某某科技|示例有限公司"
@@ -136,23 +138,49 @@ def _visible_canvas_ratio(left: float, top: float, width: float, height: float, 
     return ((ix2 - ix1) * (iy2 - iy1)) / max(1.0, slide_w * slide_h)
 
 
-def _picture_effective_source_width(shape, embedded_w: int, embedded_h: int, target_aspect: float) -> int:
-    """解析全屏图片在目标画幅下的真实有效源图宽度（防止超宽图 cover 裁切虚抬）。"""
+def _picture_raw_source_size(shape, embedded_w: int, embedded_h: int) -> tuple[int, int]:
+    """解析图片源尺寸（优先读取 yf-eff-size / yf-src-size，否则回退内嵌像素尺寸）。"""
     c_nv_pr = shape._element.find("./p:nvPicPr/p:cNvPr", NS)
     if c_nv_pr is not None:
         descr = c_nv_pr.get("descr") or ""
         m_eff = EFF_SIZE_TAG_RE.search(descr)
         if m_eff:
-            return int(m_eff.group(1))
+            return int(m_eff.group(1)), int(m_eff.group(2))
         m_src = SRC_SIZE_TAG_RE.search(descr)
         if m_src:
-            sw, sh = int(m_src.group(1)), int(m_src.group(2))
-            return max(1, min(sw, int(round(sh * target_aspect))))
-    return max(1, min(embedded_w, int(round(embedded_h * target_aspect))))
+            return int(m_src.group(1)), int(m_src.group(2))
+    return embedded_w, embedded_h
 
 
-def _effective_run_font_pt(run, para, shape, slide) -> float | None:
-    """解析文字段实际生效字号：run -> paragraph defRPr -> textFrame lstStyle -> master bodyStyle。"""
+def _shape_finale_meta(shape) -> tuple[str, str, str | None] | None:
+    """提取前缀无关的尾页语义角色（优先读 ECMA-376 cNvPr/@descr，兼容旧版默认 !!decision-/!!defense- 前缀）。"""
+    c_nv_pr = shape._element.find("./p:nvSpPr/p:cNvPr", NS)
+    if c_nv_pr is not None:
+        m = FINALE_DESCR_RE.search(c_nv_pr.get("descr") or "")
+        if m:
+            return m.group(1), m.group(2), m.group(3)
+    name = shape.name or ""
+    if name.startswith("!!decision-"):
+        rest = name[len("!!decision-"):]
+        if rest == "panel-empty":
+            return "decision", "panel-empty", None
+        for role in ("act", "meta", "tag"):
+            if rest.startswith(f"{role}-"):
+                return "decision", role, rest[len(role) + 1:]
+        return "decision", rest, None
+    if name.startswith("!!defense-"):
+        rest = name[len("!!defense-"):]
+        if rest == "anchors-empty":
+            return "defense", "anchors-empty", None
+        for role in ("val", "lbl"):
+            if rest.startswith(f"{role}-"):
+                return "defense", role, rest[len(role) + 1:]
+        return "defense", rest, None
+    return None
+
+
+def _effective_run_font_pt(run, para, container, slide) -> float | None:
+    """解析文字段实际生效字号（兼容普通文本框与表格单元格）：run -> paragraph defRPr -> textFrame lstStyle -> master bodyStyle。"""
     if run.font.size is not None:
         return round(run.font.size.pt, 1)
     if para.font.size is not None:
@@ -167,7 +195,8 @@ def _effective_run_font_pt(run, para, shape, slide) -> float | None:
                 pass
     lvl = max(0, min(8, int(getattr(para, "level", 0) or 0)))
     lvl_tag = f"a:lvl{lvl + 1}pPr"
-    tx_body = getattr(shape.text_frame, "_txBody", None)
+    tf = getattr(container, "text_frame", None)
+    tx_body = getattr(tf, "_txBody", None) if tf is not None else None
     if tx_body is not None:
         el = tx_body.find(f"a:lstStyle/{lvl_tag}/a:defRPr", NS)
         if el is not None and el.get("sz"):
@@ -387,8 +416,42 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             and _visible_canvas_ratio(al, at, aw, ah, float(deck.slide_width), float(deck.slide_height)) >= 0.45
             for sh, al, at, aw, ah in leaf_shapes
         )
-        # 1. 递归审计所有可见叶子形状（含组合 GROUP 内文本与全部可见动效位图）
+        table_small_hits: list[str] = []
+        dec_acts: dict[str, str] = {}
+        dec_metas: dict[str, str] = {}
+        dec_tags: dict[str, str] = {}
+        has_decision_prim = False
+        has_decision_empty = False
+        def_vals: dict[str, str] = {}
+        def_lbls: dict[str, str] = {}
+        has_defense_prim = False
+        has_defense_empty = False
+
+        # 1. 递归审计所有可见叶子形状（含组合 GROUP 内文本、原生表格单元格与全部可见动效位图）
         for shape, abs_l, abs_t, abs_w, abs_h in leaf_shapes:
+            fmeta = _shape_finale_meta(shape)
+            if fmeta is not None:
+                fkind, frole, fidx = fmeta
+                sh_txt = shape.text.strip() if shape.has_text_frame else ""
+                if fkind == "decision":
+                    has_decision_prim = True
+                    if frole == "panel-empty":
+                        has_decision_empty = True
+                    elif frole == "act" and fidx is not None:
+                        dec_acts[fidx] = sh_txt
+                    elif frole == "meta" and fidx is not None:
+                        dec_metas[fidx] = sh_txt
+                    elif frole == "tag" and fidx is not None:
+                        dec_tags[fidx] = sh_txt
+                elif fkind == "defense":
+                    has_defense_prim = True
+                    if frole == "anchors-empty":
+                        has_defense_empty = True
+                    elif frole == "val" and fidx is not None:
+                        def_vals[fidx] = sh_txt
+                    elif frole == "lbl" and fidx is not None:
+                        def_lbls[fidx] = sh_txt
+
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 vis_area = _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h, float(deck.slide_width), float(deck.slide_height))
                 if vis_area > 0.001:
@@ -397,14 +460,33 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     small_pics += 1
                 elif 0.04 <= vis_area <= 0.85:
                     has_content_visual = True
-                # 按实际画内可见覆盖面积检查全屏/大背景位图（取消 <400px 豁免，全面涵盖极小图与超宽裁切图）
+                # 按画内可见覆盖面积检查全屏位图，并将 PowerPoint 内部四边裁切与画外放大比例折算为真实可见像素
                 if vis_area >= 0.65 and not shape.name.startswith(("!!sunburst", "!!rotor-")):
                     try:
                         emb_w, emb_h = int(shape.image.size[0]), int(shape.image.size[1])
+                        raw_src_w, raw_src_h = _picture_raw_source_size(shape, emb_w, emb_h)
                         target_aspect = float(deck.slide_width) / max(1.0, float(deck.slide_height))
-                        src_w = _picture_effective_source_width(shape, emb_w, emb_h, target_aspect)
-                        eff_emb_w = max(1, min(emb_w, int(round(emb_h * target_aspect))))
+                        cl = max(0.0, float(getattr(shape, "crop_left", 0.0) or 0.0))
+                        cr = max(0.0, float(getattr(shape, "crop_right", 0.0) or 0.0))
+                        ct = max(0.0, float(getattr(shape, "crop_top", 0.0) or 0.0))
+                        cb = max(0.0, float(getattr(shape, "crop_bottom", 0.0) or 0.0))
+                        keep_w_crop = max(0.01, 1.0 - cl - cr)
+                        keep_h_crop = max(0.01, 1.0 - ct - cb)
+                        ix1 = max(0.0, abs_l)
+                        ix2 = min(float(deck.slide_width), abs_l + abs_w)
+                        iy1 = max(0.0, abs_t)
+                        iy2 = min(float(deck.slide_height), abs_t + abs_h)
+                        keep_w_canvas = max(0.01, (ix2 - ix1) / max(1.0, abs_w))
+                        keep_h_canvas = max(0.01, (iy2 - iy1) / max(1.0, abs_h))
+
+                        vis_src_w = max(1, int(round(raw_src_w * keep_w_crop * keep_w_canvas)))
+                        vis_src_h = max(1, int(round(raw_src_h * keep_h_crop * keep_h_canvas)))
+                        vis_emb_w = max(1, int(round(emb_w * keep_w_crop * keep_w_canvas)))
+                        vis_emb_h = max(1, int(round(emb_h * keep_h_crop * keep_h_canvas)))
+                        src_w = max(1, min(vis_src_w, int(round(vis_src_h * target_aspect))))
+                        eff_emb_w = max(1, min(vis_emb_w, int(round(vis_emb_h * target_aspect))))
                         eff_w = min(src_w, eff_emb_w)
+
                         fullbleed_images_checked += 1
                         min_source_w = src_w if min_source_w is None else min(min_source_w, src_w)
                         min_embedded_w = eff_emb_w if min_embedded_w is None else min(min_embedded_w, eff_emb_w)
@@ -419,6 +501,45 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                         pass
             if shape.has_chart or shape.has_table:
                 has_content_visual = True
+            if shape.has_table:
+                seen_tcs: set[int] = set()
+                for r_idx, row in enumerate(shape.table.rows, start=1):
+                    for c_idx, cell in enumerate(row.cells, start=1):
+                        tc_id = id(cell._tc)
+                        if tc_id in seen_tcs:
+                            continue
+                        seen_tcs.add(tc_id)
+                        cell_txt = cell.text.strip()
+                        if not cell_txt:
+                            continue
+                        slide_texts.append(cell_txt)
+                        m_leak = TOOL_LEAK_RE.search(cell_txt)
+                        if m_leak:
+                            tool_leak_hits.append(f"P{page}表R{r_idx}C{c_idx}:{m_leak.group(0)}")
+                        else:
+                            m_ver = STANDALONE_SEMVER_RE.search(cell_txt)
+                            if m_ver:
+                                standalone_version_hits.append(f"P{page}表R{r_idx}C{c_idx}:{m_ver.group(0)}")
+                        m_cliche = CLICHE_NAME_RE.search(cell_txt)
+                        if m_cliche:
+                            cliche_name_hits.append(f"P{page}表R{r_idx}C{c_idx}:{m_cliche.group(0)}")
+                        em_cnt = len(EMOJI_RE.findall(cell_txt))
+                        if em_cnt:
+                            page_emojis += em_cnt
+                            total_emojis += em_cnt
+                        compact_cell = len(re.sub(r"\s+", "", cell_txt))
+                        if compact_cell <= 2:
+                            continue
+                        cell_small: list[float] = []
+                        for p_obj in cell.text_frame.paragraphs:
+                            for r_obj in p_obj.runs:
+                                if not (r_obj.text or "").strip():
+                                    continue
+                                pt_val = _effective_run_font_pt(r_obj, p_obj, cell, slide)
+                                if pt_val is not None and pt_val < 13.95:
+                                    cell_small.append(pt_val)
+                        if cell_small:
+                            table_small_hits.append(f"P{page}表R{r_idx}C{c_idx}({min(cell_small):.1f}pt)")
             if shape.has_text_frame:
                 txt_clean = shape.text.strip()
                 if txt_clean:
@@ -523,42 +644,27 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
 
         if body_pts:
             small_body_pages.append(f"P{page}({min(body_pts):.1f}pt)")
+        if table_small_hits:
+            small_body_pages.extend(table_small_hits)
         if page_emojis >= 3:
             emoji_pages.append(f"P{page}({page_emojis}枚)")
         if page_max_box_chars > 180 or page_body_chars > 450:
             wall_text_pages.append(f"P{page}({page_body_chars}字)")
-        # 装饰大数字与「第一步/第X章」双编号冲突检查，并精确提取尾页原语实际非空文本内容
+        # 装饰大数字与「第一步/第X章」双编号冲突检查，并逐行核验尾页原语实际非空文本内容（前缀无关）
         joined_txt = " ".join(slide_texts)
-        has_decision_prim = any(k.startswith("!!decision-") for k in current)
-        has_decision_empty = any(k.startswith("!!decision-panel-empty") for k in current)
-        valid_decision_actions = sum(
-            1 for k, sh in current.items()
-            if k.startswith("!!decision-act-") and sh.has_text_frame and bool(sh.text.strip())
-        )
-        has_defense_prim = any(k.startswith("!!defense-") for k in current)
-        has_defense_empty = any(k.startswith("!!defense-anchors-empty") for k in current)
-        def_vals = {
-            k.rsplit("-", 1)[-1]: (sh.text.strip() if sh.has_text_frame else "")
-            for k, sh in current.items() if k.startswith("!!defense-val-")
-        }
-        def_lbls = {
-            k.rsplit("-", 1)[-1]: (sh.text.strip() if sh.has_text_frame else "")
-            for k, sh in current.items() if k.startswith("!!defense-lbl-")
-        }
-        valid_defense_anchors = sum(
-            1 for idx_key in (def_vals.keys() | def_lbls.keys())
-            if def_vals.get(idx_key) and def_lbls.get(idx_key)
-        )
-        incomplete_defense_anchor = any(
-            not (def_vals.get(idx_key) and def_lbls.get(idx_key))
-            for idx_key in (def_vals.keys() | def_lbls.keys())
-        )
+        dec_row_keys = dec_acts.keys() | dec_metas.keys() | dec_tags.keys()
+        valid_decision_actions = sum(1 for k in dec_row_keys if dec_acts.get(k))
+        incomplete_decision_row = any(not dec_acts.get(k) for k in dec_row_keys)
+        def_keys = def_vals.keys() | def_lbls.keys()
+        valid_defense_anchors = sum(1 for k in def_keys if def_vals.get(k) and def_lbls.get(k))
+        incomplete_defense_anchor = any(not (def_vals.get(k) and def_lbls.get(k)) for k in def_keys)
         slide_text_records.append({
             "page": page,
             "text": joined_txt,
             "has_decision_prim": has_decision_prim,
-            "has_decision_empty": has_decision_empty,
+            "has_decision_empty": has_decision_empty or bool(EMPTY_ACTION_PLACEHOLDER_RE.search(joined_txt)),
             "valid_decision_actions": valid_decision_actions,
+            "incomplete_decision_row": incomplete_decision_row,
             "has_defense_prim": has_defense_prim,
             "has_defense_empty": has_defense_empty,
             "valid_defense_anchors": valid_defense_anchors,
@@ -757,15 +863,19 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         stripped_last = PAGE_NUM_STRIP_RE.sub(" ", last_txt).strip()
         compact_last = re.sub(r"\s+", "", stripped_last)
 
-        # 1. 显式决策/答辩尾页原语内容完整性：单页、短稿、长稿统一生效，不仅看图形名，必须核验实际文本内容
+        # 1. 显式决策/答辩尾页原语内容完整性：单页/短稿/长稿统一生效，前缀无关且逐行匹配动作与负责人
         explicit_finale_failed = False
-        if last_rec["has_decision_prim"] and (
-            last_rec["has_decision_empty"] or last_rec["valid_decision_actions"] < 1
+        if (
+            last_rec["has_decision_empty"]
+            or (
+                last_rec["has_decision_prim"]
+                and (last_rec["valid_decision_actions"] < 1 or last_rec["incomplete_decision_row"])
+            )
         ):
             explicit_finale_failed = True
             anti_ai_flags.add("finale-scene-mismatch")
             msg = (
-                f"末页（P{last_page}）启用了业务决策尾页版式但缺少有效行动内容（须提供 1–4 条含具体动作的行动项）。"
+                f"末页（P{last_page}）启用了业务决策尾页版式但缺少有效行动内容或存在空动作行（须提供 1–4 条每行均含具体动作的行动项）。"
             )
             (errors if strict_aesthetic else warnings).append(msg)
         if last_rec["has_defense_prim"] and (

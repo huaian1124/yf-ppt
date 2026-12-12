@@ -81,72 +81,207 @@ def _input_label(src: Path, deck_dir: Path | None) -> str:
     return resolved.name
 
 
+def _index_numbered_images(directory: Path) -> dict[int, list[Path]]:
+    """按 SLIDE_FILENAME_RE 解析目录内编号参考图并按数字页号分桶（统一兼容 s1 与 s01）。"""
+    buckets: dict[int, list[Path]] = {}
+    if not directory.is_dir():
+        return buckets
+    for entry in directory.iterdir():
+        if not entry.is_file():
+            continue
+        m = SLIDE_FILENAME_RE.match(entry.name)
+        if m:
+            num = int(m.group(1))
+            buckets.setdefault(num, []).append(entry.resolve())
+    for num in buckets:
+        buckets[num].sort(key=lambda p: p.name.lower())
+    return buckets
+
+
+def inspect_deck_reference_images(
+    deck_dir: Path | None,
+    meta: dict[str, Any] | None = None,
+    ref_dir: Path | None = None,
+) -> dict[str, Any]:
+    """三端（预览/导出/下载校验）共用的有序参考图结构化解析器（纯标准库，零 Pillow 依赖）。
+
+    规则：
+    1. 未显式指定 ref_dir 且存在 yf-deck.json slides 清单时，逐页 1..N 保留页位：
+       - 若 slides[].reference 显式声明路径，仅校验该路径，缺失直接标 missing（绝不回退偷用旧编号图）；
+       - 未显式声明时，按数字页号索引统一匹配 s1/s01 等编号；同页号多文件标 ambiguous；
+    2. 显式指定 ref_dir 或无 slides 清单时，按目录数字页号索引解析并拦截同号歧义。
+    """
+    resolved_deck = deck_dir.resolve() if deck_dir is not None else None
+    loaded_meta = meta
+    if ref_dir is None and loaded_meta is None and resolved_deck is not None:
+        meta_file = resolved_deck / "yf-deck.json"
+        if meta_file.is_file():
+            try:
+                raw = json.loads(meta_file.read_text(encoding="utf-8-sig"))
+                if isinstance(raw, dict):
+                    loaded_meta = raw
+            except (OSError, ValueError):
+                loaded_meta = None
+
+    if ref_dir is None and resolved_deck is not None and isinstance(loaded_meta, dict) and isinstance(loaded_meta.get("slides"), list) and loaded_meta["slides"]:
+        index_map = _index_numbered_images(resolved_deck / "assets" / "reference")
+        slots: list[dict[str, Any]] = []
+        for idx, item in enumerate(loaded_meta["slides"], start=1):
+            raw_ref = item.get("reference") if isinstance(item, dict) else None
+            if isinstance(raw_ref, str) and raw_ref.strip():
+                cand = (resolved_deck / raw_ref.strip()).resolve()
+                if cand.is_file() and cand.is_relative_to(resolved_deck):
+                    slots.append({"page": idx, "path": cand, "source": "explicit", "error": None})
+                else:
+                    slots.append({
+                        "page": idx,
+                        "path": None,
+                        "source": "missing",
+                        "error": f"第 {idx} 页显式参考图缺失或越界：{raw_ref.strip()}",
+                    })
+            else:
+                cands = index_map.get(idx, [])
+                if len(cands) == 1:
+                    slots.append({"page": idx, "path": cands[0], "source": "indexed", "error": None})
+                elif len(cands) > 1:
+                    names = "、".join(p.name for p in cands)
+                    slots.append({
+                        "page": idx,
+                        "path": None,
+                        "source": "ambiguous",
+                        "error": f"第 {idx} 页存在多个同号参考图（{names}），请消除歧义",
+                    })
+                else:
+                    slots.append({
+                        "page": idx,
+                        "path": None,
+                        "source": "missing",
+                        "error": f"第 {idx} 页缺少参考图（未找到 s{idx}/s{idx:02d}）",
+                    })
+        issues = [s["error"] for s in slots if s["error"]]
+        paths = [s["path"] for s in slots if s["path"] is not None]
+        has_reference_intent = any(
+            s["source"] in ("explicit", "indexed", "ambiguous")
+            or (isinstance(s["error"], str) and "显式参考图" in s["error"])
+            for s in slots
+        )
+        return {
+            "mode": "manifest",
+            "expected_count": len(slots),
+            "slots": slots,
+            "paths": paths,
+            "any_found": bool(paths),
+            "has_reference_intent": has_reference_intent,
+            "complete": bool(slots) and not issues,
+            "issues": issues,
+        }
+
+    search_dirs: list[Path] = []
+    if ref_dir is not None:
+        search_dirs.append(ref_dir.resolve())
+    if resolved_deck is not None:
+        search_dirs.append((resolved_deck / "assets" / "reference").resolve())
+        search_dirs.append(resolved_deck)
+
+    for cand_dir in search_dirs:
+        buckets = _index_numbered_images(cand_dir)
+        if not buckets:
+            continue
+        slots = []
+        for num in sorted(buckets):
+            cands = buckets[num]
+            if len(cands) == 1:
+                slots.append({"page": num, "path": cands[0], "source": "indexed", "error": None})
+            else:
+                names = "、".join(p.name for p in cands)
+                slots.append({
+                    "page": num,
+                    "path": None,
+                    "source": "ambiguous",
+                    "error": f"第 {num} 页存在多个同号参考图（{names}），请消除歧义",
+                })
+        issues = [s["error"] for s in slots if s["error"]]
+        paths = [s["path"] for s in slots if s["path"] is not None]
+        return {
+            "mode": "directory",
+            "expected_count": len(slots),
+            "slots": slots,
+            "paths": paths,
+            "any_found": bool(paths),
+            "has_reference_intent": bool(slots),
+            "complete": bool(slots) and not issues,
+            "issues": issues,
+        }
+
+    return {
+        "mode": "directory",
+        "expected_count": 0,
+        "slots": [],
+        "paths": [],
+        "any_found": False,
+        "has_reference_intent": False,
+        "complete": False,
+        "issues": ["未找到任何参考图"],
+    }
+
+
 def resolve_deck_reference_images(
     deck_dir: Path | None,
     meta: dict[str, Any] | None = None,
     ref_dir: Path | None = None,
 ) -> list[Path]:
-    """三端（预览/导出/下载校验）共用的有序参考图解析器（纯标准库，零 Pillow 依赖）。
+    """兼容包装：仅当整稿参考图完整无歧义时返回有序路径列表，缺页或歧义时不返回残缺列表。"""
+    info = inspect_deck_reference_images(deck_dir, meta=meta, ref_dir=ref_dir)
+    return list(info["paths"]) if info["complete"] else []
 
-    规则：
-    1. 未显式指定 ref_dir 时，优先按 yf-deck.json 的 slides[] 顺序逐页解析：
-       每页优先取 slides[].reference，缺省时按页号查找 assets/reference/s{i}.{png,webp,jpg,jpeg}；
-    2. 仅当未从清单解析出参考图时，才按 ref_dir / assets/reference / deck_dir 中的 s1..sN 文件名排序。
-    """
-    resolved_deck = deck_dir.resolve() if deck_dir is not None else None
-    if ref_dir is None and resolved_deck is not None:
-        loaded_meta = meta
-        if loaded_meta is None:
-            meta_file = resolved_deck / "yf-deck.json"
-            if meta_file.is_file():
-                try:
-                    raw = json.loads(meta_file.read_text(encoding="utf-8-sig"))
-                    if isinstance(raw, dict):
-                        loaded_meta = raw
-                except (OSError, ValueError):
-                    loaded_meta = None
-        if isinstance(loaded_meta, dict) and isinstance(loaded_meta.get("slides"), list):
-            ordered: list[Path] = []
-            for idx, item in enumerate(loaded_meta["slides"], start=1):
-                chosen: Path | None = None
-                if isinstance(item, dict):
-                    raw_ref = item.get("reference")
-                    if isinstance(raw_ref, str) and raw_ref.strip():
-                        cand = (resolved_deck / raw_ref).resolve()
-                        if cand.is_file() and cand.is_relative_to(resolved_deck):
-                            chosen = cand
-                if chosen is None:
-                    for ext in ("png", "webp", "jpg", "jpeg"):
-                        cand = (resolved_deck / "assets" / "reference" / f"s{idx}.{ext}").resolve()
-                        if cand.is_file() and cand.is_relative_to(resolved_deck):
-                            chosen = cand
-                            break
-                if chosen is not None:
-                    ordered.append(chosen)
-            if ordered:
-                return ordered
 
-    search_dirs: list[Path] = []
-    if ref_dir is not None:
-        search_dirs.append(ref_dir)
-    if resolved_deck is not None:
-        search_dirs.append(resolved_deck / "assets" / "reference")
-        search_dirs.append(resolved_deck)
-
-    for cand_dir in search_dirs:
-        if not cand_dir.is_dir():
+def _managed_output_hashes(target_dir: Path, target_zip: Path) -> dict[str, str]:
+    """读取上次同目录导出清单中记录的受管输出文件哈希映射（换目录或无清单返回空字典）。"""
+    if not target_dir.is_dir():
+        return {}
+    receipt, _ = load_zip_receipt(target_zip)
+    if receipt is None:
+        return {}
+    prev_out_dir = receipt.get("out_dir")
+    if not isinstance(prev_out_dir, str) or not prev_out_dir.strip():
+        return {}
+    if _norm_path_key(Path(prev_out_dir)) != _norm_path_key(target_dir):
+        return {}
+    outputs = receipt.get("outputs")
+    if not isinstance(outputs, list):
+        return {}
+    mapping: dict[str, str] = {}
+    for item in outputs:
+        if not isinstance(item, dict):
             continue
-        matched: list[tuple[int, str, Path]] = []
-        for entry in cand_dir.iterdir():
-            if not entry.is_file():
-                continue
-            m = SLIDE_FILENAME_RE.match(entry.name)
-            if m:
-                matched.append((int(m.group(1)), entry.name, entry.resolve()))
-        if matched:
-            matched.sort(key=lambda t: (t[0], t[1]))
-            return [t[2] for t in matched]
-    return []
+        raw_name = item.get("name")
+        expected_sha = item.get("sha256")
+        if not isinstance(raw_name, str) or not isinstance(expected_sha, str):
+            continue
+        safe_name = Path(raw_name).name
+        if not NUMBERED_PNG_RE.match(safe_name):
+            continue
+        mapping[_norm_path_key(target_dir / safe_name)] = expected_sha
+    return mapping
+
+
+def _find_protected_overwrite_conflicts(
+    target_dir: Path,
+    target_zip: Path,
+    planned_pngs: list[Path],
+) -> list[Path]:
+    """写入前校验所有即将写入的同名目标：凡无法证明来自同目录上次导出且未手工修改的文件，拒绝静默覆盖。"""
+    if not target_dir.is_dir():
+        return []
+    managed_hashes = _managed_output_hashes(target_dir, target_zip)
+    conflicts: list[Path] = []
+    for dst in planned_pngs:
+        if not dst.is_file():
+            continue
+        expected_sha = managed_hashes.get(_norm_path_key(dst))
+        if expected_sha is None or _sha256_file(dst) != expected_sha:
+            conflicts.append(dst)
+    return conflicts
 
 
 def _previous_managed_pngs(
@@ -160,35 +295,28 @@ def _previous_managed_pngs(
     """
     if not target_dir.is_dir():
         return [], []
-    receipt, _ = load_zip_receipt(target_zip)
-    if receipt is None:
-        return [], []
-    prev_out_dir = receipt.get("out_dir")
-    if not isinstance(prev_out_dir, str) or not prev_out_dir.strip():
-        return [], []
-    if _norm_path_key(Path(prev_out_dir)) != _norm_path_key(target_dir):
-        return [], []
-
-    outputs = receipt.get("outputs")
-    if not isinstance(outputs, list):
+    managed_hashes = _managed_output_hashes(target_dir, target_zip)
+    if not managed_hashes:
         return [], []
 
     removable: list[Path] = []
     preserved: list[Path] = []
-    for item in outputs:
+    receipt, _ = load_zip_receipt(target_zip)
+    for item in (receipt or {}).get("outputs") or []:
         if not isinstance(item, dict):
             continue
         raw_name = item.get("name")
-        expected_sha = item.get("sha256")
-        if not isinstance(raw_name, str) or not isinstance(expected_sha, str):
+        if not isinstance(raw_name, str):
             continue
         safe_name = Path(raw_name).name
         if not NUMBERED_PNG_RE.match(safe_name):
             continue
         cand = (target_dir / safe_name).resolve()
-        if _norm_path_key(cand) in planned_keys or not cand.is_file():
+        key = _norm_path_key(cand)
+        if key in planned_keys or not cand.is_file():
             continue
-        if _sha256_file(cand) == expected_sha:
+        expected_sha = managed_hashes.get(key)
+        if expected_sha is not None and _sha256_file(cand) == expected_sha:
             removable.append(cand)
         else:
             preserved.append(cand)
@@ -348,17 +476,22 @@ def _collect_slide_images(
     deck_dir: Path | None,
     ref_dir: Path | None,
     inputs: list[Path] | None,
-) -> list[Path]:
+) -> tuple[list[Path], str]:
+    """收集并校验参考图：返回 (有序图片列表, scope['explicit-inputs' | 'full-deck'])。缺页或歧义立即报错中止。"""
     if inputs:
         for p in inputs:
             if not p.is_file():
                 raise FileNotFoundError(f"Slide image not found: {p}")
-        return list(inputs)
+        return list(inputs), "explicit-inputs"
 
-    resolved = resolve_deck_reference_images(deck_dir, ref_dir=ref_dir)
-    if resolved:
-        return resolved
-
+    info = inspect_deck_reference_images(deck_dir, ref_dir=ref_dir)
+    if info["complete"]:
+        return list(info["paths"]), "full-deck"
+    if info["mode"] == "manifest" and not info["has_reference_intent"]:
+        target_desc = str(ref_dir or deck_dir or ".")
+        raise FileNotFoundError(f"No Stage-1 slide images (s1.png .. sN.png) found under {target_desc}")
+    if info["issues"]:
+        raise ValueError("参考图清单不完整或存在编号歧义，已中止导出并保留原有成品：" + "；".join(info["issues"]))
     target_desc = str(ref_dir or deck_dir or ".")
     raise FileNotFoundError(f"No Stage-1 slide images (s1.png .. sN.png) found under {target_desc}")
 
@@ -386,7 +519,7 @@ def export_deck_images(
     if resolved_deck is None:
         resolved_deck = Path.cwd().resolve()
 
-    slides = _collect_slide_images(resolved_deck, resolved_ref, resolved_inputs)
+    slides, export_scope = _collect_slide_images(resolved_deck, resolved_ref, resolved_inputs)
     norm_ratio = normalize_ratio(ratio) if (ratio and ratio.strip()) else _detect_deck_ratio(resolved_deck, slides[0])
     canvas_w, canvas_h = CANVAS_SIZES[norm_ratio]
     expected_aspect = canvas_w / float(canvas_h)
@@ -397,7 +530,7 @@ def export_deck_images(
     target_zip = Path(out_zip).resolve() if out_zip is not None else (resolved_deck / "dist" / "images.zip")
     receipt_path = zip_receipt_path(target_zip)
 
-    # 1. 先检查所有输入文件存在、比例合法，并计算将被替换/清理的目标集合，拒绝输入输出重合以防误删源图
+    # 1. 先检查所有输入文件存在、比例合法，并核对输入重合与受保护同名手工文件，任一冲突均在写入前中止
     inspected: list[tuple[Path, int, int, str]] = []
     for src in slides:
         with Image.open(src) as im:
@@ -425,6 +558,13 @@ def export_deck_images(
     if conflicts:
         raise ValueError(
             "输出路径与输入源图重合，已中止导出以避免删除或覆盖源图：" + "、".join(conflicts)
+        )
+
+    protected_overwrites = _find_protected_overwrite_conflicts(target_dir, target_zip, planned_pngs)
+    if protected_overwrites:
+        raise ValueError(
+            "输出目录存在非本工具上次导出或已手工修改的同名图片，已中止导出以防静默覆盖（请先另存或改用新输出目录）："
+            + "、".join(str(p) for p in protected_overwrites)
         )
 
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -498,6 +638,7 @@ def export_deck_images(
         staged_receipt = stage_dir / receipt_path.name
         receipt_payload = {
             "type": "yf-images",
+            "scope": export_scope,
             "out_dir": str(target_dir),
             "ratio": norm_ratio,
             "input_digest": input_digest,

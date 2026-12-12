@@ -5,37 +5,47 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from .ooxml import (
-    _as_display_text,
-    add_accordion_deck,
-    add_bg_dim,
-    add_capsule_wave,
-    add_cinema_curtain,
-    add_decision_action_finale,
-    add_defense_anchor_finale,
-    add_depth_rail,
-    add_folding_fan_blades,
-    add_gradient_scrim,
-    add_open_orbit_ring,
-    add_parallax_frame,
-    add_parallax_pair,
-    add_petal_bloom_mask,
-    add_quad_split_ring,
-    add_ribbon_bar,
-    add_stage_anchor,
-    add_visual_essay_finale,
-    add_wheel_anchor,
-    build_edge_rotor_png,
-    build_optical_lens_png,
-    build_sunburst_png,
-    infer_finale_mode,
-    place_z,
-    px,
-    set_alpha_mod,
-    set_bookend_blinds_transition,
-    set_outer_shadow,
-)
+# 顶层仅导入纯标准库 palette（延迟加载 .ooxml），确保 python -S 网页构建读取主题配色零 PIL/pptx 依赖
 from .palette import build_aesthetic_palette, load_deck_palette
+
+_OOXML_EXPORTS = frozenset({
+    "_as_display_text",
+    "add_accordion_deck",
+    "add_bg_dim",
+    "add_capsule_wave",
+    "add_cinema_curtain",
+    "add_decision_action_finale",
+    "add_defense_anchor_finale",
+    "add_depth_rail",
+    "add_folding_fan_blades",
+    "add_gradient_scrim",
+    "add_open_orbit_ring",
+    "add_parallax_frame",
+    "add_parallax_pair",
+    "add_petal_bloom_mask",
+    "add_quad_split_ring",
+    "add_ribbon_bar",
+    "add_stage_anchor",
+    "add_visual_essay_finale",
+    "add_wheel_anchor",
+    "build_edge_rotor_png",
+    "build_optical_lens_png",
+    "build_sunburst_png",
+    "infer_finale_mode",
+    "place_z",
+    "px",
+    "set_alpha_mod",
+    "set_bookend_blinds_transition",
+    "set_outer_shadow",
+})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _OOXML_EXPORTS:
+        from . import ooxml
+
+        return getattr(ooxml, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # 四层差速逆旋角表（全部落在 PowerPoint Morph 最短路径 [-180°, +180°] 内，起止皆 90° 整数倍无缝归位）
 APERTURE_DIFF_SPINS = (0.0, -90.0, 90.0, -180.0)
@@ -82,6 +92,8 @@ def collect_motion_layer_asset_paths(meta: dict[str, Any], deck_dir: Path) -> li
 def apply_aperture_rings(slide: Any, layer: dict[str, Any], canvas: tuple[float, float],
                          behind_cursor: list[int], *, shadow_tint: str = "071324") -> list[Any]:
     """注入 4 层平行十字谐波光圈（locked / expanded / directory / closing 四态联动）。"""
+    from .ooxml import add_quad_split_ring, set_outer_shadow
+
     mode = str(layer.get("mode") or "expanded").strip().lower()
     use_bg = bool(layer.get("use_bg_fill", True))
     fill_hex = layer.get("fill")
@@ -142,6 +154,8 @@ def apply_edge_rotor(slide: Any, layer: dict[str, Any], canvas: tuple[float, flo
                      deck_dir: Path, cache: dict[str, bytes], behind_cursor: list[int],
                      *, shadow_tint: str = "1A1410", default_accent: str = "B84A27", default_hub: str = "151311") -> Any:
     """注入右/左缘「22% 展翼章节拨轮 ↔ 6% 正文极窄弧轨」双态礼让导航轮盘。"""
+    from .ooxml import build_edge_rotor_png, place_z, px, set_alpha_mod, set_outer_shadow
+
     imgs = [_resolve_asset(deck_dir, rel) for rel in layer["images"]]
     state = str(layer.get("state", "wing")).strip().lower()
     side = str(layer.get("side", "right")).strip().lower()
@@ -180,6 +194,8 @@ def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
                        cache: dict[str, bytes], behind_cursor: list[int],
                        *, shadow_tint: str = "1A1410", default_accent: str = "B84A27") -> Any:
     """注入带曲边投影与偏移折射的光学弧镜/圆镜切片。"""
+    from .ooxml import build_optical_lens_png, place_z, px, set_alpha_mod, set_outer_shadow
+
     img_path = _resolve_asset(deck_dir, layer["image"])
     shape_kind = str(layer.get("shape", "circle")).strip().lower()
     ring_hex = str(layer.get("ring_color") or default_accent).lstrip("#")
@@ -207,6 +223,8 @@ def apply_optical_lens(slide: Any, layer: dict[str, Any], deck_dir: Path,
 def apply_sunburst(slide: Any, layer: dict[str, Any], cache: dict[str, bytes],
                    behind_cursor: list[int]) -> Any:
     """注入程序化透明放射光束盘（用于章节爆发与微光氛围）。"""
+    from .ooxml import build_sunburst_png, place_z, px, set_alpha_mod, set_outer_shadow
+
     color_hex = str(layer.get("color", "F59E0B"))
     rays = int(layer.get("rays", 18))
     key = f"sunburst:{color_hex}:{rays}"
@@ -226,6 +244,30 @@ def apply_sunburst(slide: Any, layer: dict[str, Any], cache: dict[str, bytes],
 
 def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) -> int:
     """在 add_editable_details 阶段，按 yf-deck.json 每页声明的 motion_layers 注入原生 OOXML 动效层。"""
+    from .ooxml import (
+        _as_display_text,
+        add_accordion_deck,
+        add_bg_dim,
+        add_capsule_wave,
+        add_cinema_curtain,
+        add_decision_action_finale,
+        add_defense_anchor_finale,
+        add_depth_rail,
+        add_folding_fan_blades,
+        add_gradient_scrim,
+        add_open_orbit_ring,
+        add_parallax_frame,
+        add_parallax_pair,
+        add_petal_bloom_mask,
+        add_ribbon_bar,
+        add_stage_anchor,
+        add_visual_essay_finale,
+        add_wheel_anchor,
+        infer_finale_mode,
+        set_bookend_blinds_transition,
+        set_outer_shadow,
+    )
+
     canvas = tuple(meta.get("canvas") or (1920, 1080))
     # 自动按项目主题推导 OKLCH 定制色与环境染色阴影（支持 meta/entry/layer 三级覆盖，零 Tailwind 默认色）
     deck_pal = load_deck_palette(deck_dir)

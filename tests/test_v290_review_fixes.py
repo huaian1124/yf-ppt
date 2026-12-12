@@ -117,26 +117,30 @@ class V290ReviewFixesTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(alt_02.read_bytes()).hexdigest(), sha_alt_02)
             self.assertTrue((deck / "dist/images/02.png").is_file())
 
-            # ③ 同目录手工修改旧 02.png 后减页导出 → 保留并告知
-            export_images.export_deck_images(deck_dir=deck, ratio="16:9")
-            mod_02 = deck / "dist/images/02.png"
+            # ③ 同目录手工修改旧 02.png 后减页导出 → 保留并告知（独立目录避免与②换目录测试串用清单）
+            mod_dir = deck / "dist/mod_images"
+            mod_zip = deck / "dist/mod_images.zip"
+            export_images.export_deck_images(deck_dir=deck, out_dir=mod_dir, out_zip=mod_zip, ratio="16:9")
+            mod_02 = mod_dir / "02.png"
             _make_img(mod_02, (1920, 1080), (255, 220, 0))  # 手工覆盖为黄色
             sha_mod_02 = hashlib.sha256(mod_02.read_bytes()).hexdigest()
             res_mod = export_images.export_deck_images(
-                deck_dir=deck, inputs=[deck / "assets/reference/s1.png"], ratio="16:9"
+                deck_dir=deck, inputs=[deck / "assets/reference/s1.png"], out_dir=mod_dir, out_zip=mod_zip, ratio="16:9"
             )
             self.assertTrue(mod_02.is_file(), "手工修改后的 02.png 被误删")
             self.assertEqual(hashlib.sha256(mod_02.read_bytes()).hexdigest(), sha_mod_02)
             self.assertTrue(res_mod["preserved_files"])
             self.assertTrue(any("手工修改" in w for w in res_mod["warnings"]))
 
-            # ④ 同目录正常减页（旧 02.png 未手工修改）→ 干净清理
-            export_images.export_deck_images(deck_dir=deck, ratio="16:9")
-            self.assertTrue((deck / "dist/images/02.png").is_file())
+            # ④ 同目录正常减页（未手工修改的旧受管 02.png 应在减页时清理）
+            clean_dir = deck / "dist/clean_images"
+            clean_zip = deck / "dist/clean_images.zip"
+            export_images.export_deck_images(deck_dir=deck, out_dir=clean_dir, out_zip=clean_zip, ratio="16:9")
+            self.assertTrue((clean_dir / "02.png").is_file())
             res_shrink = export_images.export_deck_images(
-                deck_dir=deck, inputs=[deck / "assets/reference/s1.png"], ratio="16:9"
+                deck_dir=deck, inputs=[deck / "assets/reference/s1.png"], out_dir=clean_dir, out_zip=clean_zip, ratio="16:9"
             )
-            self.assertFalse((deck / "dist/images/02.png").exists(), "未手工修改的旧受管 02.png 应在减页时清理")
+            self.assertFalse((clean_dir / "02.png").exists(), "未手工修改的旧受管 02.png 应在减页时清理")
             self.assertEqual(res_shrink["preserved_files"], [])
             self.assertTrue(manual_99.is_file())
 

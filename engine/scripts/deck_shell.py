@@ -890,15 +890,19 @@ def assemble_deck_html(
 
     # Re-index sequentially 1..N if needed while preserving explicit ordering
     total_slides = len(normalized_slides)
+    _mk_root = Path(__file__).resolve().parents[2] / "scripts"
+    if str(_mk_root) not in sys.path:
+        sys.path.insert(0, str(_mk_root))
+    from motion_kit.palette import CURATED_PALETTES, build_aesthetic_palette, palette_to_css_vars
+
+    raw_pal_name = str(theme_cfg.get("palette") or "").strip().lower()
     preset_pal_cfg: dict[str, str] = {}
-    try:
-        _mk_root = Path(__file__).resolve().parents[2] / "scripts"
-        if str(_mk_root) not in sys.path:
-            sys.path.insert(0, str(_mk_root))
-        from motion_kit.palette import CURATED_PALETTES
-        preset_pal_cfg = CURATED_PALETTES.get(str(theme_cfg.get("palette") or "").strip().lower(), {})
-    except Exception:
-        preset_pal_cfg = {}
+    if raw_pal_name:
+        if raw_pal_name not in CURATED_PALETTES:
+            raise ValueError(
+                f"未知的主题色板 {raw_pal_name!r}（支持：{', '.join(sorted(CURATED_PALETTES))}）"
+            )
+        preset_pal_cfg = CURATED_PALETTES[raw_pal_name]
 
     default_bg = str(theme_cfg.get("bg") or preset_pal_cfg.get("bg") or normalized_slides[0].get("bg") or "#F6F2EA").strip()
     default_bg_hex = _extract_solid_hex(default_bg, "#F6F2EA")
@@ -921,18 +925,9 @@ def assemble_deck_html(
 
     font_face_css, display_stack, body_stack, num_stack, mono_stack = _build_font_faces(font_style)
 
-    # OKLCH 美学色阶与语义令牌自动注入（融合 yf-aesthetic，零额外依赖）
-    palette_css_block = ""
-    try:
-        _mk_root = Path(__file__).resolve().parents[2] / "scripts"
-        if str(_mk_root) not in sys.path:
-            sys.path.insert(0, str(_mk_root))
-        from motion_kit.palette import build_aesthetic_palette, palette_to_css_vars
-
-        _pal = build_aesthetic_palette(default_accent, default_polarity, default_bg_hex)
-        palette_css_block = "\n" + palette_to_css_vars(_pal)
-    except Exception:
-        palette_css_block = ""
+    # OKLCH 美学色阶与语义令牌自动注入（纯标准库，python -S 环境下同样 100% 保真生效）
+    _pal = build_aesthetic_palette(default_accent, default_polarity, default_bg_hex)
+    palette_css_block = "\n" + palette_to_css_vars(_pal)
 
     # Extra CSS tokens
     extra_token_lines: list[str] = []
