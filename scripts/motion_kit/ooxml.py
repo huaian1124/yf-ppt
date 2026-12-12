@@ -1205,21 +1205,37 @@ def _image_source_size(image_path: Path) -> tuple[int, int]:
         return int(im.width), int(im.height)
 
 
-def _tag_picture_source_size(pic: Any, src_size: tuple[int, int]) -> None:
-    """将源图真实像素写入 ECMA-376 标准 cNvPr/@descr，供验收核对源图与嵌入图分辨率。"""
+def _cover_effective_source_size(src_w: int, src_h: int, target_w: int, target_h: int) -> tuple[int, int]:
+    """计算按目标画幅 cover 裁切后的真实有效源图像素（防止 2560x720 超宽图被虚抬放大）。"""
+    target_aspect = float(target_w) / max(1.0, float(target_h))
+    eff_w = max(1, min(int(src_w), int(round(float(src_h) * target_aspect))))
+    eff_h = max(1, min(int(src_h), int(round(float(src_w) / max(1e-6, target_aspect)))))
+    return eff_w, eff_h
+
+
+def _tag_picture_source_size(
+    pic: Any,
+    src_size: tuple[int, int],
+    eff_size: tuple[int, int] | None = None,
+) -> None:
+    """将源图真实像素与有效裁切像素写入 ECMA-376 标准 cNvPr/@descr，供验收双维度核对。"""
     c_nv_pr = pic._element.find(f"./{{{NS_P}}}nvPicPr/{{{NS_P}}}cNvPr")
     if c_nv_pr is not None:
-        c_nv_pr.set("descr", f"yf-src-size={src_size[0]}x{src_size[1]}")
+        tag = f"yf-src-size={src_size[0]}x{src_size[1]}"
+        if eff_size is not None:
+            tag += f";yf-eff-size={eff_size[0]}x{eff_size[1]}"
+        c_nv_pr.set("descr", tag)
 
 
 def _fit_cover_image_bytes(image_path: Path, target_w: int, target_h: int) -> bytes:
-    """将全幅素材无变形裁切至目标比例，保留最高 2K（2560px 宽）清晰度且不对低清源图虚抬上采样。"""
+    """将全幅素材无变形裁切至目标比例，按真实有效裁切宽限制最高 2K（2560px）且绝不虚抬上采样。"""
     with Image.open(image_path) as raw:
         im = ImageOps.exif_transpose(raw)
         has_alpha = im.mode in ("RGBA", "LA") or ("transparency" in im.info)
         im = im.convert("RGBA" if has_alpha else "RGB")
-        # 严守源图真实上限：绝不将 1280px 等低清图强行拉大至 1920px 掩盖清晰度不足
-        out_w = max(1, min(2560, im.width))
+        # 铺满裁切时按 min(源宽, 源高*目标宽高比) 限制有效宽，防止 2560x720 裁切出 1280x720 后再被拉大到 2560x1440
+        eff_w, _ = _cover_effective_source_size(im.width, im.height, target_w, target_h)
+        out_w = max(1, min(2560, eff_w))
         out_h = max(1, round(out_w * target_h / max(1, target_w)))
         fitted = ImageOps.fit(im, (out_w, out_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
         buf = BytesIO()
@@ -1291,7 +1307,8 @@ def add_stage_anchor(
         pic = slide.shapes.add_picture(str(image_path), px(fx), px(fy), px(fw), px(fh))
 
     pic.name = name
-    _tag_picture_source_size(pic, src_size)
+    eff_size = _cover_effective_source_size(src_size[0], src_size[1], max(160, round(bw)), max(120, round(bh))) if mode_l == "cover" else src_size
+    _tag_picture_source_size(pic, src_size, eff_size)
     set_outer_shadow(pic, None)
     place_z(slide, pic, z, behind_cursor=behind_cursor)
     created.append(pic)
@@ -1445,7 +1462,7 @@ def add_parallax_frame(
 
     pic = slide.shapes.add_picture(BytesIO(blob), px(bx), px(by), px(bw), px(bh))
     pic.name = name
-    _tag_picture_source_size(pic, src_size)
+    _tag_picture_source_size(pic, src_size, _cover_effective_source_size(src_size[0], src_size[1], round(w), round(h)))
     if st == "framed":
         if rim_color and float(rim_pt) > 0.05:
             pic.line.color.rgb = RGBColor.from_string(str(rim_color).lstrip("#"))
@@ -1503,7 +1520,9 @@ def add_parallax_pair(
 
     bg_pic = slide.shapes.add_picture(BytesIO(bg_blob), px(bx), px(by), px(bw), px(bh))
     bg_pic.name = f"{prefix}bg"
-    _tag_picture_source_size(bg_pic, bg_src_size)
+    _tag_picture_source_size(
+        bg_pic, bg_src_size, _cover_effective_source_size(bg_src_size[0], bg_src_size[1], min(2560, round(bw)), min(1440, round(bh)))
+    )
     set_outer_shadow(bg_pic, None)
     place_z(slide, bg_pic, z, behind_cursor=behind_cursor)
     created: list[Any] = [bg_pic]
@@ -1796,20 +1815,42 @@ def add_defense_anchor_finale(
         cur_y += 74.0
     beat1.append(_add_tb(f"{prefix}line2", left_x, cur_y, w * 0.64, 128, line2, 48.0, bold=True, color=text_color))
 
-    # 底部通栏硬核记忆锚条（上限 3 项，超额显式报错拒绝静默丢弃；数字 0 完整保留）
-    raw_items = list(anchors) if anchors is not None else []
+    # 底部通栏硬核记忆锚条（1-3 项；严格校验元素类型与 value/label 必填字段，超额报错、保留数字 0）
+    if anchors is None:
+        raw_items: list[Any] = []
+    elif not isinstance(anchors, list):
+        raise ValueError(f"答辩记忆锚 anchors 须为列表，实得 {type(anchors).__name__}")
+    else:
+        raw_items = list(anchors)
     if len(raw_items) > MAX_DEFENSE_ANCHORS:
         dropped = [
-            _as_display_text(it.get("label")) or _as_display_text(it.get("value")) or f"第{idx}项"
+            (_as_display_text(it.get("label")) or _as_display_text(it.get("value")) if isinstance(it, dict) else repr(it))
+            or f"第{idx}项"
             for idx, it in enumerate(raw_items[MAX_DEFENSE_ANCHORS:], start=MAX_DEFENSE_ANCHORS + 1)
         ]
         raise ValueError(
             f"答辩记忆锚尾页最多承载 {MAX_DEFENSE_ANCHORS} 项指标，当前传入 {len(raw_items)} 项，"
             f"请精简或拆页展示以免丢弃：{'、'.join(dropped)}"
         )
-    items = raw_items
+    items: list[tuple[str, str]] = []
+    for idx, it in enumerate(raw_items, start=1):
+        if not isinstance(it, dict):
+            raise ValueError(f"答辩记忆锚第 {idx} 项格式无效（期望对象，实得 {type(it).__name__}：{it!r}）")
+        val_txt = _as_display_text(it.get("value"))
+        lbl_txt = _as_display_text(it.get("label"))
+        missing = [k for k, v in (("value", val_txt), ("label", lbl_txt)) if not v]
+        if missing:
+            raise ValueError(f"答辩记忆锚第 {idx} 项缺少必填字段：{'、'.join(missing)}")
+        items.append((val_txt, lbl_txt))
     beat2: list[Any] = []
-    if items:
+    if not items:
+        empty_mark = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px(left_x), px(h * 0.61), px(w * 0.87), px(h * 0.22))
+        empty_mark.name = f"{prefix}anchors-empty"
+        _set_solid_alpha(empty_mark, scrim_color, 0.50)
+        empty_mark.line.fill.background()
+        place_z(slide, empty_mark, "behind", behind_cursor=behind_cursor)
+        created.append(empty_mark)
+    else:
         bar_x, bar_y, bar_w, bar_h = left_x, h * 0.61, w * 0.87, h * 0.22
         panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(bar_x), px(bar_y), px(bar_w), px(bar_h))
         panel.name = f"{prefix}anchor-bar"
@@ -1822,7 +1863,7 @@ def add_defense_anchor_finale(
         created.append(panel)
 
         col_w = bar_w / len(items)
-        for idx, item in enumerate(items):
+        for idx, (val_txt, lbl_txt) in enumerate(items):
             cx = bar_x + idx * col_w
             if idx > 0:
                 div = slide.shapes.add_shape(
@@ -1832,8 +1873,6 @@ def add_defense_anchor_finale(
                 _set_solid_alpha(div, "FFFFFF", 0.16)
                 div.line.fill.background()
                 created.append(div)
-            val_txt = _as_display_text(item.get("value"))
-            lbl_txt = _as_display_text(item.get("label"))
             beat2.append(_add_tb(
                 f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
                 val_txt, 34.0, bold=True, color=accent_hex,
@@ -1925,23 +1964,31 @@ def add_decision_action_finale(
     if footer:
         _add_tb(f"{prefix}footer", lx, h * 0.895, w * 0.88, 44, footer, 12.0, color=muted_hex)
 
-    # 3. 校验行动项数量与真实性：严禁捏造未提供的默认任务/负责人/日期，超额拒绝静默丢弃
-    raw_rows = list(actions) if actions is not None else []
+    # 3. 逐项严格校验行动项类型与必填字段：拒绝静默丢弃噪声项或无动作项，超额报错、保留数字 0
+    if actions is None:
+        raw_rows: list[Any] = []
+    elif not isinstance(actions, list):
+        raise ValueError(f"业务决策尾页 actions 须为列表，实得 {type(actions).__name__}")
+    else:
+        raw_rows = list(actions)
     if len(raw_rows) > MAX_DECISION_ACTIONS:
         dropped = [
-            _as_display_text(it.get("action")) or f"第{idx}项"
+            (_as_display_text(it.get("action")) if isinstance(it, dict) else repr(it)) or f"第{idx}项"
             for idx, it in enumerate(raw_rows[MAX_DECISION_ACTIONS:], start=MAX_DECISION_ACTIONS + 1)
         ]
         raise ValueError(
             f"业务决策尾页最多承载 {MAX_DECISION_ACTIONS} 条行动项，当前传入 {len(raw_rows)} 条，"
             f"请精简或拆页展示以免丢弃：{'、'.join(dropped)}"
         )
-    rows = [
-        it for it in raw_rows
-        if isinstance(it, dict) and any(_as_display_text(it.get(k)) for k in ("action", "owner", "due", "tag"))
-    ]
+    rows: list[dict[str, Any]] = []
+    for idx, it in enumerate(raw_rows, start=1):
+        if not isinstance(it, dict):
+            raise ValueError(f"业务决策尾页第 {idx} 条行动项格式无效（期望对象，实得 {type(it).__name__}：{it!r}）")
+        if not _as_display_text(it.get("action")):
+            raise ValueError(f"业务决策尾页第 {idx} 条行动项缺少必填字段：action（具体动作）")
+        rows.append(it)
 
-    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（空清单绝不捏造人物/角色/日期）
+    # 右侧 Apple HIG 统一面板 + 发丝分隔线承载行动项（空清单不重复摘要、不捏造人物/角色/日期）
     px_x, px_y, px_w, px_h = w * 0.455, h * 0.155, w * 0.485, h * 0.68
     panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, px(px_x), px(px_y), px(px_w), px(px_h))
     panel.name = f"{prefix}panel" if rows else f"{prefix}panel-empty"
@@ -1955,9 +2002,10 @@ def add_decision_action_finale(
     created.append(panel)
 
     if not rows:
-        # 仅保留已提供的结论摘要或明确提示缺字段，不写入任何虚构负责人、角色或排期
-        fallback_txt = _as_display_text(summary) or "待补充具体行动项、负责人与时间节点。"
-        _add_tb(f"{prefix}empty-note", px_x + 48, px_y + px_h * 0.40, px_w - 96, 120, fallback_txt, 16.0, color=muted_hex)
+        _add_tb(
+            f"{prefix}empty-note", px_x + 48, px_y + px_h * 0.40, px_w - 96, 120,
+            "未提供有效行动项（需 1–4 条含具体动作的行动条目）。", 16.0, color=muted_hex,
+        )
         return created
 
     row_h = px_h / len(rows)

@@ -5,8 +5,10 @@ import base64
 import hashlib
 import json
 import mimetypes
+import os
 import re
 import shutil
+import stat
 import sys
 from contextlib import contextmanager
 from html import unescape
@@ -285,46 +287,57 @@ def pptx_input_digest(bundled: bytes, meta: dict, deck_dir: Path | None = None) 
     return digest.hexdigest()
 
 
+def pptx_receipt_path(path: Path) -> Path:
+    """PPTX 回执采用保留 .pptx 的双后缀（如 images.pptx.yf.json），避免与同名 images.zip 互覆。"""
+    return path.with_name(f"{path.name}.yf.json")
+
+
+def _load_pptx_receipt(path: Path) -> dict | None:
+    """读取 PPTX 回执：优先读 <name>.pptx.yf.json，按 input/output 特征兼容读取旧版 .yf.json。"""
+    candidates = [pptx_receipt_path(path)]
+    legacy = path.with_suffix(".yf.json")
+    if legacy != candidates[0]:
+        candidates.append(legacy)
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("input"), str)
+            and isinstance(data.get("output"), str)
+            and "zip_sha256" not in data
+        ):
+            return data
+    return None
+
+
 def _current_images_zip(deck: Path, meta: dict, ratio: str) -> tuple[bool, bool]:
-    """核验 dist/images.zip 是否与当前参考图清单、顺序及文件内容完全一致。返回 (zip_exists, is_current)。"""
+    """核验 dist/images.zip 是否与当前有序参考图清单及文件内容完全一致（纯标准库，零 Pillow 依赖）。"""
     zip_path = deck / "dist/images.zip"
     if not zip_path.is_file():
         return False, False
-    receipt_path = zip_path.with_suffix(".yf.json")
-    if not receipt_path.is_file():
+    from export_images import (
+        compute_images_input_digest,
+        load_zip_receipt,
+        normalize_ratio,
+        resolve_deck_reference_images,
+    )
+
+    receipt, _ = load_zip_receipt(zip_path)
+    if receipt is None:
         return True, False
     try:
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        if not isinstance(receipt, dict):
-            return True, False
         if receipt.get("zip_sha256") != hashlib.sha256(zip_path.read_bytes()).hexdigest():
             return True, False
-    except (OSError, ValueError, TypeError):
+    except OSError:
         return True, False
 
-    from export_images import SLIDE_FILENAME_RE, compute_images_input_digest, normalize_ratio
-
-    # 1. 按当前项目参考图顺序构建摘要并核对（优先 assets/reference/s1..sN 与 slides.reference）
-    ref_files: list[Path] = []
-    ref_dir = deck / "assets/reference"
-    if ref_dir.is_dir():
-        matched: list[tuple[int, str, Path]] = []
-        for entry in ref_dir.iterdir():
-            if entry.is_file():
-                m = SLIDE_FILENAME_RE.match(entry.name)
-                if m:
-                    matched.append((int(m.group(1)), entry.name, entry))
-        matched.sort(key=lambda t: (t[0], t[1]))
-        ref_files = [t[2] for t in matched]
-
-    if not ref_files:
-        for i, item in enumerate(meta.get("slides") or [], 1):
-            raw_ref = item.get("reference")
-            if isinstance(raw_ref, str) and raw_ref.strip():
-                cand = (deck / raw_ref).resolve()
-                if cand.is_file() and cand.is_relative_to(deck):
-                    ref_files.append(cand)
-
+    # 三端共用 resolve_deck_reference_images：逐页优先 slides[].reference，确保调页后与导出/预览完全同序
+    ref_files = resolve_deck_reference_images(deck, meta=meta)
     if ref_files:
         try:
             norm_ratio = normalize_ratio(ratio)
@@ -337,7 +350,6 @@ def _current_images_zip(deck: Path, meta: dict, ratio: str) -> tuple[bool, bool]
         expected_digest = compute_images_input_digest(norm_ratio, items)
         return True, receipt.get("input_digest") == expected_digest
 
-    # 2. 若无标准参考图目录，按清单记录的输入路径与哈希复检
     recorded = receipt.get("inputs")
     if not isinstance(recorded, list) or not recorded:
         return True, False
@@ -350,17 +362,33 @@ def _current_images_zip(deck: Path, meta: dict, ratio: str) -> tuple[bool, bool]
     return True, True
 
 
+def _rmtree_safe(path: Path) -> None:
+    """Windows 下 shutil.copy2 会继承只读属性，删除临时备份目录前先解除只读位。"""
+    def _clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_readonly)
+    else:
+        shutil.rmtree(path, onerror=_clear_readonly)
+
+
 def _atomic_commit_files(
     dist: Path,
     replacements: list[tuple[Path, Path]],
     removals: list[Path],
 ) -> None:
-    """事务化提交导出文件集：逐项备份旧文件后再替换，任一步遇到锁文件或 I/O 失败即全量还原上一版。"""
+    """事务化提交成品与预览文件集；回滚遇二次故障时保留备份与恢复映射清单并抛出完整异常。"""
     backup = dist / f"yf-backup-{uuid4().hex}"
     backup.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
     snapshots: dict[Path, Path | None] = {}
     committed: list[Path] = []
     bak_seq = 0
+    keep_backup = False
 
     def _snapshot(dst: Path) -> None:
         nonlocal bak_seq
@@ -376,6 +404,7 @@ def _atomic_commit_files(
 
     try:
         for src, dst in replacements:
+            dst.parent.mkdir(parents=True, exist_ok=True)
             _snapshot(dst)
             src.replace(dst)
             committed.append(dst)
@@ -384,33 +413,58 @@ def _atomic_commit_files(
                 _snapshot(dst)
                 dst.unlink()
                 committed.append(dst)
-    except Exception:
+    except Exception as primary_exc:
+        rollback_errors: list[str] = []
         for dst in reversed(committed):
             bak = snapshots.get(dst)
             try:
                 if bak is not None and bak.is_file():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(bak, dst)
                 else:
                     dst.unlink(missing_ok=True)
+            except OSError as rb_exc:
+                rollback_errors.append(f"{dst} ({rb_exc})")
+        if rollback_errors:
+            keep_backup = True
+            try:
+                manifest = {
+                    "primary_error": str(primary_exc),
+                    "rollback_errors": rollback_errors,
+                    "backups": [
+                        {"target": str(d), "backup": str(b) if b is not None else None}
+                        for d, b in snapshots.items()
+                    ],
+                }
+                (backup / "recovery-manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
             except OSError:
                 pass
+            raise RuntimeError(
+                f"提交失败（{primary_exc}），且部分文件回滚失败（{'; '.join(rollback_errors)}）；"
+                f"原始备份已完整保留于：{backup}"
+            ) from primary_exc
         raise
     finally:
-        shutil.rmtree(backup, ignore_errors=True)
+        if not keep_backup and backup.exists():
+            _rmtree_safe(backup)
 
 
 def current_pptx(path: Path, input_digest: str | None) -> bool:
     if input_digest is None or not path.is_file():
         return False
+    receipt = _load_pptx_receipt(path)
+    if receipt is None:
+        return False
     try:
-        receipt = json.loads(path.with_suffix(".yf.json").read_text(encoding="utf-8"))
         return (receipt["input"] == input_digest
                 and receipt["output"] == hashlib.sha256(path.read_bytes()).hexdigest())
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, KeyError, TypeError):
         return False
 
 
-def review(
+def _render_review_html(
     deck: Path,
     meta: dict,
     entry: Path,
@@ -419,7 +473,8 @@ def review(
     ratio: str,
     html_only: bool,
     pptx_name: str | None = None,
-) -> None:
+    staged_state: dict | None = None,
+) -> str:
     def url(rel: str) -> str:
         path = (deck / rel).resolve()
         if not path.is_file() or not path.is_relative_to(deck):
@@ -433,25 +488,38 @@ def review(
             return location
         return ""
 
+    staged = staged_state or {}
     preview = entry.with_name(".yf-preview.html") if bundled is not None else None
     html_path = deck / "dist/deck.html"
-    resolved_pptx_name, pointer_notice = _resolve_preview_pptx_name(deck, pptx_name)
+    if staged.get("exported_pptx_name"):
+        resolved_pptx_name, pointer_notice = str(staged["exported_pptx_name"]), ""
+    else:
+        resolved_pptx_name, pointer_notice = _resolve_preview_pptx_name(deck, pptx_name)
     pptx_rel = f"dist/{resolved_pptx_name}"
     pptx_path = deck / pptx_rel
-    html = url("dist/deck.html") if bundled is not None and html_path.is_file() and html_path.read_bytes() == bundled else ""
+
+    if staged.get("html_committed"):
+        html = quote("dist/deck.html")
+    else:
+        html = url("dist/deck.html") if bundled is not None and html_path.is_file() and html_path.read_bytes() == bundled else ""
+
     pptx = ""
     pptx_sha256 = ""
-    if not html_only and bundled is not None and current_pptx(pptx_path, pptx_input_digest(bundled, meta, deck)):
+    if not html_only and staged.get("pptx_committed"):
+        pptx = quote(pptx_rel)
+        pptx_sha256 = str(staged.get("pptx_sha256") or "")
+    elif not html_only and bundled is not None and current_pptx(pptx_path, pptx_input_digest(bundled, meta, deck)):
         pptx = url(pptx_rel)
         pptx_sha256 = hashlib.sha256(pptx_path.read_bytes()).hexdigest()
+
     has_images_zip, images_current = _current_images_zip(deck, meta, ratio)
     images = url("dist/images.zip") if images_current else ""
     pending = []
-    if html_path.is_file() and not html:
+    if (html_path.is_file() or staged.get("html_committed")) and not html:
         pending.append("HTML")
     if has_images_zip and not images:
         pending.append("组图")
-    if not html_only and pptx_path.is_file() and not pptx:
+    if not html_only and (pptx_path.is_file() or staged.get("pptx_committed")) and not pptx:
         pending.append("PPTX")
     notices = []
     if pointer_notice:
@@ -459,27 +527,44 @@ def review(
     if pending:
         notices.append(f"{'、'.join(pending)} 待重新导出。历史成品仍保存在 dist 目录。")
 
+    preview_origin = staged.get("preview_origin") or preview
+    pptx_origin = staged.get("pptx_origin") or (pptx_path if pptx else None)
     slides = []
     for i, item in enumerate(meta["slides"], 1):
         default_reference = next((f"assets/reference/s{i}.{ext}" for ext in ("png", "webp", "jpg", "jpeg")
                                   if url(f"assets/reference/s{i}.{ext}")), "")
         slides.append({
             "title": item["title"], "reference": url(item.get("reference", default_reference)),
-            "htmlShot": shot("html", i, preview),
-            "pptxShot": shot("pptx", i, pptx_path if pptx else None),
+            "htmlShot": shot("html", i, preview_origin),
+            "pptxShot": shot("pptx", i, pptx_origin if pptx else None),
             "sources": item.get("sources", []),
         })
     covers = [{"label": c["label"], "image": url(c["image"])} for c in meta.get("covers", [])]
+    entry_url = quote("web/.yf-preview.html") if (preview and (staged.get("preview_committed") or preview.is_file())) else ""
     model = {
         "title": meta["title"], "ratio": ratio, "slides": slides, "covers": covers,
-        "chosen": meta.get("chosen_cover", 0), "entry": url("web/.yf-preview.html") if preview else "",
+        "chosen": meta.get("chosen_cover", 0), "entry": entry_url,
         "source": url(entry.relative_to(deck).as_posix()),
         "html": html, "pptx": pptx, "pptxSha256": pptx_sha256, "images": images,
         "exportNotice": " ".join(notices),
     }
     safe_json = json.dumps(model, ensure_ascii=False).replace("<", "\\u003c")
     template = (SKILL / "assets" / "review.html").read_text(encoding="utf-8")
-    (deck / "review.html").write_text(template.replace("__PROJECT_JSON__", safe_json, 1), encoding="utf-8")
+    return template.replace("__PROJECT_JSON__", safe_json, 1)
+
+
+def review(
+    deck: Path,
+    meta: dict,
+    entry: Path,
+    bundled: bytes | None,
+    *,
+    ratio: str,
+    html_only: bool,
+    pptx_name: str | None = None,
+) -> None:
+    rendered = _render_review_html(deck, meta, entry, bundled, ratio=ratio, html_only=html_only, pptx_name=pptx_name)
+    (deck / "review.html").write_text(rendered, encoding="utf-8")
 
 
 @contextmanager
@@ -526,9 +611,6 @@ def main(argv: list[str] | None = None) -> None:
         canvas = CANVAS_MARKER.search(source)
         if canvas:
             ratio = canvas[1].lower()
-        preview = entry.with_name(".yf-preview.html")
-        if not preview.is_file() or preview.read_bytes() != bundled:
-            preview.write_bytes(bundled)
     exported_pptx_name: str | None = args.out_name
     if args.action in ("export", "first-draft"):
         if bundled is None:
@@ -538,9 +620,12 @@ def main(argv: list[str] | None = None) -> None:
         with export_stage(dist) as tmp:
             offline = tmp / "deck.html"
             offline.write_bytes(bundled)
+            staged_preview = tmp / ".yf-preview.html"
+            staged_preview.write_bytes(bundled)
             receipt = None
             draft_report = None
             latest_pointer = None
+            out_sha = ""
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
@@ -572,8 +657,9 @@ def main(argv: list[str] | None = None) -> None:
                         draft_report = tmp / "deck.first-draft.json"
                         draft_report.write_text(json.dumps(outcome, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                     out_sha = hashlib.sha256(output.read_bytes()).hexdigest()
-                    receipt = tmp / "deck.yf.json"
-                    receipt.write_text(json.dumps({"input": pptx_input_digest(bundled, meta, deck),
+                    receipt = tmp / "deck.pptx.yf.json"
+                    receipt.write_text(json.dumps({"type": "yf-pptx",
+                                                   "input": pptx_input_digest(bundled, meta, deck),
                                                    "output": out_sha}), encoding="utf-8")
                     out_name = _normalize_out_name(args.out_name)
                     exported_pptx_name = out_name
@@ -586,22 +672,48 @@ def main(argv: list[str] | None = None) -> None:
                 finally:
                     if native_source != entry:
                         native_source.unlink(missing_ok=True)
-            # 全部产物在暂存区就绪后统一事务提交，任一文件被占用即回滚恢复上一版，保证版本完全一致
+            # 在暂存区预渲染 review.html，将全部成品与两份预览合并进同一次原子事务提交
+            staged_review = tmp / "review.html"
+            staged_review.write_text(
+                _render_review_html(
+                    deck, meta, entry, bundled,
+                    ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name,
+                    staged_state={
+                        "html_committed": True,
+                        "preview_committed": True,
+                        "preview_origin": staged_preview,
+                        "pptx_committed": receipt is not None,
+                        "exported_pptx_name": exported_pptx_name if receipt is not None else None,
+                        "pptx_sha256": out_sha,
+                        "pptx_origin": output if receipt is not None else None,
+                    },
+                ),
+                encoding="utf-8",
+            )
             replacements: list[tuple[Path, Path]] = []
             removals: list[Path] = []
             if receipt is not None:
                 replacements.append((output, final_pptx))
             replacements.append((offline, dist / "deck.html"))
             if receipt is not None:
-                replacements.append((receipt, final_pptx.with_suffix(".yf.json")))
+                replacements.append((receipt, pptx_receipt_path(final_pptx)))
             if draft_report is not None:
                 replacements.append((draft_report, final_pptx.with_suffix(".first-draft.json")))
             elif receipt is not None:
                 removals.append(final_pptx.with_suffix(".first-draft.json"))
             if latest_pointer is not None:
                 replacements.append((latest_pointer, dist / LATEST_PPTX_POINTER))
+            preview_target = entry.with_name(".yf-preview.html")
+            if not preview_target.is_file() or preview_target.read_bytes() != bundled:
+                replacements.append((staged_preview, preview_target))
+            replacements.append((staged_review, deck / "review.html"))
             _atomic_commit_files(dist, replacements, removals)
-    review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name)
+    else:
+        if bundled is not None:
+            preview = entry.with_name(".yf-preview.html")
+            if not preview.is_file() or preview.read_bytes() != bundled:
+                preview.write_bytes(bundled)
+        review(deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name)
     print(deck / "review.html")
 
 

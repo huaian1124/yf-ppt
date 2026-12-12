@@ -1,4 +1,4 @@
-# 可编辑原生首稿（v2.8.0 单页速查）
+# 可编辑原生首稿（v2.9.0 单页速查）
 
 标准：**`1920×1080` 逻辑画布 × 2K 级清晰度（矢量无限分辨率 + 2×DPR 切片 + 1.5× 圆镜 + 2K 底图）、120fps 流畅、可编辑字表图、无硬盒有机动效、去 AI 味策展审美**。读本页直接开工。
 
@@ -25,9 +25,9 @@ python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/th
 - **真实投影字号（`1920×1080` 下 `1px = 0.5pt`！）**：**正文硬下限 `>=28px（14pt）`**、小标 `34–40px（17–20pt）`、内容主标 `56–76px（28–38pt）`、封面主标 `96–120px（48–60pt）`、页脚 `>=22px（11pt）`。推 `editorial-tech`（思源宋体大标 × 思源黑体正文 × `Bahnschrift` 等宽数字），PPTX ≥28px 自动开 `kern="1200"`；左对齐防孤字，严禁空壳大卡。
 - **按题材溯源配色 + 自动 WCAG ≥4.5:1 校准**：禁用 Tailwind/紫蓝原值，也**禁无脑全篇套暖米白默认皮**（科技/产品/发布会优先 `apple-keynote` 冷静银白 `#F5F5F7` + 纯白统一面板；学术/制造/人文可选暖宣纸/青瓷/钴蓝，或用 `extract_palette.py` 抽参考图 DNA）。引擎自动按 OKLCH 与 WCAG 数学迭代校准 `--accent-fill`（白字≥4.5:1）与 `--accent-text`（底色≥4.5:1），并注入双层接触柔影 `--shadow-card/panel`、`--ease-spring` 与三重无障碍降级；**深浅极性按章节切换**。
 - **统一面板、同心圆角、盘古空格与反套路**：同级要点优先用 **`.unified-panel` + `.hairline-row` 统一面板发丝线**（已自动适配深浅 `data-polarity`）替代碎片多卡（三卡上限 1 页）；嵌套圆角遵循 `R_inner = max(0, R_outer - padding)`；**中英文单词间加半角空格**（盘古之白）；非顺序内容勿滥标 `01/02/03`；禁 Emoji 刷屏、文字墙、AI 假名、装饰大数字与工具/DEMO 痕迹；Liquid Glass 仅限悬浮功能层/封面徽章，亮底配 `.glass-clear-dim`（35% 压暗）。
-- **尾页由 AI 自主判断三选一（优先直接调用 `smart_finale`，`mode:"auto"` 按全稿标题/载荷自动分派，亦可显式选 `decision|defense|essay`；≥2 页演示稿一律禁干瘪「感谢观看」，仅单页卡豁免；严禁捏造未提供的任务/负责人/日期，超额条目报错不静默截断，完整保留数字 `0`）**：
-  - **`decision`（业务汇报 / 立项评审 / 季度复盘）**：纯色净底 + 左拍板结论 + 右 Apple HIG `.unified-panel` 发丝面板承载 **1–4 行真实行动**（动作/负责人/节点/标签），空清单不生成假人/假排期且严格模式直接阻断，超过 4 行报错提示精简或拆页；
-  - **`defense`（答辩 / 竞赛 / 竞聘 / 职业规划）**：强相关行业真实意象 + 上半部核心主张 + 底部通栏 **1–3 项硬核指标记忆锚条**（超 3 项报错不静默丢弃），Q&A 挂屏 5–15 分钟锁死评委记忆点；
+- **尾页由 AI 自主判断三选一（优先直接调用 `smart_finale`，`mode:"auto"` 按全稿标题/载荷自动分派，亦可显式选 `decision|defense|essay`；多页稿 `>=2` 页统一禁中英文空致谢及严谨业务抒情尾页、仅单页海报卡豁免；显式决策/答辩尾页在单页与多页均逐项强校验类型与必填字段，绝不静默丢弃或捏造，保留数字 `0`）**：
+  - **`decision`（业务汇报 / 立项评审 / 季度复盘）**：纯色净底 + 左拍板结论 + 右 Apple HIG `.unified-panel` 发丝面板承载 **1–4 行真实行动**（每项必为对象且 `action` 必填；超 4 行报错、空清单阻断且不重复摘要）；
+  - **`defense`（答辩 / 竞赛 / 竞聘 / 职业规划）**：强相关行业真实意象 + 上半部核心主张 + 底部通栏 **1–3 项硬核指标记忆锚条**（每项 `value`/`label` 均必填，超 3 项报错、空清单阻断）；
   - **`essay`（公开演讲 / 发布会 / 品牌分享）**：`visual_essay_finale` + `parallax_pair`（或微动视频）做动态负空间口袋 + 双行轻重金句 + 四角画册框 + 四拍停顿电影随笔尾页。
 - **拒硬盒、零空壳、2K 清晰且 120fps**：禁 3D `prism`/方块翻页；内容页 Morph `680–900ms` 且主标题/核心卡 `delay<=80ms` 直出；原生稿 `<=12 MB`、`optical_lens` 默认 `1.5×` 2K 密度；视频主力 `video.py --preset 1080p120 --scrim-left 0.56`（可选 `1440p60` 与 `--audit-text-box` 抽首/中/末 3 帧查 WCAG 防后半段白浪吞字）。
 
@@ -64,4 +64,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/th
 ## 4. 图表、表格与闭环验收
 
 - **原生图表**：外框与图题放 HTML，绘图区写 `data-yf-native-chart="<id>"`；`yf-deck.json` 填 `charts`（`column|bar|line`, `box`, `categories`, `series`, `number_format`, `line_width_pt`, `marker_size`, `point_colors`；字体/主色/网格线默认自动继承 OKLCH 主题令牌）。`<table>`/`<ul>` 自动保留粗体、徽标色与圆点 `•`。
-- **验收与终审二问**：产 `dist/deck.pptx`（支持 `--out-name <自定义名>.pptx`，导出全套文件原子事务提交并在锁文件失败时自动回滚；摘要同时追踪标题、动效图层图片与组图 ZIP 清单，损坏指针自动容错回退）/`deck.html`/`review.html`；`build.py first-draft` 与 `verify_first_draft.py --compact --strict-aesthetic` 统一递归检查顶层与组合内 `>=14pt` 正文、阻断 7 项必过红线（剔除页码核验且保留合法产品版本号如 `v1.2.3`），并双维度报告动效与普通位图的源图/嵌入图分辨率（`asset_resolution`）、`static_precheck` 与 `playback_telemetry(unmeasured)`；另跑 `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**
+- **验收与终审二问**：产 `dist/deck.pptx`（`--out-name` 自由命名；成品、`.pptx.yf.json`/`.zip.yf.json` 双后缀回执、`web/.yf-preview.html` 与 `review.html` 同事务提交并在二次故障时保留备份；三端共用 `slides[].reference` 有序图单；`--html-only` 保持 `python -S` 纯标准库可用）/`deck.html`/`review.html`；`build.py first-draft` 与 `verify_first_draft.py --compact --strict-aesthetic` 统一解析顶层、组合与继承字号（含短正文均 `>=14pt`）、阻断 7 项必过红线（保留合法产品版本号如 `v1.2.3`），并按画幅有效裁切宽双维度报告全部可见位图分辨率（取消 400px 豁免）、`static_precheck` 与 `playback_telemetry(unmeasured)`；另跑 `verify_deck.py --skip-pptx` + `aesthetic_audit.py <render_dir> --compact`；终审必问：**① 换个完全不同行业能否原样照搬？② 每页能否删掉 1 个多余装饰而不损信息？**

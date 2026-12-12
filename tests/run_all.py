@@ -33,6 +33,12 @@ SPLIT_METHOD_TARGETS: dict[str, list[tuple[str, str]]] = {
 }
 RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+([\d.]+)s")
 SKIP_RE = re.compile(r"skipped=(\d+)")
+NODE_TESTS_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?tests\s+(\d+)\s*$")
+NODE_PASS_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?pass\s+(\d+)\s*$")
+NODE_FAIL_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?fail\s+(\d+)\s*$")
+NODE_SKIP_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?skipped\s+(\d+)\s*$")
+NODE_CANCEL_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?cancelled\s+(\d+)\s*$")
+NODE_TODO_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?todo\s+(\d+)\s*$")
 # 发布前门禁必需存在并实际执行的核心测试组，防止空目录或漏打包测试集时返回 PASS
 REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_build",
@@ -41,6 +47,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v260_smart_finale",
     "test_v270_release_integrity",
     "test_v280_review_fixes",
+    "test_v290_review_fixes",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -86,26 +93,41 @@ def _discover_runtime_python(explicit: str | None) -> str | None:
     return None
 
 
+def _parse_runner_counts(label: str, combined: str) -> tuple[int, int, bool]:
+    """按运行器分别解析测试总数、跳过/取消/待办数与解析状态（防止 Node 跳过项漏报）。"""
+    if label.endswith(".mjs"):
+        m_tests = NODE_TESTS_RE.search(combined)
+        m_pass = NODE_PASS_RE.search(combined)
+        m_fail = NODE_FAIL_RE.search(combined)
+        m_skip = NODE_SKIP_RE.search(combined)
+        m_cancel = NODE_CANCEL_RE.search(combined)
+        m_todo = NODE_TODO_RE.search(combined)
+        if not (m_tests or m_pass):
+            return 0, 0, False
+        n_pass = int(m_pass.group(1)) if m_pass else 0
+        n_fail = int(m_fail.group(1)) if m_fail else 0
+        n_skip = int(m_skip.group(1)) if m_skip else 0
+        n_cancel = int(m_cancel.group(1)) if m_cancel else 0
+        n_todo = int(m_todo.group(1)) if m_todo else 0
+        ran = int(m_tests.group(1)) if m_tests else (n_pass + n_fail + n_skip + n_cancel + n_todo)
+        skipped = n_skip + n_cancel + n_todo
+        return ran, skipped, True
+
+    m = RAN_RE.search(combined)
+    if not m:
+        return 0, 0, False
+    ran = int(m.group(1))
+    ms = SKIP_RE.search(combined)
+    skipped = int(ms.group(1)) if ms else 0
+    return ran, skipped, True
+
+
 def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, encoding="utf-8", errors="replace", timeout=180)
     dt = time.perf_counter() - t0
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
-    ran = 0
-    skipped = 0
-    parsed_count = False
-    m = RAN_RE.search(combined)
-    if m:
-        ran = int(m.group(1))
-        parsed_count = True
-    ms = SKIP_RE.search(combined)
-    if ms:
-        skipped = int(ms.group(1))
-    if label.endswith(".mjs"):
-        m_pass = re.search(r"pass\s+(\d+)", combined)
-        if m_pass:
-            ran = int(m_pass.group(1))
-            parsed_count = True
+    ran, skipped, parsed_count = _parse_runner_counts(label, combined)
     return {
         "label": label,
         "ok": proc.returncode == 0,

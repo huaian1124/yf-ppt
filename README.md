@@ -1,6 +1,6 @@
-# yf-PPT v2.8.0
+# yf-PPT v2.9.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.8.0 针对 v2.7.0 深度复审暴露的 **12 组数据完整性、防静默篡改与验收严谨性缺陷**完成全量加固：① **数据与事务安全**：`export_images.py` 拒绝输入输出路径重合防误删源图并写出 `images.yf.json` 输入清单；`build.py` 改为全量暂存后原子事务提交并在文件被占用时全量回滚上一版，摘要覆盖动效图层图片与组图 ZIP，`.yf-latest-pptx.json` 损坏/空值优雅容错；② **零伪造零丢弃尾页**：`smart_finale` 彻底移除假任务/假负责人/假日期兜底，超额行动（>4）与答辩指标（>3）显式报错不静默截断，完整保留数字 `0`；③ **无死角验收与发布门禁**：`verify_first_draft.py` 递归检查组合内文本、统一精确 `14pt` 硬下限、按画内可见面积双维度报告动效位图源图/嵌入图分辨率、剔除页码核验且对 ≥2 页短稿拦截干瘪致谢、放行合法产品版本号（如 `v1.2.3`）；`tests/run_all.py --release-gate` 阻断零作业/零测试/缺核心组/解析失败。
+yf-PPT 是一项开源演示制作 Agent Skill。v2.9.0 针对 v2.8.0 深度复审暴露的 **9 组高危边界与一致性问题**完成全面封口：① **零误删与双预览统一事务**：`export_images.py` 仅清理「同目录 + 清单在册 + 内容未手工修改」旧图，保护 `99.png` 与换目录/手工改图；`build.py` 将成品、`web/.yf-preview.html` 与 `review.html` 合并进单次原子提交，且二次故障时保留备份并写出恢复清单；`images.pptx.yf.json` 与 `images.zip.yf.json` 双后缀解耦互不覆盖；② **三端同序与标准库兼容**：预览、组图导出与校验共用纯标准库 `resolve_deck_reference_images`（交换 `slides` 顺序即刻识别并按新顺序打包），延迟导入 Pillow 恢复 `python -S` 纯标准库 `--html-only` 导出；③ **尾页/字号/分辨率与发布门禁全面收紧**：逐项严审决策/答辩数据类型与必填项（覆盖单页与多页）、铺满裁切按有效宽防超宽图虚抬并取消 400px 极小图豁免、解析继承字号与短正文及英文致谢、`tests/run_all.py` 完整解析 Node `skipped/cancelled/todo` 计数。
 
 ## 能做什么
 
@@ -23,7 +23,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.8.0 针对 v2.7.0 深度复�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.8.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.9.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到当前项目文件夹。见 [Antigravity 安装与运行](references/install.md#antigravity)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

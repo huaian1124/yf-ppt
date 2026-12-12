@@ -145,9 +145,11 @@ class V280ReviewFixesTests(unittest.TestCase):
                 tracked = [
                     deck / "dist/deck.pptx",
                     deck / "dist/deck.html",
-                    deck / "dist/deck.yf.json",
+                    deck / "dist/deck.pptx.yf.json",
                     deck / "dist/deck.first-draft.json",
                     deck / "dist/.yf-latest-pptx.json",
+                    deck / "web/.yf-preview.html",
+                    deck / "review.html",
                 ]
                 v1_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in tracked}
 
