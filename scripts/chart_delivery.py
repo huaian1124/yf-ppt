@@ -13,13 +13,111 @@ def series_grid(spec):
     series = spec["series"]
     if not cats or not series:
         raise ValueError(f"图表 {spec['id']} 缺少类别或系列。")
+    chart_states = spec.get("states")
+    if chart_states is not None and (not isinstance(chart_states, list) or len(chart_states) != len(cats)):
+        raise ValueError(f"图表 {spec['id']} 的 states 长度需与类别数一致。")
     for row in series:
         values = row["values"]
         if len(values) != len(cats):
             raise ValueError(f"图表 {spec['id']} 的类别数和数据点数需要一致。")
         if any(x is not None and (type(x) not in (float, int) or not math.isfinite(x)) for x in values):
             raise ValueError(f"图表 {spec['id']} 只接受有限数值或 null 缺测。")
+        states = row.get("states")
+        if states is not None and (not isinstance(states, list) or len(states) != len(cats)):
+            raise ValueError(f"图表 {spec['id']} 系列 {row['name']} 的 states 长度需与类别数一致。")
     return [[str(c) for c in cats], *[[str(s["name"]), *s["values"]] for s in series]]
+
+
+def _norm_state(raw) -> str:
+    txt = str(raw or "").strip().lower()
+    if txt in ("closed", "闭馆", "停用", "暂停", "不开放", "paused", "unavailable"):
+        return "closed"
+    if txt in ("missing", "缺测", "未记录", "暂无", "unknown"):
+        return "missing"
+    if txt in ("empty", "zero", "空厅"):
+        return "empty"
+    if txt in ("active", "normal", "ok"):
+        return "active"
+    return txt
+
+
+def chart_snapshot(meta, *, review_texts: dict[str, str] | None = None) -> dict:
+    """提取清单中所有图表的可读数快照（保留 0、null 缺测与显式状态），供下次改数时比对差异。"""
+    charts = {}
+    for page, slide in enumerate(meta.get("slides") or [], 1):
+        for spec in slide.get("charts") or []:
+            key = spec["id"]
+            charts[key] = {
+                "page": page,
+                "unit": str(spec.get("unit") or ""),
+                "categories": [str(c) for c in spec.get("categories") or []],
+                "states": [_norm_state(s) for s in (spec.get("states") or [])],
+                "series": [
+                    {
+                        "name": str(s.get("name") or ""),
+                        "values": list(s.get("values") or []),
+                        "states": [_norm_state(st) for st in (s.get("states") or [])],
+                    }
+                    for s in (spec.get("series") or [])
+                ],
+            }
+    return {"version": 1, "charts": charts, "review_texts": dict(review_texts or {})}
+
+
+def _same_num(a, b) -> bool:
+    if a is None or b is None:
+        return a is b
+    if type(a) in (int, float) and type(b) in (int, float):
+        return format(float(a), ".15g") == format(float(b), ".15g")
+    return a == b
+
+
+def diff_chart_snapshots(prev_snapshot: dict | None, curr_snapshot: dict | None) -> list[dict]:
+    """逐图表、逐系列、逐时点比较两次生成时的读数与状态变化。"""
+    if not isinstance(prev_snapshot, dict) or not isinstance(curr_snapshot, dict):
+        return []
+    prev_charts = prev_snapshot.get("charts") if isinstance(prev_snapshot.get("charts"), dict) else {}
+    curr_charts = curr_snapshot.get("charts") if isinstance(curr_snapshot.get("charts"), dict) else {}
+    diffs: list[dict] = []
+    for cid, curr in curr_charts.items():
+        prev = prev_charts.get(cid)
+        if not isinstance(prev, dict):
+            continue
+        cats = curr.get("categories") or []
+        c_states_all = curr.get("states") or []
+        p_states_all = prev.get("states") or []
+        curr_series = curr.get("series") or []
+        prev_series = prev.get("series") or []
+        for s_idx, cs in enumerate(curr_series):
+            if s_idx >= len(prev_series):
+                continue
+            ps = prev_series[s_idx]
+            c_vals = cs.get("values") or []
+            p_vals = ps.get("values") or []
+            c_st = cs.get("states") or []
+            p_st = ps.get("states") or []
+            for p_idx in range(min(len(c_vals), len(p_vals))):
+                old_v, new_v = p_vals[p_idx], c_vals[p_idx]
+                old_state = (p_st[p_idx] if p_idx < len(p_st) and p_st[p_idx]
+                             else (p_states_all[p_idx] if p_idx < len(p_states_all) else ""))
+                new_state = (c_st[p_idx] if p_idx < len(c_st) and c_st[p_idx]
+                             else (c_states_all[p_idx] if p_idx < len(c_states_all) else ""))
+                if not _same_num(old_v, new_v) or old_state != new_state:
+                    diffs.append({
+                        "chart": cid,
+                        "page": curr.get("page", 0),
+                        "series_idx": s_idx,
+                        "series": cs.get("name", ""),
+                        "point_idx": p_idx,
+                        "category": cats[p_idx] if p_idx < len(cats) else str(p_idx),
+                        "expr": f"{cid}:{s_idx}:{p_idx}",
+                        "unit": curr.get("unit", ""),
+                        "old": old_v,
+                        "new": new_v,
+                        "old_state": old_state,
+                        "new_state": new_state,
+                    })
+    return diffs
 
 
 def number(value, spec):
@@ -110,6 +208,164 @@ def _check_cells(body, spec, label):
                     raise ValueError(f"{label} 网页读数与清单不一致。")
 
 
+_TRACKED_ATTRS = ("data-yf-native-chart", "data-yf-value", "data-yf-count-source", "data-yf-review-source")
+_ACTIVE_CLASSES = frozenset({"on", "active", "filled", "occupied", "is-on", "selected", "checked"})
+_UNIT_CLASSES = frozenset({"seat", "cell", "slot", "unit", "dot", "item", "off", "empty", "vacant"})
+_CLOSED_TEXT_RE = re.compile(r"闭馆|停用|暂停|不开放|未开放|休馆|closed", re.I)
+_MISSING_TEXT_RE = re.compile(r"缺测|未记录|暂无数据|缺失|无记录|missing|n/a", re.I)
+_NON_METRIC_NUM_RE = re.compile(
+    r"(?:\b\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?|"
+    r"\d+\s*小时(?:自助|营业|开放|服务|值守|全天|热线)|"
+    r"第\s*\d+\s*[页章节条款项])"
+)
+
+
+class _CountDiagramParser(HTMLParser):
+    """统计显式声明 data-yf-count-source 的计数图内激活项与空位项，不改写原 HTML。"""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.active = 0
+        self.inactive = 0
+        self.text_parts: list[str] = []
+
+    def _inspect(self, tag: str, attrs):
+        a = dict(attrs)
+        classes = {c.lower() for c in (a.get("class") or "").split()}
+        is_active = bool(
+            classes & _ACTIVE_CLASSES
+            or str(a.get("data-active", "")).lower() in ("1", "true", "yes")
+            or str(a.get("data-on", "")).lower() in ("1", "true", "yes")
+            or str(a.get("data-filled", "")).lower() in ("1", "true", "yes")
+            or str(a.get("aria-checked", "")).lower() == "true"
+            or str(a.get("aria-pressed", "")).lower() == "true"
+        )
+        if is_active:
+            self.active += 1
+            return
+        is_unit = bool(
+            classes & _UNIT_CLASSES
+            or "data-active" in a or "data-on" in a or "data-filled" in a
+            or "data-seat" in a or "data-unit" in a or "data-cell" in a
+            or a.get("aria-checked") == "false" or a.get("aria-pressed") == "false"
+            or tag in ("i", "li", "rect", "circle")
+        )
+        if is_unit:
+            self.inactive += 1
+
+    def handle_starttag(self, tag, attrs):
+        self._inspect(tag, attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        self._inspect(tag, attrs)
+
+    def handle_data(self, data):
+        if data:
+            self.text_parts.append(data)
+
+
+def _resolve_point(expr: str, charts: dict):
+    """解析 chart:series:index，返回 (spec, series_idx, point_idx, value, state)。"""
+    m = re.fullmatch(r"([A-Za-z0-9_-]+):(\d+):(\d+)", expr.strip())
+    if not m or m[1] not in charts:
+        raise ValueError(f"计数图数据来源无效：{expr}")
+    spec = charts[m[1]]
+    s_idx, p_idx = int(m[2]), int(m[3])
+    try:
+        row = spec["series"][s_idx]
+        val = row["values"][p_idx]
+    except IndexError as exc:
+        raise ValueError(f"计数图数据来源越界：{expr}") from exc
+    r_states = row.get("states") or []
+    c_states = spec.get("states") or []
+    state = _norm_state(r_states[p_idx] if p_idx < len(r_states) and r_states[p_idx]
+                        else (c_states[p_idx] if p_idx < len(c_states) else ""))
+    return spec, s_idx, p_idx, val, state
+
+
+def _check_count_diagram(page: int, expr: str, attrs: dict, body: str, charts: dict) -> dict:
+    """核对声明来源的计数图激活数量，严格区分 0、null 缺测与闭馆/停用三态。"""
+    spec, s_idx, p_idx, val, expected_state = _resolve_point(expr, charts)
+    parser = _CountDiagramParser()
+    parser.feed(body)
+    parser.close()
+    text = " ".join("".join(parser.text_parts).split())
+    declared_state = _norm_state(attrs.get("data-yf-state"))
+    label = f"P{page} 计数图 {expr}"
+
+    if expected_state == "closed":
+        if parser.active != 0 or (declared_state != "closed" and not _CLOSED_TEXT_RE.search(text)):
+            raise ValueError(f"{label} 对应闭馆/停用状态，需标明 data-yf-state=\"closed\" 或闭馆说明且不得亮格，勿画成普通空厅。")
+        return {"page": page, "source": expr, "expected": val, "state": "closed", "shown": parser.active, "ok": True}
+
+    if val is None or expected_state == "missing":
+        has_missing_cue = declared_state == "missing" or bool(_MISSING_TEXT_RE.search(text))
+        if parser.active != 0 or not has_missing_cue or declared_state == "empty":
+            raise ValueError(f"{label} 对应缺测（null），需标明 data-yf-state=\"missing\" 或缺测说明，不得画成 0 格空厅。")
+        return {"page": page, "source": expr, "expected": None, "state": "missing", "shown": parser.active, "ok": True}
+
+    if declared_state in ("missing", "closed"):
+        raise ValueError(f"{label} 清单有实测值 {val}，但图区标记为 {declared_state} 状态冲突。")
+    if not isinstance(val, (int, float)) or isinstance(val, bool) or val < 0 or float(val) != int(val):
+        raise ValueError(f"{label} 的清单值 {val} 不是非负整数，无法按计数格核对。")
+    expected_count = int(val)
+    if parser.active != expected_count:
+        raise ValueError(f"{label} 显示 {parser.active} 项，与清单值 {expected_count} 不一致。")
+    return {"page": page, "source": expr, "expected": expected_count, "state": "zero" if expected_count == 0 else "active",
+            "shown": parser.active, "ok": True}
+
+
+def _match_review_diffs(source_spec: str, diffs: list[dict], charts: dict) -> list[dict]:
+    """根据 data-yf-review-source 表达式筛出本次发生变更的读数差异。"""
+    tokens = [tok.strip() for tok in re.split(r"[,;\s]+", source_spec or "") if tok.strip()]
+    if not tokens:
+        raise ValueError("data-yf-review-source 不能为空。")
+    matched: list[dict] = []
+    seen: set[tuple[str, int, int]] = set()
+    for tok in tokens:
+        m_diff = re.fullmatch(r"([A-Za-z0-9_-]+):(\d+):(\d+)-(\d+)", tok)
+        m_pt = re.fullmatch(r"([A-Za-z0-9_-]+):(\d+):(\d+)", tok)
+        m_ser = re.fullmatch(r"([A-Za-z0-9_-]+):(\d+)", tok)
+        m_chart = re.fullmatch(r"([A-Za-z0-9_-]+)", tok)
+        if m_diff:
+            cid, si, p1, p2 = m_diff[1], int(m_diff[2]), int(m_diff[3]), int(m_diff[4])
+            if cid not in charts:
+                raise ValueError(f"复查来源引用了未知图表：{tok}")
+            pts = {p1, p2}
+            cands = [d for d in diffs if d["chart"] == cid and d["series_idx"] == si and d["point_idx"] in pts]
+        elif m_pt:
+            cid, si, pi = m_pt[1], int(m_pt[2]), int(m_pt[3])
+            if cid not in charts:
+                raise ValueError(f"复查来源引用了未知图表：{tok}")
+            cands = [d for d in diffs if d["chart"] == cid and d["series_idx"] == si and d["point_idx"] == pi]
+        elif m_ser:
+            cid, si = m_ser[1], int(m_ser[2])
+            if cid not in charts:
+                raise ValueError(f"复查来源引用了未知图表：{tok}")
+            cands = [d for d in diffs if d["chart"] == cid and d["series_idx"] == si]
+        elif m_chart:
+            cid = m_chart[1]
+            if cid not in charts:
+                raise ValueError(f"复查来源引用了未知图表：{tok}")
+            cands = [d for d in diffs if d["chart"] == cid]
+        else:
+            raise ValueError(f"复查来源语法无效：{tok}")
+        for d in cands:
+            key = (d["chart"], d["series_idx"], d["point_idx"])
+            if key not in seen:
+                seen.add(key)
+                matched.append(d)
+    return matched
+
+
+def _notes_mention_old_value(notes: str, old_val) -> bool:
+    """检查讲稿是否仍出现旧数值，先剥除日期、页码与「24 小时自助」等非读数固定表达防止误报。"""
+    if old_val is None or not notes:
+        return False
+    cleaned = _NON_METRIC_NUM_RE.sub(" ", notes)
+    tok = number(old_val, {})
+    return bool(re.search(rf"(?<![0-9.]){re.escape(tok)}(?![0-9.])", cleaned))
+
+
 class _Slots(HTMLParser):
     """记录标记在源文件中的区间。保留作者的 CSS、SVG、脚本及其他字节。"""
     def __init__(self, source):
@@ -133,13 +389,13 @@ class _Slots(HTMLParser):
             self.count += 1
             self.page = self.count
         slot = None
-        if "data-yf-native-chart" in a or "data-yf-value" in a:
+        if any(k in a for k in _TRACKED_ATTRS):
             slot = (self.page, a, self.source_pos() + len(self.get_starttag_text()))
         self.stack.append((tag, previous, slot))
 
     def handle_startendtag(self, tag, attrs):
-        if any(k in ("data-yf-native-chart", "data-yf-value") for k, _ in attrs):
-            raise ValueError("图框和数据标注需使用成对的起止标签。")
+        if any(k in _TRACKED_ATTRS for k, _ in attrs):
+            raise ValueError("图框、数据标注、计数图或复查来源需使用成对的起止标签。")
 
     def handle_endtag(self, tag):
         i = len(self.stack) - 1
@@ -155,8 +411,8 @@ class _Slots(HTMLParser):
             self.slots.append((*slot, self.source_pos()))
 
 
-def prepare_charts(source, meta):
-    """返回临时源码与待核对的正文引用。绝不改写原始分片。"""
+def prepare_charts_with_report(source, meta, *, previous_snapshot: dict | None = None):
+    """返回 (临时源码, 正文引用绑定, 交付复核报告含快照差异/计数图/过时说明提示)。绝不改写原始分片与未声明正文。"""
     charts = {}
     pages = {}
     for page, slide in enumerate(meta["slides"], 1):
@@ -169,14 +425,32 @@ def prepare_charts(source, meta):
                 raise ValueError(f"图表边界无效：{key}")
             series_grid(spec)
             charts[key], pages[key] = spec, page
-    if not charts and "data-yf-native-chart" not in source.lower() and "data-yf-value" not in source.lower():
-        return source, []
+
+    curr_snap = chart_snapshot(meta)
+    value_diffs = diff_chart_snapshots(previous_snapshot, curr_snap)
+    prev_review_texts = (previous_snapshot or {}).get("review_texts") if isinstance(previous_snapshot, dict) else {}
+    if not isinstance(prev_review_texts, dict):
+        prev_review_texts = {}
+
+    lower_src = source.lower()
+    if not charts and not any(attr in lower_src for attr in _TRACKED_ATTRS):
+        return source, [], {
+            "snapshot": curr_snap,
+            "value_diffs": value_diffs,
+            "count_checks": [],
+            "review_refs": [],
+            "stale_reviews": [],
+        }
     parser = _Slots(source)
     parser.feed(source)
     parser.close()
     if any(s[2] for s in parser.stack):
         raise ValueError("有图框或数据标注未闭合。")
     found, changes, bindings = set(), [], []
+    count_checks: list[dict] = []
+    review_refs: list[dict] = []
+    stale_reviews: list[dict] = []
+    curr_review_texts: dict[str, str] = {}
     end = 0
     for page, attrs, left, right in sorted(parser.slots, key=lambda s: s[2]):
         if left < end:
@@ -184,6 +458,39 @@ def prepare_charts(source, meta):
         end = right
         page = page or (1 if not parser.count and len(meta["slides"]) == 1 else 0)
         body = source[left:right]
+        if "data-yf-count-source" in attrs:
+            expr = attrs["data-yf-count-source"] or ""
+            if not page or "data-yf-native-chart" in attrs or "data-yf-value" in attrs:
+                raise ValueError(f"计数图来源需标注在页内独立容器上：{expr}")
+            count_checks.append(_check_count_diagram(page, expr, attrs, body, charts))
+            continue
+        if "data-yf-review-source" in attrs:
+            ref_spec = attrs["data-yf-review-source"] or ""
+            if not page or "data-yf-native-chart" in attrs:
+                raise ValueError(f"复查来源需标注在页内说明元素上：{ref_spec}")
+            plain_text = " ".join(unescape(re.sub(r"<[^>]*>", "", body)).split())
+            matched = _match_review_diffs(ref_spec, value_diffs, charts)
+            ref_key = f"P{page}:{ref_spec}:{attrs.get('data-morph-id') or len(curr_review_texts)}"
+            curr_review_texts[ref_key] = plain_text
+            review_refs.append({
+                "page": page,
+                "source": ref_spec,
+                "text": plain_text,
+                "anchor": attrs.get("data-morph-id"),
+            })
+            if matched:
+                old_text = prev_review_texts.get(ref_key)
+                if old_text is None or old_text == plain_text:
+                    delta_txt = "；".join(f"{d['expr']}({d['old']}→{d['new']})" for d in matched[:4])
+                    stale_reviews.append({
+                        "page": page,
+                        "kind": "review_copy",
+                        "source": ref_spec,
+                        "text": plain_text,
+                        "changes": matched,
+                        "message": f"P{page} 说明「{plain_text[:40]}」关联的数据已变更（{delta_txt}），原句未同步改写，请复核是否过时。",
+                    })
+            continue
         if "data-yf-value" in attrs:
             expr = attrs["data-yf-value"] or ""
             if not page or "data-yf-native-chart" in attrs or "<" in body:
@@ -220,9 +527,58 @@ def prepare_charts(source, meta):
             _check_cells(body, spec, label)
     if missing := charts.keys() - found:
         raise ValueError("网页缺少图框：" + "、".join(f"P{pages[k]} {k}" for k in sorted(missing)))
+
+    # 讲稿复查：仅在有关联图表数值变更且讲稿出现旧值或显式声明 review_sources 时提醒，不改写讲稿原文
+    if value_diffs:
+        for page_no, slide in enumerate(meta.get("slides") or [], 1):
+            notes = str(slide.get("notes") or "").strip()
+            if not notes:
+                continue
+            slide_chart_ids = {c["id"] for c in (slide.get("charts") or []) if isinstance(c, dict) and c.get("id")}
+            explicit_sources = slide.get("review_sources") or []
+            cand_diffs: list[dict] = []
+            if explicit_sources:
+                for src_expr in explicit_sources:
+                    cand_diffs.extend(_match_review_diffs(str(src_expr), value_diffs, charts))
+            else:
+                # 若本页有图表或页面上有指向变更图表的引用，则检查讲稿是否残留旧读数
+                page_ref_charts = {
+                    r["source"].split(":", 1)[0] for r in review_refs if r["page"] == page_no
+                } | {
+                    b[1].split(":", 1)[0] for b in bindings if b[0] == page_no
+                } | {
+                    c["source"].split(":", 1)[0] for c in count_checks if c["page"] == page_no
+                }
+                related = slide_chart_ids | page_ref_charts
+                cand_diffs = [d for d in value_diffs if d["chart"] in related]
+            hit_diffs = [d for d in cand_diffs if _notes_mention_old_value(notes, d["old"])]
+            if hit_diffs:
+                delta_txt = "；".join(f"{d['expr']}({d['old']}→{d['new']})" for d in hit_diffs[:4])
+                stale_reviews.append({
+                    "page": page_no,
+                    "kind": "speaker_notes",
+                    "source": ",".join(sorted({d["expr"] for d in hit_diffs})),
+                    "text": notes[:60],
+                    "changes": hit_diffs,
+                    "message": f"P{page_no} 讲稿仍含变更前读数（{delta_txt}），请复核是否需要同步修订。",
+                })
+
+    curr_snap["review_texts"] = curr_review_texts
     chunks, start = [], 0
     for a, b, value in changes:
         chunks.extend((source[start:a], value))
         start = b
     chunks.append(source[start:])
-    return "".join(chunks), bindings
+    return "".join(chunks), bindings, {
+        "snapshot": curr_snap,
+        "value_diffs": value_diffs,
+        "count_checks": count_checks,
+        "review_refs": review_refs,
+        "stale_reviews": stale_reviews,
+    }
+
+
+def prepare_charts(source, meta):
+    """兼容接口：返回临时源码与待核对的正文引用。绝不改写原始分片。"""
+    html, bindings, _ = prepare_charts_with_report(source, meta)
+    return html, bindings

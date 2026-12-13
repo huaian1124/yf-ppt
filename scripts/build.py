@@ -21,7 +21,7 @@ SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(SKILL / "scripts"))
-from chart_delivery import prepare_charts, series_grid
+from chart_delivery import prepare_charts_with_report, series_grid
 from export_images import _sha256_file
 ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
 ASSET_ATTR = re.compile(r"(\s(?:src|poster|srcset)\s*=\s*)(?:(['\"])(.*?)\2|([^\s'\"<>]+))", re.I | re.S)
@@ -284,7 +284,9 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         add_reading_table(slide, frame, spec, ink, spec.get("table_bg") or base)
 
 
-def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None, *, bindings=()) -> None:
+def add_editable_details(
+    path: Path, meta: dict, deck_dir: Path | None = None, *, bindings=(), review_refs=()
+) -> None:
     from html_to_pptx import EMU_PER_PX
     from pptx import Presentation
 
@@ -324,6 +326,9 @@ def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None, *
     if bindings:
         from native_charts import bind_values
         bind_values(pptx, bindings)
+    if review_refs:
+        from native_charts import bind_review_sources
+        bind_review_sources(pptx, review_refs)
     pptx.save(path)
 
 
@@ -741,9 +746,22 @@ def main(argv: list[str] | None = None) -> None:
         result = assemble_from_slides_dir(parts, entry, theme_path=entry.parent / "theme.json", ratio=ratio)
         print(f"deck_shell: {result['slide_count']} 页，{entry}")
     bundled = None
+    bindings = []
+    chart_delivery_report: dict = {}
+    prev_chart_snapshot = None
+    chart_snapshot_path = deck / "dist" / ".yf-chart-snapshot.json"
+    if chart_snapshot_path.is_file():
+        try:
+            raw_snap = json.loads(chart_snapshot_path.read_text(encoding="utf-8"))
+            if isinstance(raw_snap, dict):
+                prev_chart_snapshot = raw_snap
+        except (OSError, ValueError):
+            prev_chart_snapshot = None
     if entry.is_file():
         source = entry.read_text(encoding="utf-8")
-        source, bindings = prepare_charts(source, meta)
+        source, bindings, chart_delivery_report = prepare_charts_with_report(
+            source, meta, previous_snapshot=prev_chart_snapshot
+        )
         bundled = offline_html(deck, entry, source).encode("utf-8")
         canvas = CANVAS_MARKER.search(source)
         if canvas:
@@ -796,11 +814,24 @@ def main(argv: list[str] | None = None) -> None:
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
-                    add_editable_details(output, meta, deck, bindings=bindings)
+                    add_editable_details(
+                        output, meta, deck, bindings=bindings,
+                        review_refs=chart_delivery_report.get("review_refs") or (),
+                    )
                     if args.action == "first-draft":
                         from verify_first_draft import audit
 
                         outcome = audit(output, strict_aesthetic=not args.no_strict_aesthetic)
+                        if chart_delivery_report.get("value_diffs"):
+                            outcome["quality"]["chart_integrity"]["value_diffs"] = chart_delivery_report["value_diffs"]
+                        if chart_delivery_report.get("count_checks"):
+                            outcome["quality"]["chart_integrity"]["count_checks"] = chart_delivery_report["count_checks"]
+                        if chart_delivery_report.get("stale_reviews"):
+                            outcome["quality"]["chart_integrity"]["stale_reviews"] = chart_delivery_report["stale_reviews"]
+                            for sr in chart_delivery_report["stale_reviews"]:
+                                msg = sr["message"]
+                                if msg not in outcome["warnings"]:
+                                    outcome["warnings"].append(msg)
                         if not outcome["ok"]:
                             raise ValueError("原生首稿未通过结构、转场与必过红线核验\n" + "\n".join(outcome["errors"]))
                         draft_report = tmp / "deck.first-draft.json"
@@ -841,6 +872,16 @@ def main(argv: list[str] | None = None) -> None:
                 ),
                 encoding="utf-8",
             )
+            staged_chart_snapshot = None
+            snap_payload = chart_delivery_report.get("snapshot")
+            if isinstance(snap_payload, dict) and snap_payload.get("charts"):
+                staged_chart_snapshot = tmp / ".yf-chart-snapshot.json"
+                staged_chart_snapshot.write_text(
+                    json.dumps(snap_payload, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+            for sr in chart_delivery_report.get("stale_reviews") or ():
+                print(f"yf-PPT 改数复查提示：{sr['message']}", file=sys.stderr)
             replacements: list[tuple[Path, Path]] = []
             removals: list[Path] = []
             if receipt is not None:
@@ -854,6 +895,8 @@ def main(argv: list[str] | None = None) -> None:
                 removals.append(final_pptx.with_suffix(".first-draft.json"))
             if latest_pointer is not None:
                 replacements.append((latest_pointer, dist / LATEST_PPTX_POINTER))
+            if staged_chart_snapshot is not None:
+                replacements.append((staged_chart_snapshot, dist / ".yf-chart-snapshot.json"))
             if preview_changed:
                 replacements.append((staged_preview, preview_target))
             replacements.append((staged_review, deck / "review.html"))

@@ -17,7 +17,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from native_charts import audit_charts
-from text_review import PERIOD, PUNCT, check_region, critical, headline_rank, similar
+from text_review import PERIOD, PUNCT, analyze_morph_pair_semantics, check_region, critical, headline_rank, similar
 from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
 
 NS = {
@@ -328,13 +328,24 @@ def _has_three_equal_cards(slide, slide_w: int, slide_h: int) -> bool:
     return False
 
 
-def audit(path: Path, *, strict_aesthetic: bool = False):
+def audit(
+    path: Path,
+    *,
+    strict_aesthetic: bool = False,
+    delivery_mode: str = "auto",
+    previous_snapshot: dict | None = None,
+):
     deck = Presentation(path)
+    mode = str(delivery_mode or "auto").strip().lower()
+    if mode not in ("auto", "motion", "static", "template"):
+        raise ValueError(f"不支持的 delivery_mode：{delivery_mode}（可用：auto|motion|static|template）")
+    allow_static = mode in ("static", "template")
     errors, warnings, pages = [], [], []
     anti_ai_flags: set[str] = set()
     previous = None
     pair_report = []
-    chart_report = audit_charts(deck, errors, warnings)
+    background_risks: list[dict] = []
+    chart_report = audit_charts(deck, errors, warnings, previous_snapshot=previous_snapshot)
     media = []
     media_files = 0
     with ZipFile(path) as package:
@@ -586,8 +597,11 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     visible_text = (not is_page_num_only and compact_len >= 3
                                     and _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h,
                                                               deck.slide_width, deck.slide_height) > 0)
-                    eff_bg = check_region(leaf_idx, leaf_shapes, deck.slide_width, deck.slide_height,
-                                          slide_solid_bg, timed, region_issues, pending)
+                    eff_bg = check_region(
+                        leaf_idx, leaf_shapes, deck.slide_width, deck.slide_height,
+                        slide_solid_bg, timed, region_issues, pending,
+                        page=page, risks=background_risks,
+                    )
                     sh_fill_el = shape._element.find("./p:spPr/a:solidFill/a:srgbClr", NS)
                     is_short_badge = sh_fill_el is not None and compact_len <= 4
                     exempt_font_floor = is_page_num_only or (not important and (
@@ -754,6 +768,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             organic_primitives.add("bookend_blinds")
         if previous is not None:
             prior_page, prior = previous
+            subject_pairs: list[dict] = []
             if trans_kind in ("prism", "push", "wipe", "zoom", "blinds") or (
                 trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
             ):
@@ -765,10 +780,11 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     )
                 special = ((trans_kind == "blinds" and (len(pages) == 1 or len(pages) == total_visible-1)
                             and total_visible >= 4) or trans_kind == "fade")
-                if strict_aesthetic and not special:
+                if strict_aesthetic and not special and not allow_static:
                     errors.append(f"第 {prior_page}→{page} 页为 {trans_kind}，默认首稿要求原生对象平滑转换。")
             elif trans_kind != "morph":
-                errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
+                if not allow_static:
+                    errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
                 transition_kinds.add(trans_kind)
             else:
                 morph_pairs += 1
@@ -779,8 +795,13 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     if m:
                         transitions.append(name)
                         before, after = prior[name], current[name]
+                        sem = analyze_morph_pair_semantics(name, before, after)
+                        subject_pairs.append(sem)
                         text_changed = before.has_text_frame and after.has_text_frame and before.text != after.text
-                        if text_changed and before.text.strip() and after.text.strip():
+                        if sem["kind"] == "unit_mismatch":
+                            pending.add(sem["note"])
+                            warnings.append(f"第 {prior_page}→{page} 页 {sem['note']}。")
+                        elif sem["kind"] == "text_changed" and text_changed and before.text.strip() and after.text.strip():
                             pending.add(f"{name} 文字发生变化，请核对主体是否一致")
                         only_box = (before.shape_type == MSO_SHAPE_TYPE.TEXT_BOX and not text_changed
                                     and before.left == after.left and before.top == after.top
@@ -788,7 +809,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                                     and before._element.txBody.xml == after._element.txBody.xml)
                         if only_box:
                             pending.add(f"{name} 仅文字框尺寸变化，请确认实际字形移动")
-                        elif m["hero"]:
+                        elif m["hero"] and sem["kind"] != "unit_mismatch":
                             hero_anchors.append(name)
                         if m["rotated"]:
                             page_rotated = True
@@ -796,19 +817,26 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                         if m["reshaped"]:
                             transition_kinds.add("morph+reshape")
                 if not transitions:
-                    errors.append(f"第 {prior_page}→{page} 页缺少同名、同类型且发生位移、缩放、旋转或裁剪的可见对象。")
+                    if not allow_static:
+                        errors.append(f"第 {prior_page}→{page} 页缺少同名、同类型且发生位移、缩放、旋转或裁剪的可见对象。")
                 elif hero_anchors:
                     hero_morph_count += 1
                 else:
                     weak_text = all(current[n].shape_type == MSO_SHAPE_TYPE.TEXT_BOX for n in transitions)
                     msg = f"第 {prior_page}→{page} 页仅检测到细轨、小对象或文字框变化（{', '.join(transitions)}），请核对可见主体。"
-                    (errors if strict_aesthetic and weak_text else warnings).append(msg)
+                    (errors if (strict_aesthetic and weak_text and not allow_static) else warnings).append(msg)
                 if page_rotated:
                     rotated_morph_pairs += 1
 
-            pair_report.append({"from": prior_page, "to": page, "transition": trans_kind,
-                                "moving": transitions, "subjects": hero_anchors,
-                                "review": sorted(v for v in pending if "主体" in v or "字形" in v)})
+            pair_report.append({
+                "from": prior_page,
+                "to": page,
+                "transition": trans_kind,
+                "moving": transitions,
+                "subjects": hero_anchors,
+                "subject_pairs": subject_pairs,
+                "review": sorted(v for v in pending if "主体" in v or "字形" in v or "单位" in v),
+            })
         pages.append({
             "page": page, "editable_items": len(native), "heading": headline,
             "title_placeholder": title_ph, "review": sorted(pending),
@@ -819,7 +847,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
 
     if not pages:
         errors.append("没有可放映的幻灯片。")
-    elif total_visible >= 2 and morph_pairs == 0:
+    elif total_visible >= 2 and morph_pairs == 0 and not allow_static:
         errors.append("整套首稿须以原生对象平滑转换（Morph）为主干。")
 
     size_bytes = path.stat().st_size
@@ -1002,6 +1030,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     static_smoothness_pass = size_within_budget and no_fragmented_images
 
     quality = {
+        "delivery_mode": mode,
         "hero_morph_ratio": hero_ratio,
         "visible_pair_coverage": {
             "total": len(pair_report), "with_subject": hero_morph_count,
@@ -1010,6 +1039,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             "pairs": pair_report,
         },
         "chart_integrity": chart_report,
+        "background_risks": background_risks,
         "review_pages": [p["page"] for p in pages if p["review"]],
         "rotated_morph_pairs": rotated_morph_pairs,
         "rhythm_transitions": rhythm_pairs,
@@ -1052,6 +1082,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     }
     return {
         "ok": not errors, "sha256": sha256(path.read_bytes()).hexdigest(),
+        "delivery_mode": mode,
         "visible_slides": len(pages), "media_relations": len(media),
         "strict_aesthetic": strict_aesthetic, "rule_tiers": rule_tiers,
         "quality": quality, "warnings": warnings, "pages": pages, "errors": errors,
@@ -1067,8 +1098,14 @@ def main():
         action="store_true",
         help="严格核对正文、颜色对比、可见性、内容与跨页联动，风格偏好只提示",
     )
+    parser.add_argument(
+        "--delivery-mode",
+        choices=("auto", "motion", "static", "template"),
+        default="auto",
+        help="auto/motion 核验跨页对象联动；static/template 保留静态稿与原模板边界，不强制要求 Morph",
+    )
     args = parser.parse_args()
-    result = audit(args.pptx, strict_aesthetic=args.strict_aesthetic)
+    result = audit(args.pptx, strict_aesthetic=args.strict_aesthetic, delivery_mode=args.delivery_mode)
     if args.compact:
         result["quality"]["visible_pair_coverage"].pop("pairs", None)
         slim = {

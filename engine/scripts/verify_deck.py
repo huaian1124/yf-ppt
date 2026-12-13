@@ -12,6 +12,7 @@ import functools
 import hashlib
 import html
 import http.server
+from io import BytesIO
 import json
 import math
 import os
@@ -307,6 +308,130 @@ def _attach_local_font_route_guard(context: Any) -> None:
         context.route("**/*", _route_handler)
     except Exception:
         pass
+
+
+def _wcag_contrast_rgb(fg_rgb: tuple[int, int, int], bg_rgb: tuple[int, int, int]) -> float:
+    """按 W3C WCAG 2.1 相对亮度计算两色对比度（1.0 ~ 21.0）。"""
+    def _lum(rgb: tuple[int, int, int]) -> float:
+        vals = [c / 255.0 for c in rgb]
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    la, lb = _lum(fg_rgb), _lum(bg_rgb)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _suggest_region_direction(
+    bg_img: Image.Image,
+    fg_rgb: tuple[int, int, int],
+    bbox: list[int],
+    role: str,
+) -> str:
+    """评估四周边带对同一前景色的局部对比度，避开中心主体区域，给出可执行的移位或裁剪方向。"""
+    if role == "line":
+        return "提高细线/轮廓与背景的明暗差，或移除冲突底纹，保持实心与空心可辨。"
+    w, h = bg_img.size
+    bands = {
+        "上方": (int(w * 0.08), int(h * 0.04), int(w * 0.92), max(int(h * 0.04) + 8, int(h * 0.22))),
+        "下方": (int(w * 0.08), int(h * 0.78), int(w * 0.92), max(int(h * 0.78) + 8, int(h * 0.96))),
+        "左侧": (int(w * 0.04), int(h * 0.14), max(int(w * 0.04) + 8, int(w * 0.28)), int(h * 0.86)),
+        "右侧": (int(w * 0.72), int(h * 0.14), max(int(w * 0.72) + 8, int(w * 0.96)), int(h * 0.86)),
+    }
+    px = bg_img.load()
+    best_side, best_min = "", 0.0
+    for side, (x0, y0, x1, y1) in bands.items():
+        sx = max(4, (x1 - x0) // 16)
+        sy = max(4, (y1 - y0) // 10)
+        ratios = [
+            _wcag_contrast_rgb(fg_rgb, px[ix, iy][:3])
+            for ix in range(max(0, x0), min(w, x1), sx)
+            for iy in range(max(0, y0), min(h, y1), sy)
+        ]
+        if ratios:
+            low = min(ratios)
+            if low > best_min:
+                best_min = low
+                best_side = side
+    if best_side and best_min >= 4.5:
+        return f"可将文字移至页面{best_side}较干净区域（最低对比约 {best_min:.1f}:1），或向反方向微调背景裁剪以保留中心主体。"
+    if best_side:
+        return f"周边以{best_side}相对更干净（最低约 {best_min:.1f}:1）；建议优先调整图片裁剪/换图或将标题移到图外，其次再在文字接触区加局部渐变遮罩。"
+    return "建议将文字移至干净区域或调整背景裁剪（保留中心主体），勿遮盖证据原图。"
+
+
+def analyze_region_background_risks(
+    bg_img: Image.Image,
+    targets: list[dict[str, Any]],
+    *,
+    slide_number: int = 1,
+    bg_image_path: str | None = None,
+) -> list[dict[str, Any]]:
+    """按目标 bbox 采样隐藏前景后的真实背景像素，输出低对比局部区域、实测比值与调整方向。"""
+    rgb_img = bg_img.convert("RGB")
+    w, h = rgb_img.size
+    px = rgb_img.load()
+    risks: list[dict[str, Any]] = []
+    for item in targets:
+        bbox = item.get("bbox") or [0, 0, 0, 0]
+        fg = item.get("fg_rgb")
+        role = str(item.get("role") or "text")
+        threshold = float(item.get("threshold") or (3.0 if role == "line" else 4.5))
+        sample_mode = str(item.get("sample_mode") or ("edge" if role == "line" else "area"))
+        x0 = max(0, min(w - 1, int(bbox[0])))
+        y0 = max(0, min(h - 1, int(bbox[1])))
+        x1 = max(x0, min(w, int(bbox[2])))
+        y1 = max(y0, min(h, int(bbox[3])))
+        if not fg or len(fg) < 3 or x1 <= x0 or y1 <= y0:
+            risks.append({
+                "slide": slide_number,
+                "role": role,
+                "selector": str(item.get("selector") or ""),
+                "text": str(item.get("text") or "")[:40],
+                "bbox": [int(v) for v in bbox[:4]],
+                "min_contrast": None,
+                "max_contrast": None,
+                "threshold": threshold,
+                "status": "manual_review",
+                "suggestion": "无法还原该区域有效底色，请人工核对成图，不编造对比度分数。",
+                "bg_image": bg_image_path,
+            })
+            continue
+        fg_rgb = (int(fg[0]), int(fg[1]), int(fg[2]))
+        ratios: list[float] = []
+        if sample_mode == "edge":
+            step_x = max(1, (x1 - x0) // 48)
+            step_y = max(1, (y1 - y0) // 48)
+            for ix in range(x0, x1, step_x):
+                ratios.append(_wcag_contrast_rgb(fg_rgb, px[ix, y0][:3]))
+                ratios.append(_wcag_contrast_rgb(fg_rgb, px[ix, max(y0, y1 - 1)][:3]))
+            for iy in range(y0, y1, step_y):
+                ratios.append(_wcag_contrast_rgb(fg_rgb, px[x0, iy][:3]))
+                ratios.append(_wcag_contrast_rgb(fg_rgb, px[max(x0, x1 - 1), iy][:3]))
+        else:
+            step_x = max(2, (x1 - x0) // 64)
+            step_y = max(2, (y1 - y0) // 36)
+            for ix in range(x0, x1, step_x):
+                for iy in range(y0, y1, step_y):
+                    ratios.append(_wcag_contrast_rgb(fg_rgb, px[ix, iy][:3]))
+        if not ratios:
+            continue
+        lo, hi = round(min(ratios), 2), round(max(ratios), 2)
+        if lo < threshold:
+            risks.append({
+                "slide": slide_number,
+                "role": role,
+                "selector": str(item.get("selector") or ""),
+                "text": str(item.get("text") or "")[:40],
+                "bbox": [x0, y0, x1, y1],
+                "min_contrast": lo,
+                "max_contrast": hi,
+                "threshold": threshold,
+                "status": "low_contrast",
+                "suggestion": _suggest_region_direction(rgb_img, fg_rgb, [x0, y0, x1, y1], role),
+                "bg_image": bg_image_path,
+            })
+    return risks
 
 
 def _safe_page_screenshot(page: Any, out_path: Path, *, timeout_ms: int = 15000) -> None:
@@ -772,6 +897,7 @@ def capture_html_slides(
             page = context.new_page()
             loaded_once = False
             can_fast_switch = False
+            bg_audit_stats: dict[str, Any] = {"extra_renders": 0, "extra_ms": 0.0, "pages_sampled": []}
 
             for idx in capture_indices:
                 console_errors: list[str] = []
@@ -1564,6 +1690,92 @@ def capture_html_slides(
                             }
                         }
 
+                        // 按需探测复杂背景（照片/渐变/斜纹/半透明层）上的文本、图例与关键细线；纯色页不触发额外背景截图
+                        const parseRgb = (raw) => {
+                            const m = String(raw || '').match(/rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/i);
+                            if (!m) return null;
+                            return [Math.round(Number(m[1])), Math.round(Number(m[2])), Math.round(Number(m[3])), m[4] === undefined ? 1 : Number(m[4])];
+                        };
+                        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+                        const scopeRoot = activeSlide || document.body;
+                        const complexLayers = [];
+                        for (const el of scopeRoot ? [scopeRoot, ...scopeRoot.querySelectorAll('*')] : []) {
+                            const r = el.getBoundingClientRect();
+                            if (r.width < 12 || r.height < 12) continue;
+                            const cs = getComputedStyle(el);
+                            if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+                            const bgImg = cs.backgroundImage || 'none';
+                            const bgRgba = parseRgb(cs.backgroundColor);
+                            const hasBgImg = bgImg !== 'none';
+                            const isPhotoOrSvg = (el.tagName === 'IMG' && el.naturalWidth > 0) || el.tagName === 'CANVAS';
+                            const isTranslucentBg = bgRgba && bgRgba[3] > 0.02 && bgRgba[3] < 0.96;
+                            if (hasBgImg || isPhotoOrSvg || isTranslucentBg) {
+                                complexLayers.push({ el, rect: r, hasBgImg, isPhotoOrSvg });
+                            }
+                        }
+                        const bgRiskTargets = [];
+                        if (complexLayers.length > 0 && scopeRoot) {
+                            let targetIdx = 0;
+                            const hasComplexBackdrop = (el, r) => {
+                                const selfCs = getComputedStyle(el);
+                                const selfBg = parseRgb(selfCs.backgroundColor);
+                                if (selfBg && selfBg[3] >= 0.98 && (selfCs.backgroundImage || 'none') === 'none') {
+                                    return false;
+                                }
+                                for (let p = el.parentElement; p; p = p.parentElement) {
+                                    const pcs = getComputedStyle(p);
+                                    if ((pcs.backgroundImage || 'none') !== 'none') return true;
+                                    const pbg = parseRgb(pcs.backgroundColor);
+                                    if (pbg && pbg[3] >= 0.98) break;
+                                    if (p === scopeRoot) break;
+                                }
+                                return complexLayers.some(L => L.el !== el && !el.contains(L.el) && overlaps(r, L.rect));
+                            };
+                            for (const el of scopeRoot.querySelectorAll('*')) {
+                                if (bgRiskTargets.length >= 48) break;
+                                const r = el.getBoundingClientRect();
+                                if (r.width < 4 || r.height < 4 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) continue;
+                                const cs = getComputedStyle(el);
+                                if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+                                const directText = Array.from(el.childNodes)
+                                    .filter(n => n.nodeType === 3)
+                                    .map(n => n.textContent || '')
+                                    .join('')
+                                    .trim();
+                                const explicitCheck = el.hasAttribute('data-yf-contrast-check');
+                                const bWidths = [
+                                    parseFloat(cs.borderTopWidth || '0') || 0,
+                                    parseFloat(cs.borderRightWidth || '0') || 0,
+                                    parseFloat(cs.borderBottomWidth || '0') || 0,
+                                    parseFloat(cs.borderLeftWidth || '0') || 0,
+                                ];
+                                const hasLineBorder = Math.max(...bWidths) >= 0.75 && cs.borderStyle !== 'none';
+                                const selfBg = parseRgb(cs.backgroundColor);
+                                const isHollowOutline = hasLineBorder && (!selfBg || selfBg[3] < 0.2) && !directText && r.width <= 120 && r.height <= 120;
+                                if (!directText && !isHollowOutline && !explicitCheck) continue;
+                                if (!hasComplexBackdrop(el, r)) continue;
+                                const fgRgba = parseRgb(isHollowOutline ? (cs.borderTopColor || cs.color) : cs.color);
+                                if (!fgRgba || fgRgba[3] < 0.05) continue;
+                                const fontSize = parseFloat(cs.fontSize || '16') || 16;
+                                const isLegend = Boolean(el.closest('[data-yf-legend], .legend, figcaption')) || /图例|legend/i.test(el.className || '');
+                                const role = isHollowOutline || el.getAttribute('data-yf-contrast-check') === 'line'
+                                    ? 'line'
+                                    : (isLegend ? 'legend' : (fontSize >= 36 ? 'large_text' : 'text'));
+                                const tid = 't' + (++targetIdx);
+                                el.setAttribute('data-yf-bg-target', tid);
+                                bgRiskTargets.push({
+                                    tid,
+                                    role,
+                                    selector: describeNode(el, ''),
+                                    text: directText.slice(0, 40),
+                                    bbox: [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.right), Math.ceil(r.bottom)],
+                                    fg_rgb: [fgRgba[0], fgRgba[1], fgRgba[2]],
+                                    threshold: role === 'line' ? 3.0 : 4.5,
+                                    sample_mode: role === 'line' ? 'edge' : 'area',
+                                });
+                            }
+                        }
+
                         return {
                             innerWidth: window.innerWidth,
                             innerHeight: window.innerHeight,
@@ -1583,6 +1795,7 @@ def capture_html_slides(
                             domTextLen,
                             svgCount: svgs,
                             chartIssues,
+                            bgRiskTargets,
                             headerRect,
                             pageNumRect,
                         };
@@ -1593,6 +1806,50 @@ def capture_html_slides(
                 shot_path = out_dir / f"html-s{idx}.png"
                 _safe_page_screenshot(page, shot_path, timeout_ms=15000)
 
+                # 仅在探测到复杂背景（照片/渐变/斜纹/透明叠层）压字或压细线时，按需执行 1 次背景采样
+                bg_targets = metrics.get("bgRiskTargets") or []
+                slide_bg_risks: list[dict[str, Any]] = []
+                if bg_targets:
+                    t_bg0 = time.perf_counter()
+                    style_tag = None
+                    try:
+                        style_tag = page.add_style_tag(content="[data-yf-bg-target]{visibility:hidden!important}")
+                        bg_bytes = page.screenshot(timeout=15000)
+                        bg_audit_stats["extra_renders"] += 1
+                        bg_audit_stats["pages_sampled"].append(idx)
+                        with Image.open(BytesIO(bg_bytes)) as raw_bg:
+                            bg_shot_path = out_dir / f"html-s{idx}-bg.png"
+                            slide_bg_risks = analyze_region_background_risks(
+                                raw_bg, bg_targets, slide_number=idx, bg_image_path=str(bg_shot_path)
+                            )
+                            if slide_bg_risks:
+                                raw_bg.save(bg_shot_path)
+                    except Exception:
+                        slide_bg_risks = [{
+                            "slide": idx,
+                            "role": "region",
+                            "selector": "slide",
+                            "text": "",
+                            "bbox": [0, 0, width, height],
+                            "min_contrast": None,
+                            "max_contrast": None,
+                            "threshold": 4.5,
+                            "status": "manual_review",
+                            "suggestion": "背景采样异常，无法还原真实底色，请人工核对成图，不编造分数。",
+                            "bg_image": None,
+                        }]
+                    finally:
+                        if style_tag is not None:
+                            try:
+                                style_tag.evaluate("el => el.remove()")
+                            except Exception:
+                                pass
+                        try:
+                            page.evaluate("() => document.querySelectorAll('[data-yf-bg-target]').forEach(n => n.removeAttribute('data-yf-bg-target'))")
+                        except Exception:
+                            pass
+                        bg_audit_stats["extra_ms"] += round((time.perf_counter() - t_bg0) * 1000.0, 1)
+
                 page.remove_listener("console", on_console)
                 page.remove_listener("pageerror", on_pageerror)
                 page.remove_listener("requestfailed", on_req_failed)
@@ -1602,6 +1859,7 @@ def capture_html_slides(
                         "slide": idx,
                         "screenshot": str(shot_path),
                         "metrics": metrics,
+                        "background_risks": slide_bg_risks,
                         "console_errors": console_errors,
                         "page_errors": page_errors,
                         "failed_requests": failed_requests,
@@ -1972,12 +2230,25 @@ def capture_html_slides(
 
     warnings.extend(audit_html_glass_discipline(html_path))
 
+    all_bg_risks: list[dict[str, Any]] = []
+    for item in results:
+        for risk in item.get("background_risks") or []:
+            all_bg_risks.append(risk)
+            ratio_txt = f"{risk['min_contrast']:.2f}:1<{risk['threshold']:.1f}:1" if risk.get("min_contrast") is not None else "人工复核"
+            label_txt = risk.get("text") or risk.get("selector") or risk.get("role")
+            warnings.append(
+                f"Slide {risk['slide']}: background-region-risk ({risk['role']}) — {label_txt!r} "
+                f"at {risk['bbox']} ({ratio_txt}); {risk['suggestion']}"
+            )
+
     return {
         "ok": len(issues) == 0,
         "width": width,
         "height": height,
         "issues": issues,
         "warnings": warnings,
+        "background_risks": all_bg_risks,
+        "background_audit_stats": bg_audit_stats,
         "slides": results,
         "interactive_viewport_check": interactive_check,
     }

@@ -20,7 +20,7 @@ import time
 
 REPO = Path(__file__).resolve().parents[1]
 TESTS_DIR = REPO / "tests"
-PLAYWRIGHT_TEST_FILES = {"test_verify_summary.py"}
+PLAYWRIGHT_TEST_FILES = {"test_verify_summary.py", "test_v2150_bg_browser.py"}
 PLAYWRIGHT_EXTRA_TARGETS = [
     ("test_build.BuildBrowserTests", "tests.test_build.BuildBrowserTests"),
 ]
@@ -53,6 +53,8 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v2120_optimization",
     "test_v2130_editorial",
     "test_v2140_delivery",
+    "test_v2150_design_audit",
+    "test_v2150_bg_browser",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -235,9 +237,10 @@ def main(argv: list[str] | None = None) -> int:
     # LPT（最长作业优先）排序：重型浏览器与图像处理任务先入池，消除多核末尾长尾等待
     heavy_priority = {
         "test_v2100_review_fixes": 0, "test_cinematic": 1, "test_verify_summary": 2,
-        "test_morph.native_morph": 3, "test_morph.bg_align": 4,
-        "test_build.BuildBrowserTests": 5, "test_v116_motion_kit": 6, "test_group_report": 7,
-        "test_native_motion": 8, "test_high_motion": 9,
+        "test_v2150_bg_browser": 3,
+        "test_morph.native_morph": 4, "test_morph.bg_align": 5,
+        "test_build.BuildBrowserTests": 6, "test_v116_motion_kit": 7, "test_group_report": 8,
+        "test_native_motion": 9, "test_high_motion": 10,
     }
     if not args.serial:
         jobs.sort(key=lambda item: (heavy_priority.get(item[0], 50), item[0]))

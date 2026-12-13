@@ -11,7 +11,7 @@ from zipfile import ZipFile, BadZipFile
 from lxml import etree
 from pptx.oxml.xmlchemy import OxmlElement
 
-from chart_delivery import resolve_value, series_grid
+from chart_delivery import diff_chart_snapshots, resolve_value, series_grid
 
 _EXT = "{D71840A9-08A9-4DF2-B2EE-24793B9B92FD}"
 _TAG = "{urn:yf-ppt:chart:1}source"
@@ -61,6 +61,22 @@ def bind_values(pptx, bindings):
         if len(shapes) != 1:
             raise ValueError(f"P{page} {expr} 需匹配唯一的正文文本框。同文时请指定 data-morph-id。")
         mark(shapes[0], ref=expr, template=template)
+
+
+def bind_review_sources(pptx, review_refs):
+    """将显式声明 data-yf-review-source 的解释句关联记录写入扩展节点，不改写原句。"""
+    for item in review_refs or ():
+        page = int(item["page"])
+        text = str(item.get("text") or "")
+        anchor = item.get("anchor")
+        shapes = [
+            sh for sh in pptx.slides[page - 1].shapes
+            if sh.has_text_frame
+            and "".join(sh.text.split()) == "".join(text.split())
+            and (not anchor or sh.name == "!!" + anchor)
+        ]
+        if len(shapes) == 1:
+            mark(shapes[0], review_source=str(item["source"]), review_text=text)
 
 
 def _workbook(blob):
@@ -219,9 +235,17 @@ def add_reading_table(slide, frame, spec, ink, bg):
     mark(box, table=spec["id"], digest=_hash(_table_values(table)))
 
 
-def audit_charts(deck, errors, warnings):
-    report = {"charts": 0, "values_checked": 0, "bindings_checked": 0, "unverified": []}
-    charts, bindings = {}, []
+def audit_charts(deck, errors, warnings, *, previous_snapshot: dict | None = None):
+    report = {
+        "charts": 0,
+        "values_checked": 0,
+        "bindings_checked": 0,
+        "unverified": [],
+        "value_diffs": [],
+        "stale_reviews": [],
+    }
+    charts, bindings, review_shapes = {}, [], []
+    curr_snap_charts = {}
     for page, slide in enumerate(deck.slides, 1):
         if slide._element.get("show") in ("0", "false"):
             continue
@@ -235,6 +259,8 @@ def audit_charts(deck, errors, warnings):
                     info = _source(shape)
                     if info.get("ref"):
                         bindings.append((page, shape.text, info))
+                    if info.get("review_source"):
+                        review_shapes.append((page, shape.text, info))
                 continue
             src = _source(shape)
             label = f"P{page} 图表 {shape.name}"
@@ -249,6 +275,13 @@ def audit_charts(deck, errors, warnings):
                                 categories=[str(c.label) for c in chart.plots[0].categories],
                                 series=[dict(name=s.name, values=list(s.values)) for s in chart.series])
                     charts[key] = spec
+                    curr_snap_charts[key] = {
+                        "page": page,
+                        "unit": "",
+                        "categories": list(spec["categories"]),
+                        "states": [],
+                        "series": [{"name": s["name"], "values": list(s["values"]), "states": []} for s in spec["series"]],
+                    }
                     if _hash(series_grid(spec)) != src.get("digest"):
                         errors.append(f"{label} 数值、系列或类别与生成时不一致，请复核来源与正文后重新生成。")
                 part = chart.part.chart_workbook.xlsx_part
@@ -269,5 +302,26 @@ def audit_charts(deck, errors, warnings):
             report["bindings_checked"] += 1
         except (ValueError, KeyError) as exc:
             errors.append(f"P{page} 无法核对正文引用：{exc}")
+
+    if isinstance(previous_snapshot, dict) and curr_snap_charts:
+        diffs = diff_chart_snapshots(previous_snapshot, {"version": 1, "charts": curr_snap_charts})
+        report["value_diffs"] = diffs
+        if diffs and review_shapes:
+            from chart_delivery import _match_review_diffs
+            for page, text, info in review_shapes:
+                try:
+                    matched = _match_review_diffs(info["review_source"], diffs, charts)
+                except ValueError:
+                    matched = []
+                if matched:
+                    plain = " ".join(text.split())
+                    if plain == " ".join(str(info.get("review_text") or "").split()):
+                        delta_txt = "；".join(f"{d['expr']}({d['old']}→{d['new']})" for d in matched[:4])
+                        msg = f"P{page} 说明「{plain[:40]}」关联的数据已变更（{delta_txt}），请复核是否过时。"
+                        report["stale_reviews"].append({
+                            "page": page, "kind": "review_copy", "source": info["review_source"],
+                            "text": plain, "changes": matched, "message": msg,
+                        })
+                        warnings.append(msg)
     warnings.extend(report["unverified"])
     return report

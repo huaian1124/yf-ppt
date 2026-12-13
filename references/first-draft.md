@@ -1,4 +1,4 @@
-# 可编辑原生首稿（v2.14.0）
+# 可编辑原生首稿（v2.15.0）
 
 以 1920×1080 逻辑画布制作原生可编辑首稿。现场讲解和会后阅读用不同密度。保留来源、限制条件和用户指定模板。疑难版式按需查 [从材料到版面](aesthetic-mastery.md)。
 
@@ -77,8 +77,8 @@ python -X utf8 "<skill>/scripts/extract_palette.py" ref.png --out "<deck>/web/th
 
 ## 4. 8 种原生图表、表格与闭环验收
 
-- **图表**。在清单 `charts` 中填写 `id`、`box`、`categories` 和 `series`，用同页 `data-yf-native-chart` 标明位置。空图框会补网页表格。正文可用 `data-yf-value` 引用读数和差额。需要密集图表或自定义布局时，读[图表交付与数据引用](chart-delivery.md)。
+- **图表与改数联动**。在清单 `charts` 中填写 `id`、`box`、`categories` 和 `series`，用同页 `data-yf-native-chart` 标明位置；空图框补网页表格，正文用 `data-yf-value` 引用读数/差额，计数图用 `data-yf-count-source`（区分 `0`/缺测/闭馆），解读句用 `data-yf-review-source` 承接改数过时复查。详见[图表交付与数据引用](chart-delivery.md)。
 - **交付检查**
-  1. 用 `build.py first-draft` 构建。检查 `dist/deck.first-draft.json` 中的实际页对、标注、标题和需要复核的页。单独核验用 `verify_first_draft.py --compact --strict-aesthetic`。详细结果去掉 `--compact`。
-  2. 用 `engine/scripts/verify_deck.py --html <deck>/dist/deck.html --out-dir <check> --skip-pptx` 检查最终网页。阅读稿要能查到每个数，投影稿要能找回结论的依据。逐页导出 PPTX 的 PNG，运行 `scripts/aesthetic_audit.py <render_dir> --compact`。
-  3. 看中文行尾、数据标签、原图裁切、实际遮挡和阅读顺序，核实无障碍题名与替代说明。大面积留白也会降低整页灰度跨度。按实际可执行程序路径确认客户端，逐对放映，列出兼容回退和未测项。
+  1. 用 `build.py first-draft` 构建。检查 `dist/deck.first-draft.json` 中的 `visible_pair_coverage`（含起点/终点/单位 `subject_pairs`）、`chart_integrity`（含快照 `value_diffs` 与 `stale_reviews`）、`background_risks` 和待复核页。静态稿/原模板单独核验可传 `verify_first_draft.py --delivery-mode static|template`。
+  2. 用 `engine/scripts/verify_deck.py --html <deck>/dist/deck.html --out-dir <check> --skip-pptx` 检查最终网页：纯色页零额外渲染，仅照片/渐变/斜纹叠字或细线页按需采样局部最低对比度与调整方向。逐页导出 PPTX 的 PNG，运行 `scripts/aesthetic_audit.py <render_dir> --compact`。
+  3. 看中文行尾、等宽数字列、细线与图例、原图裁切与阅读顺序，核实无障碍题名与替代说明。按实际可执行程序路径确认客户端（区分 PowerPoint 与 WPS `wpp.exe`），实测原生预览、快翻、回退与静态输出，列出兼容回退与未测项。

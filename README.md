@@ -1,13 +1,13 @@
-# yf-PPT v2.14.0
+# yf-PPT v2.15.0
 
 制作、修改和验收可编辑演示文稿。先确定听众看完要做的决定，再从材料选择图表、算式、原话或实物。保留原模板和局部修改范围。
 
-## v2.14.0 的变化
+## v2.15.0 的变化
 
-- **同一组数字有两种读法。** 空的网页图框自动补成带行列标题的表格，原生稿保留图表和内嵌工作簿。按页核对图框归属，支持正文引用一个读数或两个时点的差值。参阅[图表和标注示例](references/chart-delivery.md)。
-- **先看原图，再调整标签。** 双折线可选逐点分开，密集数据可选原生图加表。默认保留已有排法。图例增加点形区分，系列颜色和条件一起复核。
-- **看清中文和读序。** 标题优先匹配原生题名，避免把金额当标题。检查短状态词、表格小字、底板遮挡、显式断行，区分确定的问题和需要看成图的提示。
-- **逐对报告联动。** 全部可见页对是新覆盖率的分母。静态结构、实际放映与测得帧率分开记录。原有模板、局改、电影化、静态和网页流程保留。
+- **改数后指出哪些内容可能过时。** 构建时原子保存图表读数快照并输出 `value_diffs`；声明 `data-yf-count-source` 的计数图自动核对亮格数并严格区分 `0`、缺测 `null` 与闭馆/停用三态；声明 `data-yf-review-source` 的比例说明与关联讲稿输出 `stale_reviews` 复查提示，绝不误改未标记原文（如「24 小时自助还书」）。参阅[图表和标注示例](references/chart-delivery.md)。
+- **按需将背景风险定位到具体区域。** 保留纯底快速校验（纯色页零额外渲染）；仅当文字、图例或细线/空心轮廓压在照片、渐变、斜纹或透明层上时，按需截取背景采样局部最低对比度并给出建议移位或裁剪方向；PPTX 侧输出结构化 `background_risks`，无法还原真实底色时不编造分数。
+- **对象联动延伸到语义、单位与静态/模板边界。** `pair_report` 为每对同名对象并排输出起点、终点与单位 `subject_pairs`，同名但单位冲突（如「108 元 → 108 人」）必提醒核对；支持显式计数器 `yf-counter=1` 与 `--delivery-mode static|template` 保留静态稿与原模板边界。
+- **设计进修精华沉淀。** 综合 26 份设计技能选读与 7 段教学分析修订[从材料到版面](references/aesthetic-mastery.md)，补齐字偶间距与等宽数字列、换底先挪后遮、细线独立核对、数据终值不回弹与 4 条明确不带入的机械反模式。
 
 ## 能做什么
 
@@ -30,7 +30,7 @@
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.14.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.15.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
