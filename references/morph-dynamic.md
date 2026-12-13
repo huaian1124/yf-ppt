@@ -4,6 +4,8 @@
 
 ## 第一步 诊断原稿
 
+先看[分镜与对照](native-motion.md#从参考到分镜)。当原稿已有连续联动却显得单调时，用 `verify_first_draft.py` 的 `quality.motion_review` 和逐对 `focus` 找出连续换图与同向重复，再按题句、画框、图像细节和对照关系调整。保留明确指定的连续运镜。
+
 项目缺依赖时运行 `scripts/setup_runtime.py <项目目录> --mode morph`。以下命令使用初始化给出的 Python，从演示项目目录执行。用真实路径替换 `<skill>`。
 
 ```sh

@@ -153,8 +153,8 @@ def _compare(series, sheet, cells, label, errors):
     return count
 
 
-def split_labels(chart, spec, height_pt):
-    """作者确认有冲突时才启用。按本图的显式轴界留出一行高度。"""
+def split_labels(chart, spec, height_pt, width_pt):
+    """逐点写出非缺测值。共同贴边时向图内排，并横向分流两个原生标签。"""
     from copy import deepcopy
     from pptx.enum.chart import XL_DATA_LABEL_POSITION as Position
 
@@ -163,31 +163,52 @@ def split_labels(chart, spec, height_pt):
     if len(rows) != 2 or spec.get("type", "").lower() != "line":
         raise ValueError("split 仅用于两条折线。")
     lo, hi = spec.get("minimum_scale"), spec.get("maximum_scale")
-    # shortcut: 这里用图框估计绘图区，高密度图必须看实际渲染结果。
-    padding = (hi-lo) * float(spec.get("font_size", 17)) * 1.55 / max(height_pt, 1) if (
-        hi is not None and lo is not None and hi > lo) else 0
+    values = [v for row in rows for v in row if v is not None]
+    if not values:
+        return
+    lo = min(0, min(values)) if lo is None else lo
+    hi = max(0, max(values)) if hi is None else hi
+    size = float(spec.get("font_size", 17))
+    # shortcut: 自动轴界及绘图区按数据和图框估算，密集长标签仍需核对渲染。
+    padding = max(0, hi-lo) * size * 2.85 / max(height_pt, 1)
     for j, series in enumerate(plot.series):
         labels = series.data_labels
-        if not labels._element.xpath("./c:showVal"):
-            labels._element[:] = [deepcopy(el) for el in plot.data_labels._element]
+        # python-pptx 新建系列时已含 showVal=0，须继承整套图级样式并保留逐点强调。
+        points = labels._element.xpath("./c:dLbl")
+        labels._element[:] = points + [deepcopy(el) for el in plot.data_labels._element]
         for i, value in enumerate(rows[j]):
             if value is None:
                 continue
             other = rows[1-j][i]
             up = other is None or value > other or (value == other and j == 0)
-            if padding:
-                if other is not None and (min(value, other) >= hi-padding or max(value, other) <= lo+padding):
-                    # 两条线同时贴边时不能一起向内挪。保留当前排法，成图仍挤则改用表。
-                    continue
-                if value >= hi-padding:
-                    up = False
-                if value <= lo+padding:
-                    up = True
-            series.points[i].data_label.position = Position.ABOVE if up else Position.BELOW
+            near_floor = min(value, other if other is not None else value) <= lo + padding
+            near_top = max(value, other if other is not None else value) >= hi - padding
+            inward = near_floor != near_top
+            if inward:
+                up = near_floor
+            label = series.points[i].data_label
+            label.position = Position.ABOVE if up else Position.BELOW
             point = labels._element.get_dLbl_for_point(i)
             if point is not None:
                 for node in point.xpath("./c:showVal"):
                     node.set("val", "1")
+                if inward and other is not None and abs(value - other) <= 2 * padding:
+                    from motion_kit.palette import wcag_contrast
+                    backgrounds = labels._element.xpath("./c:spPr/a:solidFill/a:srgbClr")
+                    color = series.format.line.color.rgb
+                    if backgrounds and wcag_contrast(str(color), backgrounds[0].get("val")) >= 4.5:
+                        if not point.xpath(".//a:defRPr/a:solidFill"):
+                            label.font.color.rgb = color
+                    layout = OxmlElement("c:layout")
+                    manual = OxmlElement("c:manualLayout")
+                    layout.append(manual)
+                    shift = min(0.32 / len(rows[j]), size * 1.25 / width_pt)
+                    for key, offset in (("x", shift if j else -shift),
+                                        ("y", (-1 if up else 1) * size * .65 / height_pt)):
+                        node = OxmlElement("c:" + key)
+                        node.set("val", str(round(offset, 6)))
+                        manual.append(node)
+                    point.insert(1, layout)
 
 
 def _table_values(table):

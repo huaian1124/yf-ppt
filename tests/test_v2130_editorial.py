@@ -10,6 +10,7 @@ from unittest import TestCase
 
 from PIL import Image
 from pptx import Presentation
+from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_DATA_LABEL_POSITION as Position
 from pptx.util import Inches, Pt
 
@@ -23,6 +24,92 @@ from scripts.native_motion import transition
 
 
 class EditorialTests(TestCase):
+    def test_pace_uses_crop_scale_rotation_and_previous_visible_slide(self):
+        from html_to_pptx import _motion_duration
+        from morph_geometry import duration
+        self.assertLess(duration(.06, 1, 0, 0), duration(.2, 1, 0, 0))
+        self.assertLess(duration(.2, 1, 0, 0), duration(.45, 1, 0, 0))
+        self.assertLessEqual(duration(12, 100, 180, 1), 1400)
+        deck = Presentation()
+        buf = BytesIO()
+        Image.new("RGB", (160, 90), "seagreen").save(buf, "PNG")
+        for i in range(3):
+            page = deck.slides.add_slide(deck.slide_layouts[6])
+            pic = page.shapes.add_picture(buf, Inches(7 if i == 1 else 1), Inches(1), Inches(2))
+            pic.name = "!!同一处"
+            if i == 1:
+                page._element.set("show", "0")
+        self.assertEqual(_motion_duration(deck, page, 900), 900)
+        pic.crop_left = .5
+        self.assertGreater(_motion_duration(deck, page, 900), 1100)
+        pic.crop_left = 0
+        pic.rotation = 359
+        self.assertLess(_motion_duration(deck, page, 900), 910)
+        pic.rotation = 90
+        self.assertGreater(_motion_duration(deck, page, 900), 1050)
+        pic.rotation = 0
+        pic.width *= 2
+        self.assertGreater(_motion_duration(deck, page, 900), 1050)
+
+    def test_secondary_jump_and_explicit_time_survive_roundtrip(self):
+        from html_to_pptx import _apply_slide_transition
+        deck = Presentation()
+        for i in range(2):
+            page = deck.slides.add_slide(deck.slide_layouts[6])
+            page.background.fill.solid()
+            page.background.fill.fore_color.rgb = RGBColor.from_string("FFFFFF" if not i else "101010")
+            for key, left, w in (("图例", 1 + i * .2, 5), ("题句", 1 + i * 5, 2)):
+                box = page.shapes.add_textbox(Inches(left), Inches(1 if w == 5 else 3), Inches(w), Inches(1))
+                box.name = "!!" + key
+                box.text = key
+        _apply_slide_transition(page, "morph", 615)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pace.pptx"
+            deck.save(path)
+            r = audit(path)
+            pair = r["quality"]["visible_pair_coverage"]["pairs"][0]
+            self.assertEqual(pair["duration_ms"], 615)
+            self.assertEqual(pair["focus"]["name"], "!!图例")
+            self.assertTrue(pair["polarity_change"])
+            self.assertIn("中心跨幅 50%", r["quality"]["motion_review"]["advice"][0])
+            self.assertIn("明暗反转", r["quality"]["motion_review"]["advice"][0])
+            self.assertIn("615 ms", r["quality"]["motion_review"]["advice"][0])
+            self.assertEqual(audit(path, delivery_mode="template")["quality"]["motion_review"], {})
+
+    def test_fixed_window_does_not_fake_crop_movement(self):
+        from verify_first_draft import moves
+        deck = Presentation()
+        pics = []
+        for color in ("olive", "salmon"):
+            buf = BytesIO()
+            Image.new("RGB", (80, 80), color).save(buf, "PNG")
+            page = deck.slides.add_slide(deck.slide_layouts[6])
+            pics.append(page.shapes.add_picture(buf, 0, 0, Inches(3)))
+        pics[-1].crop_top = .15
+        self.assertFalse(moves(*pics, deck.slide_width, deck.slide_height))
+
+    def test_picture_replacement_run_and_native_tempo(self):
+        from html_to_pptx import _motion_duration
+        with TemporaryDirectory() as tmp:
+            deck = Presentation()
+            for i in range(4):
+                page = deck.slides.add_slide(deck.slide_layouts[6])
+                buf = BytesIO()
+                Image.new("RGB", (160, 90), (20*i, 10, 0)).save(buf, "PNG")
+                pic = page.shapes.add_picture(buf, Inches(.5 + .4*i), Inches(1), Inches(5))
+                pic.name = "!!画作"
+                if i:
+                    transition(page, 720)
+                    self.assertLess(_motion_duration(deck, page, 700), 700)
+            path = Path(tmp)/"run.pptx"
+            deck.save(path)
+            result = audit(path)
+            self.assertIn("repeated-picture-swap", result["rule_tiers"]["advisory"])
+            self.assertEqual(result["quality"]["motion_review"]["longest_picture_swap_run"], 3)
+            self.assertNotIn("repeated-picture-swap", audit(path, delivery_mode="static")["rule_tiers"]["advisory"])
+            pic.left = Inches(5)
+            self.assertGreater(_motion_duration(deck, page, 700), 700)
+
     def chart(self, kind, series, **options):
         deck = Presentation()
         page = deck.slides.add_slide(deck.slide_layouts[6])

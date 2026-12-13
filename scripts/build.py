@@ -221,7 +221,9 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             chart.value_axis.tick_labels.number_format = str(num_fmt)
             chart.value_axis.tick_labels.number_format_is_linked = False
     plot = chart.plots[0]
-    layout = spec.get("label_layout", "keep")
+    paired = kind == "line" and len(plot.series) == 2 and spec.get("data_labels", True)
+    bounded_pair = paired and ("minimum_scale" in spec or "maximum_scale" in spec)
+    layout = spec.get("label_layout", "split" if bounded_pair else "keep")
     if layout not in ("keep", "split", "table"):
         raise ValueError("label_layout 只支持 keep、split 或 table。")
     if layout == "split" and not spec.get("data_labels", True):
@@ -279,7 +281,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             else:
                 dlbls_el.append(sp_pr)
         # 两条始终分离的折线把数值放在各自外侧，缺测或交叉时保留原布局。
-        if kind == "line" and len(plot.series) == 2:
+        if paired and layout == "keep":
             from copy import deepcopy
             for lower, upper in ((0, 1), (1, 0)):
                 a, b = spec["series"][lower]["values"], spec["series"][upper]["values"]
@@ -395,7 +397,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
 
     if layout == "split":
         from native_charts import split_labels
-        split_labels(chart, spec, frame.height.pt)
+        split_labels(chart, spec, frame.height.pt, frame.width.pt)
     elif layout == "table":
         from native_charts import add_reading_table
         base = surfaces.get("surface_1") or pal.get("surface_1") or "#FFFFFF"
@@ -960,6 +962,8 @@ def main(argv: list[str] | None = None) -> None:
                         from verify_first_draft import audit
 
                         outcome = audit(output, strict_aesthetic=not args.no_strict_aesthetic)
+                        for message in outcome["quality"]["motion_review"].get("advice", ()):
+                            print(f"yf-PPT 转场复核：{message}", file=sys.stderr)
                         for field in ("value_diffs", "count_checks", "stale_reviews"):
                             if chart_delivery_report.get(field):
                                 outcome["quality"]["chart_integrity"][field] = chart_delivery_report[field]

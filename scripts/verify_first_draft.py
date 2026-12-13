@@ -14,8 +14,12 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+ENGINE = SCRIPT_DIR.parent / "engine" / "scripts"
+if str(ENGINE) not in sys.path:
+    sys.path.append(str(ENGINE))
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from morph_geometry import change, duration
 from native_charts import audit_charts
 from text_review import PERIOD, PUNCT, analyze_morph_pair_semantics, check_region, critical, headline_rank, similar
 from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
@@ -228,9 +232,7 @@ def _anchor_metrics(old, new, width, height):
         return None
     xshift = max(abs(old.left - new.left), abs(old.width - new.width)) * 1920 / width
     yshift = max(abs(old.top - new.top), abs(old.height - new.height)) * 1080 / height
-    turn = abs((old.rotation - new.rotation + 180) % 360 - 180)
-    crop = max(abs(getattr(old, name, 0) - getattr(new, name, 0))
-               for name in ("crop_left", "crop_right", "crop_top", "crop_bottom"))
+    dx, dy, reach, scale_ratio, turn, crop = change(old, new, width, height)
     moved = max(xshift, yshift) >= 3 or turn >= 0.5 or crop >= 0.003
     if not moved:
         return None
@@ -241,13 +243,74 @@ def _anchor_metrics(old, new, width, height):
     aspect_new = new.width / max(1, new.height)
     is_thin_rail = area_ratio < 0.006 or min(max(aspect_old, 1 / max(0.001, aspect_old)),
                                              max(aspect_new, 1 / max(0.001, aspect_new))) > 14
-    scale_ratio = max(
-        max(old.width, new.width) / max(1, min(old.width, new.width)),
-        max(old.height, new.height) / max(1, min(old.height, new.height)),
-    )
     aspect_change = max(aspect_old, aspect_new) / max(0.001, min(aspect_old, aspect_new))
     is_hero = (not is_thin_rail) and (area_ratio >= 0.015 or turn >= 15.0 or scale_ratio >= 1.15 or aspect_change >= 1.25)
-    return {"moved": True, "hero": is_hero, "rotated": turn >= 10.0, "reshaped": aspect_change >= 1.25}
+    direction = ("右" if dx > 0 else "左") if abs(dx) > abs(dy) else ("下" if dy > 0 else "上")
+    if max(abs(dx), abs(dy)) < .025:
+        direction = "原位"
+    kind = "图片" if old.shape_type == MSO_SHAPE_TYPE.PICTURE else (
+        "文字" if old.has_text_frame and old.text.strip() else "形状")
+    swapped = kind == "图片" and old._element.xpath("./p:blipFill/a:blip/@r:embed") and (
+        new._element.xpath("./p:blipFill/a:blip/@r:embed") and old.image.sha1 != new.image.sha1)
+    # 固定画窗交叠两张不同图片，裁剪百分比不可比。实际运动需另有主对象。
+    if swapped and max(xshift, yshift) < 3 and turn < .5:
+        return None
+    size_change = "放大" if new.width*new.height > old.width*old.height else "收拢"
+    travel = max(abs(dx), abs(dy))
+    action = ("换图" if swapped else "旋转" if turn >= 10 else
+              "移位" if travel >= .2 and (kind != "图片" or scale_ratio < 1.15) else
+              "取景" if crop >= .03 and scale_ratio < 1.8 else
+              size_change if scale_ratio >= 1.15 else "移位")
+    return {"moved": True, "hero": is_hero, "rotated": turn >= 10.0, "reshaped": aspect_change >= 1.25,
+            "kind": kind, "action": action, "direction": direction, "travel": round(travel, 3),
+            "size_ratio": round(scale_ratio, 2), "area": round(area_ratio, 4),
+            "edge_travel": round(reach, 3), "crop_delta": round(crop, 3),
+            "suggested_ms": duration(reach, scale_ratio, turn, crop)}
+
+
+def _motion_review(pairs, flag):
+    """逐段复核画面主动作。改名、换方向或只改时长不应掩盖连续换图。"""
+    longest = swaps = repeats = 0
+    previous = None
+    issues = []
+
+    def advise(code, message):
+        issues.append(message)
+        flag(code, message)
+
+    for pair in pairs:
+        m = pair["focus"]
+        if m:
+            reasons = []
+            travel = max(a["travel"] for a in pair["movement"])
+            scale = max(a["size_ratio"] for a in pair["movement"])
+            if travel > .25:
+                reasons.append(f"中心跨幅 {travel:.0%}，让阅读落点留在同侧")
+            if scale > 1.65:
+                reasons.append(f"尺寸比 {scale:.2f}，缩小前后景别差")
+            if pair["polarity_change"] and (travel >= .08 or scale >= 1.25 or m["area"] >= .25):
+                reasons.append("底色明暗反转，保留稳定图层或先用中间色过渡")
+            planned = max(a["suggested_ms"] for a in pair["movement"])
+            actual = pair["duration_ms"]
+            if actual is not None and actual < planned * .78:
+                reasons.append(f"时长 {actual} ms，按现有路径试排 {planned} ms")
+            if reasons:
+                # 章节与舞台允许刻意的长距离切换，几何建议单列，不能据此判为排版缺陷。
+                issues.append(f"第 {pair['from']}→{pair['to']} 页 " + "。".join(reasons) + "。")
+        swap = m and m["action"] == "换图"
+        swaps = swaps + 1 if swap else 0
+        longest = max(longest, swaps)
+        key = (m["kind"], m["action"], m["direction"]) if m else None
+        repeats = repeats + 1 if key and key == previous else 1
+        previous = key
+        if swaps == 3:
+            advise("repeated-picture-swap", f"到第 {pair['to']} 页连续三次用不同图片作主联动。核对是否同一实物，"
+                 "换作品时让题句、画框或读数接续，同图细看用原图裁剪。")
+        if repeats == 4 and not swap:
+            advise("repeated-motion", f"到第 {pair['to']} 页连续四次同类动作（{'、'.join(key)}）。"
+                 "同类对照可保留，否则在段落交界改换观察对象。")
+    return {"advice": issues, "longest_picture_swap_run": longest,
+            "picture_swaps": sum(bool(p["focus"] and p["focus"]["action"] == "换图") for p in pairs)}
 
 
 def moves(old, new, width, height):
@@ -797,6 +860,7 @@ def audit(
         if previous is not None:
             prior_page, prior = previous
             subject_pairs: list[dict] = []
+            movement = []
             if trans_kind in ("prism", "push", "wipe", "zoom", "blinds") or (
                 trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
             ):
@@ -839,6 +903,7 @@ def audit(
                             pending.add(f"{name} 仅文字框尺寸变化，请确认实际字形移动")
                         elif m["hero"] and sem["kind"] != "unit_mismatch":
                             hero_anchors.append(name)
+                            movement.append({"name": name, **m})
                         if m["rotated"]:
                             page_rotated = True
                             transition_kinds.add("morph+rotate")
@@ -859,10 +924,16 @@ def audit(
                 if page_rotated:
                     rotated_morph_pairs += 1
 
+            morph_node = slide._element.find("mc:AlternateContent/mc:Choice/p:transition/p159:morph/..", NS)
+            raw_duration = morph_node.get("{%s}dur" % NS["p14"], "") if morph_node is not None else ""
             pair_report.append({
                 "from": prior_page,
                 "to": page,
                 "transition": trans_kind,
+                "focus": max(movement, key=lambda m: m["area"], default=None),
+                "movement": movement,
+                "polarity_change": polarity_seq[-1][1] != polarity_seq[-2][1],
+                "duration_ms": int(raw_duration) if raw_duration.isdecimal() else None,
                 "moving": transitions,
                 "subjects": hero_anchors,
                 "subject_pairs": subject_pairs,
@@ -1002,6 +1073,7 @@ def audit(
 
     quality = {
         "delivery_mode": mode,
+        "motion_review": _motion_review(pair_report, flag) if not allow_static else {},
         "hero_morph_ratio": hero_ratio,
         "visible_pair_coverage": {
             "total": len(pair_report), "with_subject": hero_morph_count,

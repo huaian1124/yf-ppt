@@ -1497,11 +1497,11 @@ def assemble_deck_html(
       let idleTimer = null;
 
       const EASE_OUT_EXPO = 'cubic-bezier(0.22, 1, 0.36, 1)';
-      const EASE_MORPH = 'cubic-bezier(0.4, 0, 0.2, 1)';
+      const EASE_MORPH = 'cubic-bezier(0.37, 0, 0.34, 1)';
       const MOTION_PRESETS = {{
         none: {{ fade: 0, push: 0, morph: 0, enter: 0, stagger: 0, slideScale: 1 }},
-        refined: {{ fade: 340, push: 420, morph: 840, enter: 380, stagger: 75, slideScale: 0.996 }},
-        cinematic: {{ fade: 460, push: 540, morph: 1040, enter: 480, stagger: 95, slideScale: 0.988 }},
+        refined: {{ fade: 340, push: 420, morph: 900, enter: 380, stagger: 75, slideScale: 0.996 }},
+        cinematic: {{ fade: 460, push: 540, morph: 1020, enter: 480, stagger: 95, slideScale: 0.988 }},
       }};
 
       let activeAnimations = [];
@@ -1807,12 +1807,24 @@ def assemble_deck_html(
         }});
         const rawType = (toSlide.getAttribute('data-transition') || 'auto').trim().toLowerCase();
         const rawDur = parseInt(toSlide.getAttribute('data-transition-dur') || '', 10);
-        const customDur = Number.isFinite(rawDur) ? Math.max(150, Math.min(2000, rawDur)) : null;
+        const customDur = Number.isFinite(rawDur) ? Math.max(150, Math.min(2500, rawDur)) : null;
 
         if (rawType === 'none') return {{ type: 'none', dur: 0, pairs: [] }};
         if (rawType === 'morph' || (rawType === 'auto' && pairs.length > 0)) {{
           if (pairs.length > 0) {{
-            return {{ type: 'morph', dur: customDur || cfg.morph, pairs }};
+            let load = 0;
+            if (customDur === null) {{
+              for (const pair of pairs) {{
+                const a = getStageCoords(pair.fromEl), b = getStageCoords(pair.toEl);
+                if (Math.min(a.w, a.h, b.w, b.h) < 1) continue;
+                load = Math.max(load,
+                  (Math.abs(a.cx-b.cx) + Math.abs(a.w-b.w)/2) / {canvas_w},
+                  (Math.abs(a.cy-b.cy) + Math.abs(a.h-b.h)/2) / {canvas_h},
+                  Math.abs(Math.log2(a.w/b.w))/4, Math.abs(Math.log2(a.h/b.h))/4);
+              }}
+            }}
+            const autoDur = load ? Math.round((cfg.morph - 80 + Math.min(570, 1200*load))/10)*10 : cfg.morph;
+            return {{ type: 'morph', dur: customDur || autoDur, pairs }};
           }}
           return {{ type: 'fade', dur: customDur || cfg.fade, pairs: [] }};
         }}
@@ -1915,7 +1927,10 @@ def assemble_deck_html(
             const toOp = parseFloat(csTo.opacity || '1');
 
             const prevFromVis = pair.fromEl.style.visibility;
-            pair.fromEl.style.visibility = 'hidden';
+            // 固定画框内更换媒体时保留旧图，随外层退场，避免首帧就切成新图。
+            const dissolve = pair.fromEl.tagName === 'IMG' && pair.toEl.tagName === 'IMG' &&
+              pair.fromEl.currentSrc !== pair.toEl.currentSrc;
+            if (!dissolve) pair.fromEl.style.visibility = 'hidden';
             const prevOrigin = pair.toEl.style.transformOrigin;
             pair.toEl.style.transformOrigin = 'center center';
             addCleanup(() => {{
@@ -1925,7 +1940,7 @@ def assemble_deck_html(
 
             const startFrame = {{
               transform: `translate3d(${{dx.toFixed(2)}}px, ${{dy.toFixed(2)}}px, 0) scale(${{sx.toFixed(4)}}, ${{sy.toFixed(4)}})${{baseTf ? ' ' + baseTf : ''}}`,
-              opacity: fromOp,
+              opacity: dissolve ? 0 : fromOp,
             }};
             const endFrame = {{
               transform: baseTf || 'translate3d(0, 0, 0) scale(1, 1)',
@@ -1947,15 +1962,15 @@ def assemble_deck_html(
           // Cross-fade outgoing slide background & non-morph items
           trackAnim(
             fromSlide.animate([{{ opacity: 1 }}, {{ opacity: 0 }}], {{
-              duration: Math.round(plan.dur * 0.48),
-              easing: 'ease-out',
+              duration: Math.round(plan.dur * 0.85),
+              easing: 'ease-in-out',
               fill: 'both',
             }})
           );
 
           // Fade in non-morph incoming children slightly after morph starts gliding
-          const nonMorphDelay = Math.round(plan.dur * 0.30);
-          const nonMorphDur = Math.round(plan.dur * 0.54);
+          const nonMorphDelay = Math.round(plan.dur * 0.16);
+          const nonMorphDur = Math.round(plan.dur * 0.74);
           Array.from(toSlide.children).forEach((ch) => {{
             if (ch.classList.contains('slide-header') || ch.tagName.toUpperCase() === 'HEADER') return;
             if (ch.classList.contains('is-step-hidden')) return;
@@ -1967,7 +1982,7 @@ def assemble_deck_html(
               ch.animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{
                 duration: nonMorphDur,
                 delay: nonMorphDelay,
-                easing: EASE_OUT_EXPO,
+                easing: 'ease-in-out',
                 fill: 'both',
               }})
             );

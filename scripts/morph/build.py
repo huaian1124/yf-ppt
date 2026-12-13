@@ -304,7 +304,7 @@ def build_parts(parts, config, base, click):
         excluded = config.get("exclude_entrance", {})
         selectors = excluded.get("default", []) + excluded.get(str(slide.number), [])
         entries = entrances(slide, canvas, background, selectors, click)
-        duration = page_value(config.get("durations", {}), slide.number, 1200 if slide.number in large else 1000)
+        duration = page_value(config.get("durations", {}), slide.number, 1360 if slide.number in large else 1080)
         if type(duration) is not int or not 0 < duration <= 4294967295:
             raise ValueError(f"第 {slide.number} 页的切换时长无效。")
         view = SimpleNamespace(_element=slide.root)

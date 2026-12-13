@@ -242,6 +242,40 @@ class BuildBrowserTests(unittest.TestCase):
             call_main(build.main, ["export", str(self.deck), "--html-only"])
         self.assertEqual(result.read_bytes(), known)
 
+    def test_frame_dissolve_respects_custom_duration_and_reduced_motion(self):
+        parts = self.deck / "web/slides"
+        parts.mkdir()
+        for i, color in enumerate(("red", "green", "blue"), 1):
+            src = f'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="{color}"/></svg>'
+            (self.deck / f"web/{i}.svg").write_text(src, encoding="utf-8")
+            meta = {"slide_number": i, "transition": "morph"}
+            if i == 3:
+                meta["transition_dur"] = 1380
+            (parts / f"s{i:02}.html").write_text(
+                f'<!-- slide: {json.dumps(meta)} -->\n<img data-morph-id="view" src="{i}.svg" '
+                f'style="position:absolute;left:{100 if i == 1 else 750}px;top:200px;width:640px;height:320px">',
+                encoding="utf-8")
+        (self.deck / "web/theme.json").write_text('{"motion":"refined"}', encoding="utf-8")
+        self._export_html()
+        ctx = self._browser.new_context(offline=True, reduced_motion="no-preference")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto((self.deck / "dist/deck.html").as_uri())
+        read = """() => {
+          const anim = document.querySelector('.is-active img').getAnimations()[0];
+          return [anim.effect.getTiming().duration, +anim.effect.getKeyframes()[0].opacity];
+        }"""
+        page.keyboard.press("ArrowRight")
+        duration, opacity = page.evaluate(read)
+        self.assertGreater(duration, 1100)
+        self.assertEqual(opacity, 0)
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.evaluate(read)[0], 1380)
+        page.emulate_media(reduced_motion="reduce")
+        page.keyboard.press("ArrowLeft")
+        self.assertEqual(page.locator(".deck-morph-underlay").count(), 0)
+        self.assertEqual(page.evaluate("window.deckApi.current()"), 2)
+
     def test_enabled_wheel_moves_once_per_gesture_and_ignores_zoom(self):
         parts = self.deck / "web/slides"
         parts.mkdir()

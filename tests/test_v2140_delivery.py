@@ -183,15 +183,29 @@ class NativeTests(TestCase):
         shapes[1].table.cell(1, 3).text = "42"
         self.assertIn("读数不一致", str(review(d)["errors"]))
 
-    def test_unchanged_upper_edge_and_crossing(self):
+    def test_upper_edge_and_crossing(self):
         data = spec()
         data.update(label_layout="split", minimum_scale=0, maximum_scale=100)
         data["series"][0]["values"] = [99, 51, 49]
         data["series"].append(dict(name="西厅", values=[98, 50, 50]))
         chart = self.make(data).slides[0].shapes[0].chart
-        for ser in chart.series:
-            self.assertFalse(ser._element.xpath('./c:dLbls/c:dLbl[c:idx/@val="0"]'))
-            self.assertEqual(len(ser._element.xpath("./c:dLbls/c:dLbl")), 2)
+        for j, ser in enumerate(chart.series):
+            points = ser._element.xpath('./c:dLbls/c:dLbl[c:showVal/@val="1"]')
+            self.assertEqual(len(points), 3)
+            self.assertEqual(points[0].find("{*}dLblPos").get("val"), "b")
+            self.assertEqual(float(points[0].find(".//{*}x").get("val")) > 0, bool(j))
+
+    def test_near_zero_ties_and_missing(self):
+        data = spec()
+        data.update(minimum_scale=0, maximum_scale=15)
+        data["series"][0]["values"] = [0, 1, None]
+        data["series"].append(dict(name="西厅", values=[1, 1, 8]))
+        chart = self.make(data).slides[0].shapes[0].chart
+        for j, ser in enumerate(chart.series):
+            points = ser._element.xpath('./c:dLbls/c:dLbl[c:showVal/@val="1"]')
+            self.assertEqual(len(points), 2+j)
+            self.assertTrue(all(p.find("{*}dLblPos").get("val") == "t" for p in points[:2]))
+            self.assertEqual(len(ser._element.xpath(".//c:manualLayout")), 2)
 
     def test_unambiguous_title(self):
         d = Presentation()

@@ -1854,8 +1854,8 @@ _NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 _MOTION_DEFAULTS: dict[str, dict[str, int]] = {
     "none": {"fade": 0, "push": 0, "push-up": 0, "wipe": 0, "zoom": 0, "prism": 0, "blinds": 0, "blinds-vert": 0, "blinds-horz": 0, "morph": 0, "enter": 0, "stagger": 0},
-    "refined": {"fade": 340, "push": 420, "push-up": 420, "wipe": 420, "zoom": 480, "prism": 680, "blinds": 860, "blinds-vert": 860, "blinds-horz": 860, "morph": 700, "enter": 320, "stagger": 50},
-    "cinematic": {"fade": 420, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "blinds": 900, "blinds-vert": 900, "blinds-horz": 900, "morph": 760, "enter": 380, "stagger": 60},
+    "refined": {"fade": 340, "push": 420, "push-up": 420, "wipe": 420, "zoom": 480, "prism": 680, "blinds": 860, "blinds-vert": 860, "blinds-horz": 860, "morph": 900, "enter": 320, "stagger": 50},
+    "cinematic": {"fade": 420, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "blinds": 900, "blinds-vert": 900, "blinds-horz": 900, "morph": 1020, "enter": 380, "stagger": 60},
 }
 
 
@@ -1900,7 +1900,9 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
     spd = "slow" if native_morph or dur > 1050 else ("fast" if dur <= 500 else "med")
 
     if kind == "morph":
-        fallback = 'spd="slow"' if native_morph else 'spd="fast" p14:dur="360"'
+        fade_ms = min(dur, 950, max(540, round(dur * .78)))
+        fade_spd = "slow" if native_morph else ("med" if fade_ms >= 500 else "fast")
+        fallback = f'spd="{fade_spd}" p14:dur="{fade_ms}"'
         xml = (
             f'<mc:AlternateContent xmlns:mc="{_NS_MC}" xmlns:p="{_NS_P}" '
             f'xmlns:p14="{_NS_P14}">'
@@ -3296,6 +3298,32 @@ def get_unfulfilled_capture_requests(
     return unfulfilled
 
 
+def _motion_duration(prs, slide, base):
+    """生成时当前页刚加入末尾，回看上一个可放映的画面。"""
+    if __package__:
+        from .morph_geometry import change, duration
+    else:
+        from morph_geometry import change, duration
+
+    index = len(prs.slides) - 2
+    while index >= 0 and prs.slides[index]._element.get("show") in ("0", "false"):
+        index -= 1
+    if index < 0:
+        return base
+    before = {s.name: s for s in prs.slides[index].shapes if s.name.startswith("!!")}
+    timings = []
+    for item in slide.shapes:
+        prior = before.get(item.name)
+        if prior is None or prior.shape_type != item.shape_type or item.has_chart:
+            continue
+        if any(s._element.xpath("./*/p:cNvPr[@hidden='1' or @hidden='true']") for s in (item, prior)):
+            continue
+        _, _, reach, scale, turn, crop = change(prior, item, prs.slide_width, prs.slide_height)
+        if reach or crop or turn:
+            timings.append(duration(reach, scale, turn, crop, base))
+    return max(timings, default=base)
+
+
 def _build_slide_from_extracted(
     prs: Any,
     blank_layout: Any,
@@ -3652,7 +3680,7 @@ def _build_slide_from_extracted(
         else:
             if raw_trans == "morph" or (raw_trans == "auto" and bool(matched_morph_ids)):
                 if matched_morph_ids or raw_trans == "morph":
-                    t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["morph"]
+                    t_dur = int(custom_dur) if custom_dur is not None else _motion_duration(prs, slide, preset_cfg["morph"])
                     applied_transition = _apply_slide_transition(slide, "morph", t_dur)
             elif raw_trans in ("prism", "push", "push-up", "wipe", "zoom", "blinds", "blinds-vert", "blinds-horz"):
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["push"])

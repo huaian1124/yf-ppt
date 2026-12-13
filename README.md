@@ -1,4 +1,14 @@
-# yf-PPT v2.16.0
+# yf-PPT v2.18.0
+
+## v2.18.0 柔和转场
+
+首稿根据主体四边位移、尺度差、旋转短弧与裁剪估算时长。显式时长仍优先。检查报告会提示跨屏移动、缩放过大、底色反转和时长偏短，列出需要回看的页对。网页预览采用交叠淡化，减少换图首帧跳变。见[分镜与对照](references/native-motion.md#从参考到分镜)。
+
+本次发行包含下方项目版的双折线贴轴标签修复和转场重复检查。
+
+## v2.17.0 项目版
+
+未指定时长的原生联动按移动幅度调速。首稿报告逐对标出主对象、动作、方向、位移及连续换图。双折线指定轴界后默认逐点排布，贴近同一轴界的两个读数向内错开。可显式指定 `keep` 保留原排法。
 
 制作、修改和验收可编辑演示文稿。先确定听众看完要做的决定，再从材料选择图表、算式、原话或实物。保留原模板和局部修改范围。
 
@@ -30,7 +40,7 @@
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.16.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.18.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
