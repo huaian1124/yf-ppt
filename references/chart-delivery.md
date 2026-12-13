@@ -31,10 +31,12 @@
 
 - `seats:0:2` 取第一条系列的第三个值 24。`seats:0:1-2` 计算 52 减 24。下标从 0 开始。引用可以跨页，计算不能跨过缺测。百分比支持常见的 `0%`、`0.0%` 等格式，差值以同一格式显示。若要说“百分点”，请按正确单位单独计算并核对。
 - 让标注独占一个纯文本元素，保留一个 `{value}`。只显示数字可用空元素。同页同文的标注用唯一 `data-morph-id` 区分。
-- **计数图核对与三态区分（v2.15）**：手绘或自排的计数点阵/座位格可在容器标注 `data-yf-count-source="seats:0:2"`，导出时自动核对激活项（`.on` / `data-active="1"` / `aria-checked="true"`）数量与清单值是否一致；并用 `data-yf-state="missing"|"closed"` 及清单 `states` 严格区分 **零值 `0`、缺测 `null` 与闭馆/停用**，禁止把缺测或闭馆画成普通 0 格空厅。
-- **改数联动过时复查（v2.15）**：在依赖某读数的比例句或解读句上标注 `data-yf-review-source="seats:0:2"`（如「100 个座位，约四分之一还坐着人」）；每次构建保存 `dist/.yf-chart-snapshot.json` 读数快照，下次改数时若原句或关联讲稿未同步修订，输出 `value_diffs` 与 `stale_reviews` 复查清单。**未声明语义的原文（如「24 小时自助还书」、日期、页码、受访者引语）绝不自动改写或误报。**
-- **跨页计数器声明**：若同名 Morph 数值刻意随页更新读数（且单位一致），可标 `data-yf-counter="1"`（或形状 `descr` 含 `yf-counter=1`），核验器将区分为有意计数器；若同名对象单位突变（如「108 元 → 108 人」），即使同名也会提醒核对。
-- 网页图框需对应同一页。独立布局有意采用不同尺寸时，在图表对象写 `"web_layout":"independent"`。它只放宽行内像素坐标比较。复杂 CSS 与 SVG 依赖实际渲染。空框请用成对的 div 标签，给出足够的宽高和可读文字色。
+- 每个独立元素只声明一种图框或数据来源。`data-yf-count-source="seats:0:2"` 的子项用 `.on`、`data-active="1"` 或 `aria-checked="true"` 标出占用。声明位置从 0 开始。
+- 实测零人写 `0`。缺测写 `null`，图示标 `data-yf-state="missing"`。闭馆的数值也留空，在对应系列的 `states` 标 `"closed"`，图示标 `data-yf-state="closed"` 并写明“闭馆”。兼容用 0 占位的旧数据，工作簿留空，表中显示状态。两种情况都不能计算差额。
+- 说明单独成框，标 `data-yf-review-source="seats:0:2"`，同文用不同 `data-morph-id`。讲稿跨页可设 `"review_sources":["seats:0:2"]`。保留 `dist/.yf-chart-snapshot.json`。旧快照缺格式，升级后先导出原稿留底。
+- 按显示值与单位核对百分比、千分位、负号和小数。重跑保留未处理提醒。多处同数或改写后仍需人工确认。
+- 刻意变化的同单位数字标 `data-yf-counter="1"` 或在形状 `descr` 写 `yf-counter=1`。Morph 从 108 元变成 108 人仍会提示。
+- 同页图框使用成对 div，保证尺寸和文字对比。独立布局设 `"web_layout":"independent"`，只放宽行内像素坐标比较。复杂 CSS 与 SVG 需看成图。
 - 支持 `column`、`stacked_column`、`bar`、`stacked_bar`、`line`、`area`、`doughnut`、`pie`。可按需指定 `font_size`、`color`、`number_format`、`series[].point_colors`、`line_width_pt`、`marker_size`、`legend`、`minimum_scale` 和 `maximum_scale`。饼图或环图用一组值，避免误读。
 
 ## 2. 先看原图，再选标签排法
@@ -48,6 +50,6 @@
 
 ## 3. 交付前核对
 
-1. 打开最终的 `dist/deck.html`，看真实图框。`verify_deck.py` 检查隐藏、空框与表格越界；仅当检测到文本或细线压在照片、渐变、斜纹或透明层上时，按需额外截取背景图定位局部低对比区域与建议调整方向（纯色页零额外渲染；无法还原真实底色时不编造分数）。
-2. 运行 `verify_first_draft.py`（静态稿或原模板可传 `--delivery-mode static|template`）。`quality.chart_integrity` 记录静态单表核验、快照 `value_diffs`、计数图核对与 `stale_reviews`；`quality.background_risks` 与 `visible_pair_coverage.pairs[].subject_pairs` 分别列出复杂底板区域定位与跨页起点/终点/单位语义对照。公式、多表、外链与特殊引用仍留为待核。
-3. 逐页核对原生图表、工作簿、正文引用、计数图和单位。发现手改先保留手改件，确认哪一份为准后更新清单再另存。最终在真实目标客户端（按可执行路径区分 Microsoft PowerPoint 与 WPS `wpp.exe`）检查原生预览、快翻、回退与静态输出。
+1. 打开 `dist/deck.html`。`verify_deck.py` 检查隐藏、空框和表格越界。仅在复杂背景压字或细线时额外截取底图定位，纯色页不加截图。
+2. 看首稿报告。手改后再跑 `verify_first_draft.py`，静态稿或原模板可传 `--delivery-mode static|template`。`quality.chart_integrity` 含单表核验、变更 `value_diffs`、计数图与 `stale_reviews`。`quality.background_risks` 定位不确定底色，`visible_pair_coverage.pairs[].subject_pairs` 列跨页起止、单位。
+3. 对照原生图表、工作簿、正文和计数格。公式、多表、外链、特殊引用用原软件复核。手改件留存，确认来源后更新清单并另存。按程序路径区分 PowerPoint 与 WPS，试播、快翻、回退并检查静态输出。

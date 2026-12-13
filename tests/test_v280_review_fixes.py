@@ -353,7 +353,8 @@ class V280ReviewFixesTests(unittest.TestCase):
                 self.assertFalse(data["release_gate_passed"])
                 self.assertEqual(data["jobs"], 0)
                 self.assertEqual(data["total_tests"], 0)
-                self.assertTrue(data["missing_required_groups"])
+                required = {f.stem for f in Path(__file__).parent.glob("test_*.py")} | {"dsh_plugin.test.mjs"}
+                self.assertEqual(set(data["missing_required_groups"]), required)
                 self.assertTrue(any("jobs=0" in v for v in data["gate_violations"]))
 
     # --- 7. 全屏动效照片按真实可见面积检查，双维度报告源图与嵌入图分辨率 ---

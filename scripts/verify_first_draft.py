@@ -1,4 +1,4 @@
-"""验收常规 PPTX 首稿的原生内容、多样化转场、主角级 Morph 显著度与 120fps 高刷性能。"""
+"""核对原生内容、主体联动和静态放映风险。帧率以实测为准。"""
 from __future__ import annotations
 
 import argparse
@@ -84,13 +84,11 @@ def hidden(shape):
     return bool(shape._element.xpath("./*/p:cNvPr[@hidden='1' or @hidden='true']"))
 
 
-def editable_items(shapes):
-    for shape in shapes:
-        if hidden(shape):
-            continue
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-            yield from editable_items(shape.shapes)
-        elif shape.has_chart or shape.has_table or (shape.has_text_frame and shape.text.strip()):
+def editable_items(shapes, *, leaves=None):
+    if leaves is None:
+        leaves = _iter_leaf_shapes_with_bounds(shapes)
+    for shape, *_ in leaves:
+        if shape.has_chart or shape.has_table or (shape.has_text_frame and shape.text.strip()):
             yield shape
 
 
@@ -328,6 +326,28 @@ def _has_three_equal_cards(slide, slide_w: int, slide_h: int) -> bool:
     return False
 
 
+def _ink_on(fill, background, timed):
+    """只合成可确定的字色与纯色底。主题色、颜色变换及动画隐藏态需看成图。"""
+    color = fill.find("a:srgbClr", NS)
+    if color is None or not color.get("val"):
+        return None
+    fg = color.get("val").strip()
+    if not len(color):
+        return fg
+    alpha = color.find("a:alpha", NS)
+    if alpha is None or len(color) != 1:
+        return None
+    raw = alpha.get("val", "")
+    try:
+        opacity = float(raw[:-1]) / 100 if raw.endswith("%") else int(raw) / 100000
+        if not 0 <= opacity <= 1 or (timed and not opacity):
+            return None
+        pairs = zip(bytes.fromhex(fg), bytes.fromhex(background.lstrip("#")))
+        return bytes(round(a * opacity + b * (1 - opacity)) for a, b in pairs).hex()
+    except ValueError:
+        return None
+
+
 def audit(
     path: Path,
     *,
@@ -342,6 +362,12 @@ def audit(
     allow_static = mode in ("static", "template")
     errors, warnings, pages = [], [], []
     anti_ai_flags: set[str] = set()
+
+    def flag(code, message):
+        anti_ai_flags.add(code)
+        target = errors if strict_aesthetic and code in BLOCKING_AESTHETIC_FLAGS else warnings
+        target.append(message)
+
     previous = None
     pair_report = []
     background_risks: list[dict] = []
@@ -409,7 +435,8 @@ def audit(
         polarity_seq.append((page, _slide_polarity(slide, deck.slide_width, deck.slide_height)))
         if _has_three_equal_cards(slide, deck.slide_width, deck.slide_height):
             three_card_pages.append(page)
-        native = list(editable_items(slide.shapes))
+        leaf_shapes = list(_iter_leaf_shapes_with_bounds(slide.shapes))
+        native = list(editable_items(slide.shapes, leaves=leaf_shapes))
         current = {}
         use_bg_overflow = False
         small_pics = 0
@@ -429,11 +456,10 @@ def audit(
         page_body_chars = 0
         page_max_box_chars = 0
         # 采集幻灯片纯底色与是否含全幅照片（仅在明确纯色背景上执行静态 WCAG 实测，避免照片/渐变误报）
-        slide_solid_bg: str | None = None
-        bg_el = slide._element.find("p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr", NS)
-        if bg_el is not None and bg_el.get("val"):
-            slide_solid_bg = bg_el.get("val").strip().upper()
-        leaf_shapes = list(_iter_leaf_shapes_with_bounds(slide.shapes))
+        bg = slide._element.find("p:cSld/p:bg", NS)
+        bg_el = bg.find("p:bgPr/a:solidFill/a:srgbClr", NS) if bg is not None else None
+        slide_solid_bg = bg_el.get("val") if bg_el is not None and not len(bg_el) else None
+        complex_bg = bg is not None and not slide_solid_bg and bg.find("p:bgPr/a:noFill", NS) is None
         has_large_bg_pic = any(
             sh.shape_type == MSO_SHAPE_TYPE.PICTURE
             and _visible_canvas_ratio(al, at, aw, ah, float(deck.slide_width), float(deck.slide_height)) >= 0.45
@@ -600,7 +626,7 @@ def audit(
                     eff_bg = check_region(
                         leaf_idx, leaf_shapes, deck.slide_width, deck.slide_height,
                         slide_solid_bg, timed, region_issues, pending,
-                        page=page, risks=background_risks,
+                        page=page, risks=background_risks, complex_bg=complex_bg,
                     )
                     sh_fill_el = shape._element.find("./p:spPr/a:solidFill/a:srgbClr", NS)
                     is_short_badge = sh_fill_el is not None and compact_len <= 4
@@ -634,10 +660,12 @@ def audit(
                             # 统一精确硬下限 14pt（解析继承字号且覆盖顶层与组合内短正文）
                             if (not exempt_font_floor) and pt_val < 13.95:
                                 body_pts.append(pt_val)
-                            r_clr_el = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr", NS)
-                            r_clr_alpha = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr/a:alpha", NS)
-                            if eff_bg and r_clr_el is not None and r_clr_el.get("val") and r_clr_alpha is None and rtxt:
-                                fg_hex = r_clr_el.get("val").strip().upper()
+                            fill = r_obj._r.find("./a:rPr/a:solidFill", NS)
+                            if eff_bg and fill is not None:
+                                fg_hex = _ink_on(fill, eff_bg, timed)
+                                if not fg_hex:
+                                    pending.add(f"{shape.name} 字色或透明度需看成图")
+                                    continue
                                 floor = 3.0 if (pt_val >= 18.0 or bool(r_obj.font.bold and pt_val >= 14.0)) else 4.5
                                 ratio = wcag_contrast(fg_hex, eff_bg)
                                 if ratio < floor:
@@ -739,7 +767,7 @@ def audit(
         if use_bg_overflow:
             warnings.append(f"第 {page} 页 useBgFill 形状大幅超出画布边界，旋转 Morph 时可能露出直边裁切穿帮。")
         if small_pics > 8:
-            warnings.append(f"第 {page} 页包含 {small_pics} 张碎片小图，建议合并或改用原生矢量以保障 120fps 流畅度。")
+            warnings.append(f"第 {page} 页包含 {small_pics} 张碎片小图，可合并或改用原生矢量。")
 
         has_timing = slide._element.find("p:timing", NS) is not None
         if has_timing:
@@ -776,7 +804,7 @@ def audit(
                 transition_kinds.add(trans_kind)
                 if trans_kind == "prism":
                     warnings.append(
-                        f"第 {prior_page}→{page} 页使用了硬盒式 prism 3D 转场，建议改用有机平滑 Morph（accordion_deck/stage_anchor/parallax_frame/depth_rail/wheel_anchor）或仅在首尾使用 bookend_blinds。"
+                        f"第 {prior_page}→{page} 页使用 prism，请改用 Morph。百叶只用于首尾。"
                     )
                 special = ((trans_kind == "blinds" and (len(pages) == 1 or len(pages) == total_visible-1)
                             and total_visible >= 4) or trans_kind == "fade")
@@ -823,8 +851,11 @@ def audit(
                     hero_morph_count += 1
                 else:
                     weak_text = all(current[n].shape_type == MSO_SHAPE_TYPE.TEXT_BOX for n in transitions)
-                    msg = f"第 {prior_page}→{page} 页仅检测到细轨、小对象或文字框变化（{', '.join(transitions)}），请核对可见主体。"
-                    (errors if (strict_aesthetic and weak_text and not allow_static) else warnings).append(msg)
+                    conflict = next((pair["note"] for pair in subject_pairs if pair["kind"] == "unit_mismatch"), "")
+                    block = strict_aesthetic and weak_text and not allow_static
+                    if block or not conflict:
+                        reason = conflict or f"仅检测到细轨、小对象或文字框变化（{', '.join(transitions)}），请核对可见主体"
+                        (errors if block else warnings).append(f"第 {prior_page}→{page} 页 {reason}。")
                 if page_rotated:
                     rotated_morph_pairs += 1
 
@@ -852,101 +883,67 @@ def audit(
 
     size_bytes = path.stat().st_size
     if size_bytes > 15_000_000:
-        warnings.append(f"PPTX 体积 {size_bytes / 1_000_000:.1f} MB 偏大，建议压缩大图以保障 120fps 顺滑放映。")
+        warnings.append(f"PPTX 体积 {size_bytes / 1_000_000:.1f} MB 偏大，建议压缩大图后试播。")
 
     # --- v2.3.0 反 AI 味全局门禁汇总 ---
     tw_hits = detect_tailwind_hexes(all_srgb_hexes)
     if len(tw_hits) >= 3:
-        anti_ai_flags.add("tailwind-default-palette")
-        warnings.append(f"出现 {len(tw_hits)} 个常用色值（{', '.join(tw_hits[:6])}），核对品牌与系列区分即可。")
+        flag("tailwind-default-palette", f"出现 {len(tw_hits)} 个常用色值（{', '.join(tw_hits[:6])}），核对品牌与系列区分即可。")
     if tool_leak_hits:
-        anti_ai_flags.add("tool-or-demo-leak")
-        msg = f"检测到工具名/版本号/DEMO 占位痕迹（{', '.join(tool_leak_hits[:6])}），正式交付前须清除。"
-        (errors if strict_aesthetic else warnings).append(msg)
+        flag("tool-or-demo-leak", f"请清除工具或演示占位内容（{', '.join(tool_leak_hits[:6])}）。")
     if standalone_version_hits:
-        anti_ai_flags.add("standalone-version-tag")
-        warnings.append(
-            f"检测到孤立版本号（{', '.join(standalone_version_hits[:6])}）；如为合法产品/固件版本号可忽略，若属工具草稿号请清除。"
-        )
+        flag("standalone-version-tag", f"孤立版本号（{', '.join(standalone_version_hits[:6])}）。保留产品版本，删除草稿号。")
     if small_body_pages:
-        anti_ai_flags.add("small-body-font")
-        msg = f"正文出现低于 14pt 投影可读下限的文本（{', '.join(small_body_pages[:6])}）；1920×1080 下 1px=0.5pt，HTML 正文须 >=28px。"
-        (errors if strict_aesthetic else warnings).append(msg)
+        flag("small-body-font", f"正文低于 14pt（{', '.join(small_body_pages[:6])}）。1920×1080 下请用至少 28px。")
     # 只在连续可见页复用多处正文起点时合报，忽略单一页眉、母版和图表。
     run = []
     for p, layout in [*text_layouts, (0, None)]:
         if run and not similar(run[0][1], layout):
             if len(run) >= 3:
                 numbers = [str(n) for n, _ in run]
-                anti_ai_flags.add("repeated-text-layout")
-                warnings.append(f"P{', P'.join(numbers)} 正文位置连续相似。若非同类对照或指定模板，按材料改成算式、图解或原话等。")
+                flag("repeated-text-layout", f"P{', P'.join(numbers)} 正文位置连续相似。若非同类对照或指定模板，按材料改成算式、图解或原话等。")
             run = []
         if layout:
             run.append((p, layout))
     if len(three_card_pages) > 1:
-        anti_ai_flags.add("repeated-three-card-layout")
-        warnings.append(f"三卡并排骨架出现 {len(three_card_pages)} 页（P{', P'.join(map(str, three_card_pages))}）。同类对照和指定模板可保留，若只是分段，按内容关系重排。")
+        flag("repeated-three-card-layout", f"三卡并排骨架出现 {len(three_card_pages)} 页（P{', P'.join(map(str, three_card_pages))}）。同类对照和指定模板可保留，若只是分段，按内容关系重排。")
     for name, pts in floating_num_positions.items():
-        if len(pts) >= 2:
-            jumps = sum(1 for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) >= 0.35 and abs(a[2] - b[2]) >= 0.30)
-            if jumps >= 1:
-                anti_ai_flags.add("floating-decorative-index")
-                warnings.append(f"装饰大数字锚点 {name} 在画布四角跨页跳动，建议默认关闭或固定位置并与章节编号严格一致。")
-    if len(polarity_seq) >= 4:
-        alt_run = 1
-        max_alt = 1
-        for (_, p1), (_, p2) in zip(polarity_seq, polarity_seq[1:]):
-            if p1 != p2:
-                alt_run += 1
-                max_alt = max(max_alt, alt_run)
-            else:
-                alt_run = 1
-        if max_alt >= 4:
-            anti_ai_flags.add("mechanical-polarity-alternation")
-            warnings.append(f"检测到连续 {max_alt} 页深浅底色机械逐页交替，建议改为按章节切换极性。")
+        if any(abs(a[1] - b[1]) >= .35 and abs(a[2] - b[2]) >= .30 for a, b in zip(pts, pts[1:])):
+            flag("floating-decorative-index", f"装饰编号 {name} 跨页跳动，请固定位置或移除。")
+    alt_run = max_alt = 1
+    for (_, p1), (_, p2) in zip(polarity_seq, polarity_seq[1:]):
+        alt_run = alt_run + 1 if p1 != p2 else 1
+        max_alt = max(max_alt, alt_run)
+    if max_alt >= 4:
+        flag("mechanical-polarity-alternation", f"连续 {max_alt} 页深浅交替，建议按章节换底。")
     if short_notes_pages:
-        anti_ai_flags.add("placeholder-notes")
-        warnings.append(f"第 {', '.join(map(str, short_notes_pages[:6]))} 页讲者备注过短（<15字），请替换为实用口播要点。")
+        flag("placeholder-notes", f"第 {', '.join(map(str, short_notes_pages[:6]))} 页备注不足 15 字，建议补讲解要点。")
     # --- v2.4.0 扩展确定性 Anti-Slop 与 2K 背景清晰度检测 ---
     pb_hits = sorted(all_srgb_hexes & AI_PURPLE_BLUE_HEXES)
     if len(pb_hits) >= 2:
-        anti_ai_flags.add("ai-purple-gradient")
-        warnings.append(f"检测到 AI 紫蓝默认科技配色（{', '.join(pb_hits[:4])}），建议改用克制策展色板。")
+        flag("ai-purple-gradient", f"紫蓝配色（{', '.join(pb_hits[:4])}），请核对品牌色与可读性。")
     if emoji_pages or total_emojis >= 5:
-        anti_ai_flags.add("emoji-spam")
         detail = ", ".join(emoji_pages[:5]) if emoji_pages else f"全稿 {total_emojis} 枚"
-        warnings.append(f"检测到装饰性 Emoji 刷屏（{detail}），正式汇报建议改用编号/几何锚点替代。")
+        flag("emoji-spam", f"装饰性 Emoji 过多（{detail}），建议精简。")
     if wall_text_pages:
-        anti_ai_flags.add("wall-of-text")
-        warnings.append(f"检测到高密度文字墙（{', '.join(wall_text_pages[:5])}），建议精炼为要点或拆分图表。")
+        flag("wall-of-text", f"文字密集（{', '.join(wall_text_pages[:5])}），建议提炼或拆页。")
     if cliche_name_hits:
-        anti_ai_flags.add("ai-cliche-names")
-        msg = f"检测到 AI 模板假名/假公司占位（{', '.join(cliche_name_hits[:5])}），请替换为真实或本土自然名称。"
-        (errors if strict_aesthetic else warnings).append(msg)
+        flag("ai-cliche-names", f"疑似占位名称（{', '.join(cliche_name_hits[:5])}），请核实来源。")
     if low_res_fullbleed_pages:
         warnings.append(
             f"全幅背景图分辨率低于 1080p（{', '.join(low_res_fullbleed_pages[:5])}），2K 屏投放建议升级至 >=2560×1440 高清素材。"
         )
     if low_contrast_native:
-        anti_ai_flags.add("low-contrast-native-text")
         uniq_lc = list(dict.fromkeys(low_contrast_native))
-        msg = f"检测到纯底原生文本 WCAG 对比度不足（{', '.join(uniq_lc[:5])}），建议用 palette.ensure_contrast_hex 校准至 >=4.5:1。"
-        (errors if strict_aesthetic else warnings).append(msg)
+        flag("low-contrast-native-text", f"纯底原生文本对比度不足（{', '.join(uniq_lc[:5])}），请调整字色或底色。")
     if cjk_latin_sticky_hits >= 6:
-        anti_ai_flags.add("cjk-latin-spacing")
-        warnings.append(f"检测到 {cjk_latin_sticky_hits} 处中英文词紧密粘连，建议在中英文之间加半角空格提升阅读呼吸感。")
+        flag("cjk-latin-spacing", f"{cjk_latin_sticky_hits} 处中英文紧贴，建议加半角空格。")
     # --- v2.5.0 动效治理：反百叶滥用 & 反单一折扇单调套娃 ---
     mid_blinds = [p for p in blinds_pages if total_visible >= 5 and 3 <= p <= total_visible - 1]
     if len(blinds_pages) > 2 or mid_blinds:
-        anti_ai_flags.add("overused-blinds")
-        warnings.append(
-            f"百叶切换 blinds 出现于 P{', P'.join(map(str, blinds_pages))}，建议仅用于首幕揭幕与终章幕落（全稿 <=2 次），中段改用原生 Morph。"
-        )
+        flag("overused-blinds", f"百叶 blinds 在 P{', P'.join(map(str, blinds_pages))}。限首尾共两次，中段用 Morph。")
     if len(fan_pages) >= 5:
-        anti_ai_flags.add("monotonous-motion")
-        warnings.append(
-            f"折扇原语 folding_fan 在全稿跨 {len(fan_pages)} 页高频出现（P{', P'.join(map(str, fan_pages[:6]))}），易显单调套路，建议按题材改用 depth_rail / accordion_deck / stage_anchor / parallax_frame。"
-        )
+        flag("monotonous-motion", f"{len(fan_pages)} 页使用折扇 folding_fan（P{', P'.join(map(str, fan_pages[:6]))}），请核对是否需要连续使用。")
     # --- v2.6.0/v2.9.0 尾页内容与场景必过红线 ---
     if slide_text_records:
         last_rec = slide_text_records[-1]
@@ -956,42 +953,20 @@ def audit(
         compact_last = re.sub(r"\s+", "", stripped_last)
 
         # 1. 显式决策/答辩尾页原语内容完整性：单页/短稿/长稿统一生效，前缀无关且逐行匹配动作与负责人
-        explicit_finale_failed = False
-        if (
-            last_rec["has_decision_empty"]
-            or (
-                last_rec["has_decision_prim"]
-                and (last_rec["valid_decision_actions"] < 1 or last_rec["incomplete_decision_row"])
-            )
-        ):
-            explicit_finale_failed = True
-            anti_ai_flags.add("finale-scene-mismatch")
-            msg = (
-                f"末页（P{last_page}）启用了业务决策尾页版式但缺少有效行动内容或存在空动作行（须提供 1–4 条每行均含具体动作的行动项）。"
-            )
-            (errors if strict_aesthetic else warnings).append(msg)
-        if last_rec["has_defense_prim"] and (
-            last_rec["has_defense_empty"]
-            or last_rec["valid_defense_anchors"] < 1
-            or last_rec["incomplete_defense_anchor"]
-        ):
-            explicit_finale_failed = True
-            anti_ai_flags.add("finale-scene-mismatch")
-            msg = (
-                f"末页（P{last_page}）启用了答辩记忆锚尾页版式但缺少完整指标锚点（须提供 1–3 项同时含 value 与 label 的指标）。"
-            )
-            (errors if strict_aesthetic else warnings).append(msg)
+        if last_rec["has_decision_empty"] or (last_rec["has_decision_prim"] and (
+                last_rec["valid_decision_actions"] < 1 or last_rec["incomplete_decision_row"])):
+            flag("finale-scene-mismatch", f"末页（P{last_page}）决策页有空动作行或缺少行动，请写 1–4 条具体动作。")
+        if last_rec["has_defense_prim"] and (last_rec["has_defense_empty"] or
+                last_rec["valid_defense_anchors"] < 1 or last_rec["incomplete_defense_anchor"]):
+            flag("finale-scene-mismatch", f"末页（P{last_page}）答辩指标不完整。提供 1–3 项，每项含 value 与 label。")
 
         # 2. 多页稿（>=2 页，仅单页海报卡豁免）通用中英文致谢拦截 + 严谨业务/预算汇报尾页场景校验
         if total_visible >= 2:
             if stripped_last and len(compact_last) <= 48 and GENERIC_THANK_YOU_RE.fullmatch(stripped_last):
-                anti_ai_flags.add("generic-thank-you-finale")
-                msg = (
-                    f"末页（P{last_page}）仅含通用致谢占位语（{stripped_last}），请按场景改用 smart_finale"
-                    "（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。"
-                )
-                (errors if strict_aesthetic else warnings).append(msg)
-            if not explicit_finale_failed:
+                flag("generic-thank-you-finale",
+                     f"末页（P{last_page}）仅含通用致谢占位语（{stripped_last}），请按场景改用 smart_finale"
+                     "（演讲→电影随笔 / 答辩→3项记忆锚 / 汇报→行动决策单）。")
+            if "finale-scene-mismatch" not in anti_ai_flags:
                 opening_ctx = " ".join(rec["text"] for rec in slide_text_records[: min(3, total_visible - 1)])
                 if (
                     STRICT_BUSINESS_RE.search(opening_ctx)
@@ -999,12 +974,8 @@ def audit(
                     and last_rec["valid_decision_actions"] < 1
                     and not DECISION_ACTION_SIGNAL_RE.search(stripped_last)
                 ):
-                    anti_ai_flags.add("finale-scene-mismatch")
-                    msg = (
-                        f"检测到严谨业务/评审汇报题材，但末页（P{last_page}）缺少拍板结论与下一步行动（具体动作/负责人/节点），"
-                        "疑似误套抒情或空泛尾页；请改用 smart_finale(mode='decision') 并填入 1–4 条真实行动项。"
-                    )
-                    (errors if strict_aesthetic else warnings).append(msg)
+                    flag("finale-scene-mismatch",
+                         f"末页（P{last_page}）缺少决策与行动。请补 1–4 条动作、负责人和时间，可用 smart_finale(mode='decision')。")
 
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     if min_fullbleed_w is None:

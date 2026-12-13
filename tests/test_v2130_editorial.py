@@ -1,5 +1,8 @@
 """用生成和回读的原生对象检验图表与编辑建议。"""
 from io import BytesIO
+import json
+import subprocess
+from unittest.mock import patch
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -77,6 +80,26 @@ class EditorialTests(TestCase):
             deck.slides[2].shapes[2].top = Inches(5)
             deck.save(path)
             self.assertNotIn("repeated-text-layout", audit(path)["quality"]["anti_ai_flags"])
+
+    def test_gray_summary_ignores_auxiliary_images_and_reports_empty_directory(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            cmd = [sys.executable, str(ROOT / "scripts/aesthetic_audit.py"), tmp, "--compact", "--no-overviews"]
+            for name in ("interactive-1120x680.png", "html-s1-bg.png"):
+                Image.new("RGB", (80, 45)).save(folder / name)
+            empty = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(empty.returncode, 2)
+            self.assertTrue(json.loads(empty.stdout)["errors"])
+            for n in (1, 2):
+                Image.new("RGB", (80, 45), "white").save(folder / f"html-s{n}.png")
+            with patch.object(Image, "open", wraps=Image.open) as op:
+                full = audit_render_dir(folder)
+                self.assertEqual(op.call_count, 2)
+            slim = json.loads(subprocess.check_output(cmd))
+            self.assertEqual(slim["slides"], 2)
+            self.assertEqual(full["grayscale_summary"], slim["grayscale_summary"])
+            self.assertEqual((len(full["warnings"]), len(slim["warnings"])), (2, 1))
+            self.assertIn("2=255–255", slim["warnings"][0])
 
     def test_overview_order(self):
         with TemporaryDirectory() as tmp:

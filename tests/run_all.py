@@ -24,13 +24,6 @@ PLAYWRIGHT_TEST_FILES = {"test_verify_summary.py", "test_v2150_bg_browser.py"}
 PLAYWRIGHT_EXTRA_TARGETS = [
     ("test_build.BuildBrowserTests", "tests.test_build.BuildBrowserTests"),
 ]
-# 将单个耗时 >5s 的独立黑盒测试按方法级切分并发，零修改原测试逻辑即可缩短关键路径
-SPLIT_METHOD_TARGETS: dict[str, list[tuple[str, str]]] = {
-    "test_morph.py": [
-        ("test_morph.bg_align", "tests.test_morph.MorphTests.test_background_assets_are_aligned_and_outside_pixels_are_preserved"),
-        ("test_morph.native_morph", "tests.test_morph.MorphTests.test_native_morph_preserves_hidden_page_text_and_relationships"),
-    ],
-}
 RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+([\d.]+)s")
 SKIP_RE = re.compile(r"skipped=(\d+)")
 NODE_TESTS_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?tests\s+(\d+)\s*$")
@@ -41,21 +34,16 @@ NODE_CANCEL_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?cancelled\s+(\d+)\s*$")
 NODE_TODO_RE = re.compile(r"(?m)^\s*(?:#\s*|ℹ\s*)?todo\s+(\d+)\s*$")
 # 发布前门禁必需存在并实际执行的核心测试组，防止空目录或漏打包测试集时返回 PASS
 REQUIRED_TEST_GROUPS: tuple[str, ...] = (
-    "test_build",
-    "test_first_draft",
-    "test_v230_anti_ai_guardrails",
-    "test_v260_smart_finale",
-    "test_v270_release_integrity",
-    "test_v280_review_fixes",
-    "test_v290_review_fixes",
-    "test_v2100_review_fixes",
-    "test_v2110_review_fixes",
-    "test_v2120_optimization",
-    "test_v2130_editorial",
-    "test_v2140_delivery",
-    "test_v2150_design_audit",
-    "test_v2150_bg_browser",
-    "test_verify_summary",
+    "test_build", "test_cinematic", "test_compile_prompt", "test_fill_template",
+    "test_first_draft", "test_group_report", "test_high_motion", "test_inspect_pptx", "test_morph",
+    "test_native_motion", "test_setup_runtime", "test_shared_media", "test_v116_motion_kit",
+    "test_v200_organic_motion", "test_v2100_review_fixes", "test_v210_typography_aesthetics",
+    "test_v2110_review_fixes", "test_v2120_optimization", "test_v2130_editorial",
+    "test_v2140_delivery", "test_v2150_bg_browser", "test_v2150_design_audit",
+    "test_v220_aesthetic_fusion", "test_v230_anti_ai_guardrails",
+    "test_v240_2k_antislop_and_palette", "test_v250_apple_and_essay_finale",
+    "test_v250_theater_and_archetypes", "test_v260_smart_finale", "test_v270_release_integrity",
+    "test_v280_review_fixes", "test_v290_review_fixes", "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
 
@@ -185,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
 
     main_py = sys.executable
     main_mods = _probe_modules(main_py, ("playwright", "cv2", "scipy", "pymupdf"))
-    rt_py = _discover_runtime_python(args.runtime_python)
+    rt_py = None if "playwright" in main_mods else _discover_runtime_python(args.runtime_python)
     rt_mods = _probe_modules(rt_py, ("playwright",)) if rt_py and Path(rt_py).resolve() != Path(main_py).resolve() else set()
     pw_py = main_py if "playwright" in main_mods else (rt_py if "playwright" in rt_mods else None)
     ffmpeg_exe = _probe_binary("YF_PPT_FFMPEG", "ffmpeg")
@@ -219,9 +207,6 @@ def main(argv: list[str] | None = None) -> int:
             jobs.append(("test_build.BuildTests", [main_py, "-X", "utf8", "-B", "-m", "unittest", "tests.test_build.BuildTests"]))
             for lbl, target in PLAYWRIGHT_EXTRA_TARGETS:
                 jobs.append((lbl, [pw_py, "-X", "utf8", "-B", "-m", "unittest", target]))
-        elif path.name in SPLIT_METHOD_TARGETS and not args.serial:
-            for lbl, target in SPLIT_METHOD_TARGETS[path.name]:
-                jobs.append((lbl, [main_py, "-X", "utf8", "-B", "-m", "unittest", target]))
         else:
             jobs.append((path.stem, [main_py, "-X", "utf8", "-B", "-m", "unittest", f"tests.{path.stem}"]))
 
@@ -238,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     heavy_priority = {
         "test_v2100_review_fixes": 0, "test_cinematic": 1, "test_verify_summary": 2,
         "test_v2150_bg_browser": 3,
-        "test_morph.native_morph": 4, "test_morph.bg_align": 5,
+        "test_morph": 4,
         "test_build.BuildBrowserTests": 6, "test_v116_motion_kit": 7, "test_group_report": 8,
         "test_native_motion": 9, "test_high_motion": 10,
     }

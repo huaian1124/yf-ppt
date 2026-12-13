@@ -3407,12 +3407,10 @@ def _build_slide_from_extracted(
             curr_morph_ids.add(mid)
             for sh_idx, sh in enumerate(created_shapes):
                 primary_name = f"!!{mid}"
-                if sh_idx == 0 and primary_name not in used_morph_names and (
-                    m.get("morphOwn")
-                    or item_kind in ("box", "img", "svg", "gradient_box", "transformed_visual", "table")
-                ):
-                    chosen_name = primary_name
-                elif sh_idx == 0 and primary_name not in used_morph_names:
+                if m.get("counter") and sh.has_text_frame:
+                    prop = sh._element.xpath("./*/p:cNvPr")[0]
+                    prop.set("descr", (prop.get("descr", "") + " yf-counter=1").strip())
+                if sh_idx == 0 and primary_name not in used_morph_names:
                     chosen_name = primary_name
                 else:
                     ck = (mid, item_kind)

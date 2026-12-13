@@ -25,7 +25,8 @@ def _build_control_html(*, noisy: bool) -> str:
         '<i class="seat on" style="display:inline-block;width:24px;height:24px;margin:4px;background:#1F3A5F;"></i>'
         if i < 4
         else '<i class="seat" style="display:inline-block;width:24px;height:24px;margin:4px;border:2px solid #8A857C;"></i>'
-        for i in range(10)
+        # 图例排在第 48 个目标之后，密集页也必须完整检查。
+        for i in range(60)
     )
     return f"""<!doctype html>
 <html lang="zh-CN">
@@ -56,6 +57,26 @@ def _build_control_html(*, noisy: bool) -> str:
 
 
 class V2150BrowserBackgroundTests(unittest.TestCase):
+    def test_pseudo_background_and_translucent_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            css = """
+              .slide::before{content:'';position:absolute;inset:0;background:linear-gradient(white,#eee)}
+              .num{position:relative;color:white}
+              .muted{opacity:.2;position:absolute;left:60px;top:320px;color:black;font-size:32px}
+              .detail{position:relative;background:linear-gradient(black,#111);color:rgba(255,255,255,.2)}
+            """
+            path = root / "layers.html"
+            html = _build_control_html(noisy=False).replace("</style>", css + "</style>")
+            nested = '<div class="muted"><span>淡色图注</span><span style="opacity:0">隐藏内容</span></div>'
+            path.write_text(html.replace("</section>", nested + "</section>"), encoding="utf8")
+            report = verify_deck.capture_html_slides(path, 1, root / "out", width=1280, height=720)
+            hits = {item["text"] for item in report["background_risks"]}
+            self.assertIn("24 人", hits)
+            self.assertIn("淡色图注", hits)
+            self.assertNotIn("隐藏内容", hits)
+            self.assertIn("21 时至 22 时，东厅在座人数净减 28 人。", hits)
+
     def test_solid_page_uses_zero_extra_renders_and_striped_page_pinpoints_line_legend_and_detail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

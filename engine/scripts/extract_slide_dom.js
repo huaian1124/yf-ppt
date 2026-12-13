@@ -277,7 +277,7 @@
     const getMotionMeta = (el) => {
       if (!el || el.nodeType !== 1) return null;
       let morphId = '';
-      let morphOwn = false;
+      let morphOwn = false, counter = false;
       let anim = '';
       let animOrder = null;
       let animDelay = null;
@@ -311,6 +311,7 @@
           if (mid) {
             morphId = mid;
             morphOwn = (cur === el);
+            counter = /^(1|true)$/i.test(cur.getAttribute('data-yf-counter') || '');
           }
         }
         if (!anim && cur.hasAttribute && cur.hasAttribute('data-anim')) {
@@ -332,7 +333,7 @@
         cur = cur.parentElement;
       }
       if (!morphId && !anim && !isHeader && pptxRot === null && !pptxShadow && !pptxFill) return null;
-      return { morphId, morphOwn, anim, animOrder, animDelay, animDur, animOffset, animTrigger, pptxRot, pptxShadow, pptxFill, isHeader };
+      return { morphId, morphOwn, counter, anim, animOrder, animDelay, animDur, animOffset, animTrigger, pptxRot, pptxShadow, pptxFill, isHeader };
     };
 
     // Assign deterministic capture IDs for elements that need Playwright screenshot capture

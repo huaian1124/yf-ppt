@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from chart_delivery import _MEASURE, _readings
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.oxml.xmlchemy import OxmlElement
 
@@ -78,7 +79,7 @@ def _rect(shape):
         "./p:spPr/a:prstGeom[@prst='rect'] | ./p:nvSpPr/p:cNvSpPr[@txBox='1']"))
 
 
-def check_region(index, leaves, width, height, bg, timed, issues, pending, *, page: int = 0, risks: list | None = None):
+def check_region(index, leaves, width, height, bg, timed, issues, pending, *, page: int = 0, risks: list | None = None, complex_bg=False):
     """只把有完整证据的实色覆盖当成错误，保留透明层和图片背景供成图复核，并记录结构化区域定位。"""
     shape, x, y, w, h = leaves[index]
     if w <= 0 or h <= 0 or shape.rotation or shape._element.xpath(
@@ -137,6 +138,9 @@ def check_region(index, leaves, width, height, bg, timed, issues, pending, *, pa
         elif full:
             pending.add(f"{name} 有上层对象，请看成图")
             complex_reasons.append(f"上层存在半透明或非矩形对象 {obj.name}")
+    if complex_bg and not color and not complex_base:
+        complex_base = True
+        complex_reasons.append("页面背景为渐变、图片或主题色")
     if complex_base or complex_reasons:
         if complex_base:
             pending.add("渐变、照片、主题色或局部底板需核对成图")
@@ -161,105 +165,51 @@ def check_region(index, leaves, width, height, bg, timed, issues, pending, *, pa
     return color
 
 
-_UNIT_SUFFIX_RE = re.compile(
-    r"(?:^|[\d\s.])(万元|亿元|美元|元|人次|人|席|座|小时|分钟|秒|天|周|个月|月|年|件|组|台|份|例|次|个|项|倍|%|％|℃|ms|fps|px|pt|MB|GB|km|kg)(?![A-Za-z0-9\u4e00-\u9fff])",
-    re.I,
-)
-_UNIT_PREFIX_MAP = {"¥": "元", "￥": "元", "$": "美元"}
-_NUM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?")
+def _units(readings):
+    return list(dict.fromkeys(u for _, u in readings if u))
 
 
 def extract_units(text: str) -> list[str]:
-    """提取文本中附着于数值的计量单位，供跨页同名对象语义核对使用。"""
-    s = str(text or "").strip()
-    if not s:
-        return []
-    found: list[str] = []
-    for sym, norm in _UNIT_PREFIX_MAP.items():
-        if re.search(rf"{re.escape(sym)}\s*\d", s) and norm not in found:
-            found.append(norm)
-    for m in _UNIT_SUFFIX_RE.finditer(s):
-        u = m.group(1)
-        if u == "％":
-            u = "%"
-        elif u.isascii():
-            u = u.lower()
-        if u not in found:
-            found.append(u)
-    return found
-
-
-def _extract_numbers(text: str) -> list[str]:
-    return [tok.replace(",", "") for tok in _NUM_TOKEN_RE.findall(str(text or ""))]
+    return _units(_readings(str(text or "")))
 
 
 def _is_intentional_counter(shape) -> bool:
-    """判断形状是否显式标注为有意更新读数的计数器（如 yf-counter=1 或名称含 counter）。"""
-    name = str(getattr(shape, "name", "") or "").lower()
-    if "counter" in name:
+    if re.search(r"(?<![a-z])counter(?![a-z])", getattr(shape, "name", "") or "", re.I):
         return True
-    try:
-        cnv = shape._element.xpath("./*/p:cNvPr")
-        if cnv:
-            descr = str(cnv[0].get("descr") or "").lower()
-            if "yf-counter=1" in descr or "yf-counter=true" in descr:
-                return True
-    except Exception:
-        pass
-    return False
+    prop = getattr(shape, "_element", None)
+    descr = prop.xpath("./*/p:cNvPr/@descr") if prop is not None else []
+    return any(re.search(r"\byf-counter=(1|true)\b", value, re.I) for value in descr)
 
 
 def analyze_morph_pair_semantics(name: str, before, after) -> dict:
     """并排核对相邻页同名 Morph 对象的起点、终点文本与单位语义，识别单位错配与显式计数器。"""
     from_text = " ".join(before.text.split()) if getattr(before, "has_text_frame", False) else ""
     to_text = " ".join(after.text.split()) if getattr(after, "has_text_frame", False) else ""
-    from_units = extract_units(from_text)
-    to_units = extract_units(to_text)
-    intentional_counter = _is_intentional_counter(before) or _is_intentional_counter(after)
-
-    if not from_text and not to_text:
-        return {
-            "anchor": name, "from_text": "", "to_text": "",
-            "from_units": [], "to_units": [],
-            "kind": "visual_object", "intentional_counter": intentional_counter, "note": "",
-        }
+    a, b = _readings(from_text), _readings(to_text)
+    ua, ub = _units(a), _units(b)
+    counter = _is_intentional_counter(before) or _is_intentional_counter(after)
+    same_nums = [n for n, _ in a] == [n for n, _ in b]
+    note = ""
     if from_text == to_text:
-        return {
-            "anchor": name, "from_text": from_text, "to_text": to_text,
-            "from_units": from_units, "to_units": to_units,
-            "kind": "consistent", "intentional_counter": intentional_counter, "note": "",
-        }
-    if from_units and to_units and not (set(from_units) & set(to_units)):
-        return {
-            "anchor": name, "from_text": from_text, "to_text": to_text,
-            "from_units": from_units, "to_units": to_units,
-            "kind": "unit_mismatch", "intentional_counter": intentional_counter,
-            "note": (
-                f"{name} 同名联动但单位从「{'/'.join(from_units)}」变为「{'/'.join(to_units)}」"
-                f"（{from_text[:24]} → {to_text[:24]}），请核对是否为同一主体"
-            ),
-        }
-    # 同一数值从纯数字移到带单位（如 "24" -> "24 人"）或去单位，且无冲突单位时视为同主体一致
-    from_nums, to_nums = _extract_numbers(from_text), _extract_numbers(to_text)
-    if from_nums and from_nums == to_nums and (not from_units or not to_units or set(from_units) == set(to_units)):
-        stripped_a = re.sub(r"[\d\s.,元人席座小时天万亿%％¥￥]+", "", from_text)
-        stripped_b = re.sub(r"[\d\s.,元人席座小时天万亿%％¥￥]+", "", to_text)
-        if not stripped_a or not stripped_b or stripped_a == stripped_b:
-            return {
-                "anchor": name, "from_text": from_text, "to_text": to_text,
-                "from_units": from_units, "to_units": to_units,
-                "kind": "consistent", "intentional_counter": intentional_counter, "note": "",
-            }
-    if intentional_counter:
-        return {
-            "anchor": name, "from_text": from_text, "to_text": to_text,
-            "from_units": from_units, "to_units": to_units,
-            "kind": "counter_change", "intentional_counter": True,
-            "note": f"{name} 为显式计数器（{from_text[:24]} → {to_text[:24]}）",
-        }
+        kind = "consistent" if from_text else "visual_object"
+    # 同一个年份不能掩盖后面的单位冲突。数字顺序不变时也要检查单位互换。
+    elif (ua and ub and set(ua).isdisjoint(ub)) or (
+        (same_nums or (len(a) == len(b) and set(ua) != set(ub)))
+        and any(u and v and u != v for (_, u), (_, v) in zip(a, b))
+    ):
+        kind = "unit_mismatch"
+        note = (f"{name} 同名联动但单位从「{'/'.join(ua)}」变为「{'/'.join(ub)}」"
+                f"（{from_text[:24]} → {to_text[:24]}），请核对是否为同一主体")
+    elif a and same_nums and _MEASURE.sub("", from_text).strip() == _MEASURE.sub("", to_text).strip():
+        kind = "consistent"
+    elif counter and a and b:
+        kind = "counter_change"
+        note = f"{name} 为显式计数器（{from_text[:24]} → {to_text[:24]}）"
+    else:
+        kind = "text_changed"
+        note = f"{name} 文字发生变化（{from_text[:24]} → {to_text[:24]}），请核对主体是否一致"
     return {
         "anchor": name, "from_text": from_text, "to_text": to_text,
-        "from_units": from_units, "to_units": to_units,
-        "kind": "text_changed", "intentional_counter": False,
-        "note": f"{name} 文字发生变化（{from_text[:24]} → {to_text[:24]}），请核对主体是否一致",
+        "from_units": ua, "to_units": ub,
+        "kind": kind, "intentional_counter": counter, "note": note,
     }

@@ -21,7 +21,7 @@ SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(SKILL / "scripts"))
-from chart_delivery import prepare_charts_with_report, series_grid
+from chart_delivery import prepare_charts_with_report, chart_data
 from export_images import _sha256_file
 ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
 ASSET_ATTR = re.compile(r"(\s(?:src|poster|srcset)\s*=\s*)(?:(['\"])(.*?)\2|([^\s'\"<>]+))", re.I | re.S)
@@ -95,7 +95,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         "doughnut": XL_CHART_TYPE.DOUGHNUT,
         "pie": XL_CHART_TYPE.PIE,
     }
-    series_grid(spec)
+    spec = chart_data(spec)
     x, y, w, h = spec["box"]
     if min(x, y) < 0 or min(w, h) <= 0:
         raise ValueError(f"图表边界无效：{spec['id']}")
@@ -713,7 +713,7 @@ def export_stage(dist: Path):
     try:
         yield stage
     finally:
-        shutil.rmtree(stage)
+        _rmtree_safe(stage)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -766,7 +766,23 @@ def main(argv: list[str] | None = None) -> None:
         canvas = CANVAS_MARKER.search(source)
         if canvas:
             ratio = canvas[1].lower()
-    exported_pptx_name: str | None = args.out_name
+
+    def stage_review(stage, replacements, **state):
+        # 保留未变预览的时间戳，避免让原有截图失效。
+        if bundled is not None:
+            preview = entry.with_name(".yf-preview.html")
+            if not preview.is_file() or preview.read_bytes() != bundled:
+                origin = stage / preview.name
+                origin.write_bytes(bundled)
+                replacements.append((origin, preview))
+                state.update(preview_committed=True, preview_origin=origin)
+        staged = stage / "review.html"
+        staged.write_text(_render_review_html(
+            deck, meta, entry, bundled, ratio=ratio, html_only=args.html_only,
+            pptx_name=args.out_name, staged_state=state,
+        ), encoding="utf-8")
+        replacements.append((staged, deck / "review.html"))
+
     if args.action in ("export", "first-draft"):
         if bundled is None:
             raise ValueError("没有可导出的网页源稿。请先完成至少一页分片。")
@@ -781,8 +797,6 @@ def main(argv: list[str] | None = None) -> None:
         with export_stage(dist) as tmp:
             offline = tmp / "deck.html"
             offline.write_bytes(bundled)
-            staged_preview = tmp / ".yf-preview.html"
-            staged_preview.write_bytes(bundled)
             receipt = None
             draft_report = None
             latest_pointer = None
@@ -822,16 +836,12 @@ def main(argv: list[str] | None = None) -> None:
                         from verify_first_draft import audit
 
                         outcome = audit(output, strict_aesthetic=not args.no_strict_aesthetic)
-                        if chart_delivery_report.get("value_diffs"):
-                            outcome["quality"]["chart_integrity"]["value_diffs"] = chart_delivery_report["value_diffs"]
-                        if chart_delivery_report.get("count_checks"):
-                            outcome["quality"]["chart_integrity"]["count_checks"] = chart_delivery_report["count_checks"]
-                        if chart_delivery_report.get("stale_reviews"):
-                            outcome["quality"]["chart_integrity"]["stale_reviews"] = chart_delivery_report["stale_reviews"]
-                            for sr in chart_delivery_report["stale_reviews"]:
-                                msg = sr["message"]
-                                if msg not in outcome["warnings"]:
-                                    outcome["warnings"].append(msg)
+                        for field in ("value_diffs", "count_checks", "stale_reviews"):
+                            if chart_delivery_report.get(field):
+                                outcome["quality"]["chart_integrity"][field] = chart_delivery_report[field]
+                        for sr in chart_delivery_report.get("stale_reviews", ()):
+                            if sr["message"] not in outcome["warnings"]:
+                                outcome["warnings"].append(sr["message"])
                         if not outcome["ok"]:
                             raise ValueError("原生首稿未通过结构、转场与必过红线核验\n" + "\n".join(outcome["errors"]))
                         draft_report = tmp / "deck.first-draft.json"
@@ -842,7 +852,6 @@ def main(argv: list[str] | None = None) -> None:
                                                    "input": pptx_input_digest(bundled, meta, deck),
                                                    "output": out_sha}), encoding="utf-8")
                     out_name = _normalize_out_name(args.out_name)
-                    exported_pptx_name = out_name
                     final_pptx = dist / out_name
                     latest_pointer = tmp / LATEST_PPTX_POINTER
                     latest_pointer.write_text(
@@ -852,26 +861,6 @@ def main(argv: list[str] | None = None) -> None:
                 finally:
                     if native_source != entry:
                         native_source.unlink(missing_ok=True)
-            # 在暂存区预渲染 review.html；若网页预览内容未变，沿用原文件时间戳避免重复导出误清空 htmlShot
-            preview_target = entry.with_name(".yf-preview.html")
-            preview_changed = (not preview_target.is_file()) or (preview_target.read_bytes() != bundled)
-            staged_review = tmp / "review.html"
-            staged_review.write_text(
-                _render_review_html(
-                    deck, meta, entry, bundled,
-                    ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name,
-                    staged_state={
-                        "html_committed": True,
-                        "preview_committed": True,
-                        "preview_origin": staged_preview if preview_changed else preview_target,
-                        "pptx_committed": receipt is not None,
-                        "exported_pptx_name": exported_pptx_name if receipt is not None else None,
-                        "pptx_sha256": out_sha,
-                        "pptx_origin": output if receipt is not None else None,
-                    },
-                ),
-                encoding="utf-8",
-            )
             staged_chart_snapshot = None
             snap_payload = chart_delivery_report.get("snapshot")
             if isinstance(snap_payload, dict) and snap_payload.get("charts"):
@@ -897,45 +886,16 @@ def main(argv: list[str] | None = None) -> None:
                 replacements.append((latest_pointer, dist / LATEST_PPTX_POINTER))
             if staged_chart_snapshot is not None:
                 replacements.append((staged_chart_snapshot, dist / ".yf-chart-snapshot.json"))
-            if preview_changed:
-                replacements.append((staged_preview, preview_target))
-            replacements.append((staged_review, deck / "review.html"))
+            stage_review(tmp, replacements, html_committed=True, pptx_committed=receipt is not None,
+                         exported_pptx_name=out_name if receipt is not None else None,
+                         pptx_sha256=out_sha, pptx_origin=output if receipt is not None else None)
             _atomic_commit_files(dist, replacements, removals)
     else:
-        # 独立 preview 同样复用原子提交，避免 review.html 只读导致 web/.yf-preview.html 与首页版本分裂
-        work_root = (deck / "dist") if (deck / "dist").is_dir() else deck
-        stage = work_root / f".yf-preview-stage-{uuid4().hex}"
-        stage.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
-        try:
+        work_root = deck / "dist" if (deck / "dist").is_dir() else deck
+        with export_stage(work_root) as stage:
             replacements = []
-            preview_target = entry.with_name(".yf-preview.html") if bundled is not None else None
-            preview_changed = (
-                bundled is not None
-                and preview_target is not None
-                and ((not preview_target.is_file()) or (preview_target.read_bytes() != bundled))
-            )
-            staged_preview = None
-            if preview_changed and preview_target is not None and bundled is not None:
-                staged_preview = stage / ".yf-preview.html"
-                staged_preview.write_bytes(bundled)
-                replacements.append((staged_preview, preview_target))
-            staged_review = stage / "review.html"
-            staged_review.write_text(
-                _render_review_html(
-                    deck, meta, entry, bundled,
-                    ratio=ratio, html_only=args.html_only, pptx_name=exported_pptx_name,
-                    staged_state={
-                        "preview_committed": bundled is not None,
-                        "preview_origin": staged_preview if preview_changed else preview_target,
-                    },
-                ),
-                encoding="utf-8",
-            )
-            replacements.append((staged_review, deck / "review.html"))
+            stage_review(stage, replacements)
             _atomic_commit_files(work_root, replacements, [])
-        finally:
-            if stage.exists():
-                _rmtree_safe(stage)
     print(deck / "review.html")
 
 

@@ -17,7 +17,7 @@ from build import pptx_chart
 from chart_delivery import prepare_charts, resolve_value
 from native_charts import audit_charts, bind_values
 from verify_first_draft import audit
-from text_review import set_title
+from text_review import analyze_morph_pair_semantics, set_title
 from html_to_pptx import _apply_slide_transition
 
 
@@ -223,6 +223,13 @@ class NativeTests(TestCase):
             if front:
                 cover()
             self.assertEqual(review(d)["ok"], ok)
+
+    def test_units_on_shared_year_and_counter_name(self):
+        slide = page(Presentation())
+        a, b = (text(slide, label, name="!!encounter") for label in ("2025年 108元预算", "2025年 108人参与"))
+        pair = analyze_morph_pair_semantics(a.name, a, b)
+        self.assertEqual(pair["kind"], "unit_mismatch")
+        self.assertFalse(pair["intentional_counter"])
 
     def test_all_visible_pairs_and_no_unknown_motion(self):
         for transition in ("push", "prism", "none", "morph"):

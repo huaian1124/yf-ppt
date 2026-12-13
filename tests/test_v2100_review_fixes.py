@@ -301,7 +301,15 @@ class V2100ReviewFixesTests(unittest.TestCase):
             shot.write_bytes(shot.read_bytes())
 
             # 4A. 内容不变时重复执行 export --html-only → htmlShot 必须保持存在，不得清空
-            build.main(["export", str(deck), "--html-only"])
+            write = Path.write_bytes
+
+            def check_write(path, data):
+                self.assertNotEqual(path.name, ".yf-preview.html")
+                return write(path, data)
+
+            with patch.object(Path, "write_bytes", check_write):
+                build.main(["export", str(deck), "--html-only"])
+                build.main(["preview", str(deck)])
             self.assertEqual(_preview_data(deck)["slides"][0]["htmlShot"], "verify/shots/html-s1.png")
 
             # 4B. 独立 preview 刷新时将 review.html 设为只读 → 报错退出且 web/.yf-preview.html 回滚为版本一

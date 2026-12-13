@@ -12,6 +12,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Pt
+from pptx.oxml.xmlchemy import OxmlElement
 
 REPO = Path(__file__).resolve().parents[1]
 for _p in (REPO, REPO / "scripts", REPO / "engine" / "scripts"):
@@ -127,6 +128,79 @@ class V2150DesignAuditTests(unittest.TestCase):
         _, _, rep3 = prepare_charts_with_report(html_updated_grid, meta_notes_safe, previous_snapshot=snap1)
         self.assertEqual({item["kind"] for item in rep3["stale_reviews"]}, {"review_copy"})
 
+        # 重跑仍有提醒，措辞修订或读数回退才解除，快照变化只报告本次。
+        _, _, retry = prepare_charts_with_report(html_updated_grid, meta_new, previous_snapshot=rep2["snapshot"])
+        self.assertEqual(retry["value_diffs"], [])
+        self.assertEqual(retry["stale_reviews"], rep2["stale_reviews"])
+        inserted = html_updated_grid.replace('<section class="slide">', '<section class="slide">'
+                                             '<p data-yf-review-source="seats:0:1">21 时清点。</p>')
+        _, _, moved = prepare_charts_with_report(inserted, meta_new, previous_snapshot=retry["snapshot"])
+        self.assertEqual(moved["stale_reviews"], retry["stale_reviews"])
+        for html, meta in [(html_old, meta_old), (html_updated_grid.replace("四分之一", "四成"), meta_notes_safe)]:
+            _, _, fixed = prepare_charts_with_report(html, meta, previous_snapshot=retry["snapshot"])
+            self.assertEqual(fixed["stale_reviews"], [])
+
+        _, _, again = prepare_charts_with_report(html_updated_grid.replace(_seat_grid_html(42), _seat_grid_html(53)),
+                                                 _night_meta(53), previous_snapshot=retry["snapshot"])
+        self.assertEqual([(item["changes"][0]["old"], item["changes"][0]["new"])
+                          for item in again["stale_reviews"]], [(24, 53)] * 2)
+
+    def test_notes_match_visible_values_including_unit_format_and_rounding(self):
+        def inspect(value, unit, fmt, words, prior=None):
+            meta = _night_meta(value, notes=words)
+            slide = meta["slides"][0]
+            slide["review_sources"] = ["seats:0:2"]
+            slide["charts"][0].update(unit=unit, number_format=fmt)
+            return prepare_charts_with_report('<div data-yf-native-chart="seats"></div>', meta, previous_snapshot=prior)[2]
+
+        for old, new, words, alert in [
+            ((.24, "%", "0.0%"), (.42, "%", "0.0%"), "到课率 24.0％", True),
+            ((.2401, "%", "0.0%"), (.2402, "%", "0.0%"), "到课率 24.0%", False),
+            ((1200, "人", ""), (1400, "人", ""), "到场 1,200 人", True),
+            ((24, "人", ""), (42, "人", ""), "票价 24 元，净变化 -24 人", False),
+            ((24, "人", ""), (42, "人", ""), "于2026年12月24日提供 24 小时自助服务", False),
+            ((24, "人", ""), (42, "人", ""), "2026-12-24 和 2026/12/24，24 号 21:24 开始", False),
+            ((24, "人", ""), (42, "人", ""), "开放 00:00—24:00，另行记录到场人数", False),
+            ((24, "人", ""), (42, "人", ""), "21:24 到场 24 人", True),
+            ((24, "人", ""), (24, "元", ""), "24.0 人到场", True),
+            ((.24, "", "0%"), (.24, "", "0"), "到课率 24%", True),
+        ]:
+            with self.subTest(words=words):
+                first = inspect(*old, words)
+                changed = inspect(*new, words, first["snapshot"])
+                self.assertTrue(changed["value_diffs"])
+                self.assertEqual(bool(changed["stale_reviews"]), alert)
+                repeat = inspect(*new, words, changed["snapshot"])
+                self.assertEqual(changed["stale_reviews"], repeat["stale_reviews"])
+                self.assertFalse(inspect(*old, words, repeat["snapshot"])["stale_reviews"])
+
+        notes = "开放 00:00—24:00，实际到场 42 人"
+        a = inspect(24, "人", "", notes)
+        b = inspect(42, "人", "", notes, a["snapshot"])
+        self.assertFalse(b["stale_reviews"])
+        self.assertTrue(inspect(24, "人", "", notes, b["snapshot"])["stale_reviews"])
+
+    def test_legacy_percent_snapshot_clears_on_return(self):
+        html = '<div data-yf-native-chart="seats"></div><p data-yf-review-source="seats:0:2">约四分之一</p>'
+        def update(n, prev=None):
+            meta = _night_meta(n, notes="到课率 24.0%")
+            meta["slides"][0]["charts"][0].update(unit="%", number_format="0.0%")
+            return prepare_charts_with_report(html, meta, previous_snapshot=prev)[2]
+
+        prior = update(.42, update(.24)["snapshot"])["snapshot"]
+        del prior["charts"]["seats"]["number_format"]
+        for changes in prior["pending_reviews"].values():
+            for item in changes.values():
+                item.pop("old_label", None)
+                item.pop("new_label", None)
+        self.assertFalse(update(.24, prior)["stale_reviews"])
+
+    def test_notes_sources_checked_before_first_change(self):
+        meta = _night_meta(24)
+        meta["slides"][0]["review_sources"] = ["seats:0:99"]
+        with self.assertRaisesRegex(ValueError, "引用越界"):
+            prepare_charts_with_report('<div data-yf-native-chart="seats"></div>', meta)
+
     def test_count_diagram_distinguishes_zero_missing_and_closed_states(self) -> None:
         base_wrap = (
             '<section class="slide">'
@@ -160,6 +234,48 @@ class V2150DesignAuditTests(unittest.TestCase):
         )
         self.assertEqual(rep_closed["count_checks"][0]["state"], "closed")
 
+    def test_closed_point_is_not_a_measurement(self):
+        source = '<section class="slide"><div data-yf-native-chart="seats"></div>{}</section>'
+        meta = _night_meta(0, east_22_state="closed")
+        html, _, report = prepare_charts_with_report(source.format(''), meta)
+        self.assertIn(">闭馆</td>", html)
+        self.assertNotIn(">0</td>", html)
+        with self.assertRaisesRegex(ValueError, "闭馆"):
+            prepare_charts_with_report(source.format('<p data-yf-value="seats:0:1-2"></p>'), meta)
+        prs = Presentation()
+        spec = meta["slides"][0]["charts"][0]
+        build.pptx_chart(_solid_slide(prs), dict(spec, label_layout="table"), 6350, 6350)
+        shapes = prs.slides[0].shapes
+        self.assertIsNone(shapes[0].chart.series[0].values[-1])
+        self.assertEqual(shapes[1].table.cell(1, 3).text, "闭馆")
+        errors = []
+        r = audit_charts(prs, errors, [], previous_snapshot=report["snapshot"])
+        self.assertEqual((errors, r["value_diffs"], r["values_checked"]), ([], [], 2))
+        self.assertEqual(spec["series"][0]["values"][-1], 0)
+
+    def test_reject_bad_sources_and_incomplete_grid(self):
+        for attrs in ('data-yf-review-source="seats:0:3"', 'data-yf-review-source="seats:9"',
+                      'data-yf-review-source="seats" data-yf-value="seats:0:0"'):
+            with self.subTest(attrs=attrs), self.assertRaises(ValueError):
+                prepare_charts_with_report(f'<div data-yf-native-chart="seats"></div><p {attrs}>{{value}}</p>', _night_meta())
+        with self.assertRaisesRegex(ValueError, "行列"):
+            prepare_charts_with_report('<div data-yf-native-chart="seats"><table><tr><th>系列</th>'
+                                       '<th>20 时</th></tr></table></div>', _night_meta())
+
+    def test_native_unit_change_only(self):
+        deck = Presentation()
+        page = _solid_slide(deck)
+        meta = _night_meta(24)
+        prior = chart_snapshot(meta)
+        spec = meta["slides"][0]["charts"][0]
+        spec["unit"] = "元"
+        build.pptx_chart(page, spec, 6350, 6350)
+        _add_tb(page, "晚十点的人数", 80, 40)
+        bind_review_sources(deck, [{"page": 1, "source": "seats:0:2", "text": "晚十点的人数"}])
+        result = audit_charts(deck, [], [], previous_snapshot=prior)
+        self.assertEqual(len(result["stale_reviews"]), 1)
+        self.assertIn("24人→24元", result["stale_reviews"][0]["message"])
+
     def test_native_pptx_audit_reports_snapshot_diffs_and_review_sources(self) -> None:
         prs = Presentation()
         s = _solid_slide(prs)
@@ -176,7 +292,55 @@ class V2150DesignAuditTests(unittest.TestCase):
         self.assertEqual(len(report["stale_reviews"]), 1)
         self.assertTrue(any("约四分之一" in w for w in warnings))
 
+        _add_tb(s, "另一句", 80, 150)
+        ref = {"page": 1, "source": "seats:0:9", "text": "另一句"}
+        bind_review_sources(prs, [ref])
+        audit_charts(prs, errors, warnings)
+        self.assertIn("引用越界", errors[0])
+        _add_tb(s, "另一句", 80, 240)
+        with self.assertRaisesRegex(ValueError, "唯一"):
+            bind_review_sources(prs, [ref])
+
     # --- 优先 2：按需区域背景对比度分析（深/浅/局部高亮照片方向建议 + PPTX 结构化定位） ---
+
+    def test_native_text_alpha_and_theme_do_not_get_a_guessed_contrast(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "文字.pptx"
+            for color, alpha, low in [("DDDDDD", None, True), ("DDDDDD", "100000", True),
+                                      ("000000", "20000", True), ("000000", "20%", True),
+                                      ("000000", "100000", False), ("000000", "bad", False),
+                                      ("000000", "theme", False)]:
+                deck = Presentation()
+                box = _add_tb(_solid_slide(deck), "本周照明用电量", 60, 90, color=color)
+                rgb = box._element.xpath(".//a:rPr/a:solidFill/a:srgbClr")[0]
+                if alpha == "theme":
+                    scheme = OxmlElement("a:schemeClr")
+                    scheme.set("val", "accent1")
+                    rgb.getparent().replace(rgb, scheme)
+                elif alpha:
+                    node = OxmlElement("a:alpha")
+                    node.set("val", alpha)
+                    rgb.append(node)
+                deck.save(path)
+                report = verify_first_draft.audit(path, strict_aesthetic=True, delivery_mode="static")
+                self.assertEqual("low-contrast-native-text" in report["quality"]["anti_ai_flags"], low)
+                if alpha in ("bad", "theme"):
+                    self.assertTrue(any("透明度" in s for s in report["pages"][0]["review"]))
+
+    def test_explicit_gradient_needs_review_except_behind_a_solid_panel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deck = Presentation()
+            page = _solid_slide(deck)
+            page.background.fill.gradient()
+            _add_tb(page, "开放时间 22 时", 80, 60)
+            panel = _add_tb(page, "底板已经遮住渐变", 80, 240)
+            panel.fill.solid()
+            panel.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+            path = Path(folder) / "渐变.pptx"
+            deck.save(path)
+            result = verify_first_draft.audit(path, strict_aesthetic=True, delivery_mode="static")
+            risks = result["quality"]["background_risks"]
+            self.assertEqual([(r["text"], r["min_contrast"]) for r in risks], [("开放时间 22 时", None)])
 
     def test_region_background_analysis_on_dark_light_and_highlight_photos(self) -> None:
         # 1. 深照片（顶部较暗、底部亮斑）：暗字放在暗区不清晰 -> 推荐移向下方亮区
@@ -258,6 +422,8 @@ class V2150DesignAuditTests(unittest.TestCase):
             p = Path(tmp) / "bad.pptx"
             prs_bad.save(p)
             res_bad = verify_first_draft.audit(p)
+            strict = verify_first_draft.audit(p, strict_aesthetic=True)
+            self.assertTrue(any("单位" in e and "元" in e and "人" in e for e in strict["errors"]))
         pair = res_bad["quality"]["visible_pair_coverage"]["pairs"][0]
         self.assertEqual(pair["subject_pairs"][0]["kind"], "unit_mismatch")
         self.assertEqual(pair["subject_pairs"][0]["from_units"], ["元"])
