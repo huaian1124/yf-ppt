@@ -1,12 +1,13 @@
-# yf-PPT v2.15.2
+# yf-PPT v2.16.0
 
 制作、修改和验收可编辑演示文稿。先确定听众看完要做的决定，再从材料选择图表、算式、原话或实物。保留原模板和局部修改范围。
 
-## v2.15.2 本地修订
+## v2.16.0 的变化
 
-- 在纯色底上按实际不透明度核对文字。遇到主题色或不确定的叠加效果，标明需要看成图的位置。
-- [改数复查](references/chart-delivery.md)按读者看到的数字和单位核对讲稿。支持百分比、带千分位的数字和正负号。
-- 灰度分析与总览共用一次读图。忽略窗口预览和背景采样图。`--compact` 合并重复提醒，保留页序与亮度区间。去掉该参数可取逐页明细。
+- **出版级原生图表与多系列色阶。** 原生图表采用 FT / Tufte 骨架：隐去多余数值轴竖线、`0.5pt` 极淡虚线水平网格、图例置顶释放绘图区、折线铆钉白边数据点、面积图纵向渐变衰减并补齐 `<a:ea>` 中文字体；支持 `highlight_series` 聚焦主系列、其余退为低饱和灰。
+- **Booktabs 三线读数表与 10 套策展色板。** `add_reading_table` 升级为零竖线出版三线表（首列左对齐、数值列右对齐等宽并锁 `<a:ea>`）；新增 `swiss-stone`（瑞士暖石×朱砂）、`ft-salmon`（金融时报新闻纸×牛津青）与 `midnight-sage`（深邃博物夜绿×香槟铜）共 10 套色板及跨色相 `chart_series` 数据色阶。
+- **空间模数、中英分治字距与尾页微精工。** `deck_shell` 注入 8px 空间模数、中英分治字距、暗底随境微染与 1px 顶部受光细边，以及 4 个零强制按需出版组件（`.editorial-table`/`.metric-strip`/`.editorial-quote`/`.equation-row`）；尾页补充暗底顶光边与答辩数值/单位同基线级联。
+- **完整继承 v2.15.2 极简低 Token 与严苛核验。** 常规首稿仅读 `SKILL.md` + `first-draft.md`（约 6.1 KB），保留改数过时复查、透明文字精确核对与快速灰度审计。
 
 ## 能做什么
 
@@ -24,12 +25,12 @@
 
 ## 安装和验证
 
-本地修订使用随附的安装包。公开发行版本见 [GitHub Releases](https://github.com/huaian1124/yf-ppt/releases/latest)。
+从 [GitHub Releases](https://github.com/huaian1124/yf-ppt/releases/latest) 下载对应的发行包。
 
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.15.2.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.16.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

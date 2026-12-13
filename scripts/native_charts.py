@@ -194,15 +194,53 @@ def _table_values(table):
     return [[cell.text for cell in row.cells] for row in table.rows]
 
 
-def add_reading_table(slide, frame, spec, ink, bg):
-    """在图框内给独立读数表留出空间，保留表头、单位、零值和缺测。"""
+def _set_cell_border(tc_pr, tag_name: str, pt_width: float, hex_color: str | None) -> None:
+    """设置原生表格单元格单边边框；hex_color 为 None 或 pt_width <= 0 时显式写入 noFill 清除竖线。"""
+    from pptx.oxml.ns import qn
+
+    old = tc_pr.find(qn(tag_name))
+    if old is not None:
+        tc_pr.remove(old)
+    ln = OxmlElement(tag_name)
+    if not hex_color or pt_width <= 0:
+        ln.append(OxmlElement("a:noFill"))
+    else:
+        ln.set("w", str(max(1, round(pt_width * 12700))))
+        ln.set("cap", "flat")
+        ln.set("cmpd", "sng")
+        sfill = OxmlElement("a:solidFill")
+        srgb = OxmlElement("a:srgbClr")
+        srgb.set("val", hex_color.lstrip("#").upper())
+        sfill.append(srgb)
+        ln.append(sfill)
+    # DrawingML 要求 a:lnL/a:lnR/a:lnT/a:lnB 位于 a:solidFill / a:noFill 之前
+    fill_anchor = next((ch for ch in tc_pr if ch.tag in (qn("a:solidFill"), qn("a:noFill"), qn("a:gradFill"))), None)
+    if fill_anchor is not None:
+        tc_pr.insert(list(tc_pr).index(fill_anchor), ln)
+    else:
+        tc_pr.append(ln)
+
+
+def add_reading_table(
+    slide,
+    frame,
+    spec,
+    ink,
+    bg,
+    *,
+    accent_hex: str | None = None,
+    header_bg: str | None = None,
+    hairline_hex: str | None = None,
+):
+    """出版级 Booktabs 三线读数表：零竖线、表头微染底、首列左对齐、数值列右对齐且锁定 <a:ea> 中文字体。"""
     from pptx.dml.color import RGBColor
     from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    from pptx.oxml.ns import qn
     from pptx.util import Pt
 
     grid = reading_grid(spec)
     rows, cols = len(grid), len(grid[0])
-    height = Pt(rows * 29)
+    height = Pt(rows * 30)
     if frame.height < height + Pt(135) or frame.width < Pt(cols * 42):
         raise ValueError(f"图表 {spec['id']} 放不下原生读数表，请增大图框或拆页。")
     frame.height -= height + Pt(12)
@@ -210,23 +248,60 @@ def add_reading_table(slide, frame, spec, ink, bg):
                                  frame.width, height)
     box.name = f"{spec['id']} 读数表"
     table = box.table
-    table.first_row = True
+
+    # 清除 Office 默认蓝色表格样式与杂乱竖格线，交由出版级三线规则精确控制
+    tbl_pr = table._tbl.find(qn("a:tblPr"))
+    if tbl_pr is not None:
+        for attr in ("bandRow", "bandCol", "firstRow", "lastRow", "firstCol", "lastCol"):
+            tbl_pr.set(attr, "0")
+        for sid in tbl_pr.findall(qn("a:tableStyleId")):
+            tbl_pr.remove(sid)
+
+    ink_hex = str(ink).lstrip("#").upper()
+    bg_hex = str(bg).lstrip("#").upper()
+    hdr_hex = str(header_bg or bg_hex).lstrip("#").upper()
+    top_rule_hex = str(accent_hex or ink_hex).lstrip("#").upper()
+    hair_hex = str(hairline_hex or "D8D4CC").lstrip("#").upper()
+    font_name = frame.chart.font.name
+
     for i, row in enumerate(grid):
+        is_header = (i == 0)
+        is_last = (i == rows - 1)
         for j, value in enumerate(row):
             cell = table.cell(i, j)
             cell.text = str(value)
-            cell.margin_top = cell.margin_bottom = Pt(0)
-            cell.margin_left = cell.margin_right = Pt(2)
+            cell.margin_top = cell.margin_bottom = Pt(2)
+            cell.margin_left = cell.margin_right = Pt(8)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+
+            tc_pr = cell._tc.get_or_add_tcPr()
+            # 零竖线 + 顶 1.5pt 主色/墨线 + 表头下 1.0pt 墨线 + 行间 0.5pt 发丝线 + 末行 1.25pt 收底线
+            _set_cell_border(tc_pr, "a:lnL", 0.0, None)
+            _set_cell_border(tc_pr, "a:lnR", 0.0, None)
+            _set_cell_border(tc_pr, "a:lnT", 1.5 if is_header else 0.0, top_rule_hex if is_header else None)
+            if is_header:
+                _set_cell_border(tc_pr, "a:lnB", 1.0, ink_hex)
+            elif is_last:
+                _set_cell_border(tc_pr, "a:lnB", 1.25, ink_hex)
+            else:
+                _set_cell_border(tc_pr, "a:lnB", 0.5, hair_hex)
+
             cell.fill.solid()
-            cell.fill.fore_color.rgb = RGBColor.from_string(bg.lstrip("#"))
+            cell.fill.fore_color.rgb = RGBColor.from_string(hdr_hex if is_header else bg_hex)
             p = cell.text_frame.paragraphs[0]
-            p.alignment = PP_ALIGN.CENTER
+            # 首列（系列名）左对齐，数据列右对齐，便于纵向扫读比较数量级
+            p.alignment = PP_ALIGN.LEFT if j == 0 else PP_ALIGN.RIGHT
             for run in p.runs:
-                run.font.name = frame.chart.font.name
+                run.font.name = font_name
                 run.font.size = Pt(14)
-                run.font.bold = not i or not j
+                run.font.bold = is_header or (j == 0)
                 run.font.color.rgb = ink
+                rpr = run._r.get_or_add_rPr()
+                ea = rpr.find(qn("a:ea"))
+                if ea is None:
+                    ea = OxmlElement("a:ea")
+                    rpr.append(ea)
+                ea.set("typeface", font_name)
     mark(box, table=spec["id"], digest=_hash(_table_values(table)))
 
 

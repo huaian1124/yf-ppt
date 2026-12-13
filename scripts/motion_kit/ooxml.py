@@ -1810,6 +1810,7 @@ def infer_finale_mode(
 
 MAX_DEFENSE_ANCHORS = 3
 MAX_DECISION_ACTIONS = 4
+_METRIC_NUM_UNIT_RE = re.compile(r"^([-+]?\d+(?:[.,]\d+)?)(\s*[^\d\s].*)$")
 
 
 def add_defense_anchor_finale(
@@ -1926,6 +1927,13 @@ def add_defense_anchor_finale(
         set_outer_shadow(panel, None)
         place_z(slide, panel, "behind", behind_cursor=behind_cursor)
         created.append(panel)
+        # 暗底锚条顶部 1px 极细受光高光线，提升 Apple Keynote 级面板浮起质感
+        bar_rim = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px(bar_x + 18), px(bar_y + 1), px(bar_w - 36), px(1.2))
+        bar_rim.name = f"{prefix}bar-rim"
+        _set_solid_alpha(bar_rim, "FFFFFF", 0.14)
+        bar_rim.line.fill.background()
+        set_outer_shadow(bar_rim, None)
+        created.append(bar_rim)
 
         col_w = bar_w / len(items)
         for idx, (val_txt, lbl_txt) in enumerate(items):
@@ -1938,10 +1946,34 @@ def add_defense_anchor_finale(
                 _set_solid_alpha(div, "FFFFFF", 0.16)
                 div.line.fill.background()
                 created.append(div)
-            tb_v = _add_tb(
-                f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
-                val_txt, 34.0, bold=True, color=accent_hex,
-            )
+            # 数值与单位同基线级联：大号数字 36pt + 紧贴小号单位 18pt（保持整框纯文本与原 val_txt 逐字一致）
+            m_nu = _METRIC_NUM_UNIT_RE.match(val_txt)
+            if m_nu and len(m_nu.group(2).strip()) <= 6:
+                tb_v = slide.shapes.add_textbox(px(cx + 36), px(bar_y + 32), px(col_w - 64), px(82))
+                tb_v.name = f"{prefix}val-{idx}"
+                tf_v = tb_v.text_frame
+                tf_v.word_wrap = True
+                tf_v.margin_left = tf_v.margin_right = tf_v.margin_top = tf_v.margin_bottom = 0
+                p_v = tf_v.paragraphs[0]
+                p_v.alignment = PP_ALIGN.LEFT
+                r_num = p_v.add_run()
+                r_num.text = m_nu.group(1)
+                _set_run_font(r_num, font_name)
+                r_num.font.size = Pt(36.0)
+                r_num.font.bold = True
+                r_num.font.color.rgb = RGBColor.from_string(accent_hex.lstrip("#").upper())
+                r_unit = p_v.add_run()
+                r_unit.text = m_nu.group(2)
+                _set_run_font(r_unit, font_name)
+                r_unit.font.size = Pt(18.0)
+                r_unit.font.bold = True
+                r_unit.font.color.rgb = RGBColor.from_string(muted_color.lstrip("#").upper())
+                created.append(tb_v)
+            else:
+                tb_v = _add_tb(
+                    f"{prefix}val-{idx}", cx + 36, bar_y + 34, col_w - 64, 78,
+                    val_txt, 34.0, bold=True, color=accent_hex,
+                )
             _tag_shape_descr(tb_v, f"yf-finale=defense;role=val;idx={idx}")
             beat2.append(tb_v)
             tb_l = _add_tb(
@@ -2081,6 +2113,13 @@ def add_decision_action_finale(
     set_outer_shadow(panel, "lens-soft", tint_hex=_derive_shadow_tint(bg_hex, shadow_tint))
     place_z(slide, panel, "behind", behind_cursor=behind_cursor)
     created.append(panel)
+    if is_dark:
+        panel_rim = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px(px_x + 20), px(px_y + 1), px(px_w - 40), px(1.2))
+        panel_rim.name = f"{prefix}panel-rim"
+        _set_solid_alpha(panel_rim, "FFFFFF", 0.14)
+        panel_rim.line.fill.background()
+        set_outer_shadow(panel_rim, None)
+        created.append(panel_rim)
 
     if not rows:
         tb_empty = _add_tb(

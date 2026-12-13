@@ -47,6 +47,18 @@
 3. **不把网页弹簧曲线或视频时间轴当成 PowerPoint 原生能力承诺**；未采集帧时间前不宣称具体帧率。
 4. **不混淆素材证据价值**：网页交互效果、AI 生成图与真实拍摄分别标注来源与适用边界。
 
+## 内置出版色板与按需版式组件（v2.16.0）
+
+- **10 套非 Tailwind 策展色板**（在 `web/theme.json` 中设 `palette`，均自动生成 6 支跨色相/明度分层图表色阶 `--chart-1..--chart-6` 与退后灰 `--chart-muted`）：
+  - 浅底：`apple-keynote`（银白×钴蓝）、`swiss-stone`（瑞士暖石×朱砂）、`ft-salmon`（金融时报新闻纸×牛津青）、`warm-editorial`（暖宣纸×赤陶）、`celadon-craft`（影青纸×青瓷碧）、`cobalt-press`（象牙纸×克莱因钴）、`burgundy-folio`（羊皮纸×勃艮第红）；
+  - 深底：`ink-studio`（松烟墨×琥珀铜）、`obsidian-brass`（黑曜石×拉丝黄铜）、`midnight-sage`（博物夜绿×香槟铜）。
+- **4 个零强制出版 CSS 组件**（由 `deck_shell.py` 随 8px 模数 `--sp-1..--sp-8` 与中英分治字距 `.track-latin`/`.track-cjk` 注入，按需选用）：
+  - `.editorial-table`（零竖线三线表 + `.num-col` 右对齐等宽数字列）
+  - `.metric-strip`（顶底发丝线指标横带 + `.metric-unit` 基线小单位）
+  - `.editorial-quote`（左主色细竖线社论引语 + `<cite>` 出处行）
+  - `.equation-row`（算式拆解行 + `.is-total` 上下双线合计行）
+- **原生图表聚焦开关**：`yf-deck.json` 图表对象支持 `highlight_series`（传系列索引或名称），高亮主角系列并自动将其余基准系列退为低饱和灰；图例默认置顶释放横向空间，可用 `legend_position` 覆盖。
+
 ## 交付前复核
 
 - **读序**。缩略图先看见什么，第二眼能否找到依据？遮住页眉和品牌，能否从实物、数据或语句认出主题？连续页重复时先判断是否便于比较。

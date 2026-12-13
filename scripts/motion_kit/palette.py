@@ -17,7 +17,7 @@ TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "EA580C", "FB923C", "F97316", "C2410C",
 }) | AI_PURPLE_BLUE_HEXES
 
-# 7 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅，按题材溯源选用，避免全篇无脑套暖米白默认皮）
+# 10 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅与瑞士/金融时报/博物夜绿等出版展陈流派）
 CURATED_PALETTES: dict[str, dict[str, str]] = {
     "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
     "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
@@ -26,6 +26,9 @@ CURATED_PALETTES: dict[str, dict[str, str]] = {
     "cobalt-press": {"polarity": "light", "bg": "#F4F3EF", "ink": "#182130", "accent": "#234B8E"},
     "burgundy-folio": {"polarity": "light", "bg": "#F7F3EE", "ink": "#221A18", "accent": "#8F2636"},
     "obsidian-brass": {"polarity": "dark", "bg": "#13161B", "ink": "#EDEAE4", "accent": "#C88A2E"},
+    "swiss-stone": {"polarity": "light", "bg": "#F2F0EB", "ink": "#141413", "accent": "#C93B2B"},
+    "ft-salmon": {"polarity": "light", "bg": "#FFF1E5", "ink": "#1F1B18", "accent": "#0D6670"},
+    "midnight-sage": {"polarity": "dark", "bg": "#0F1815", "ink": "#F1EFEA", "accent": "#C9A46A"},
 }
 
 
@@ -291,6 +294,25 @@ def build_aesthetic_palette(
 
     # 环境染色阴影色：沿用中性底色相 nh，明度 L=0.14 伴克制彩度，绝非纯黑 000000
     shadow_tint = oklch_to_hex(0.14, max(0.008, 0.028 * chroma_scale), nh)
+    # 出版级多系列数据可视化色板：主色聚焦 + 低饱和退后灰 + 跨色相且明度分层和谐辅助色（兼顾灰度投影区分）
+    muted_series = ensure_contrast_hex(
+        oklch_to_hex(0.65 if is_dark else 0.56, 0.014 * chroma_scale, nh),
+        ref_bg,
+        3.0,
+    )
+    aux_c = max(0.08, min(0.14, base_c * 0.78))
+    aux_specs = (
+        ((0.76, aux_c, (ah + 145.0) % 360.0), (0.68, aux_c * 0.92, (ah + 225.0) % 360.0),
+         (0.83, aux_c * 0.85, (ah + 55.0) % 360.0), (0.61, aux_c * 0.88, (ah + 295.0) % 360.0))
+        if is_dark
+        else ((0.47, aux_c, (ah + 145.0) % 360.0), (0.60, aux_c * 0.90, (ah + 225.0) % 360.0),
+              (0.52, aux_c * 0.85, (ah + 55.0) % 360.0), (0.39, aux_c * 0.88, (ah + 295.0) % 360.0))
+    )
+    chart_series = [
+        semantic["accent_text"],
+        muted_series,
+        *[ensure_contrast_hex(oklch_to_hex(lv, cv, hv), ref_bg, 3.0) for lv, cv, hv in aux_specs],
+    ]
     contrast_report = {
         "text_primary": round(wcag_contrast(semantic["text_primary"], ref_bg), 2),
         "text_secondary": round(wcag_contrast(semantic["text_secondary"], ref_bg), 2),
@@ -315,12 +337,14 @@ def build_aesthetic_palette(
         "shadow_tint": shadow_tint,
         "chart_gridline": semantic["gridline"],
         "chart_ink": semantic["text_primary"],
+        "muted_series": muted_series,
+        "chart_series": chart_series,
     }
 
 
 def palette_to_css_vars(palette: dict[str, Any]) -> str:
     """将 OKLCH 调色板渲染为可直插 :root 的 CSS 变量清单。"""
-    lines: list[str] = ["      /* OKLCH 品牌十级色阶 + 微染中性灰 + 语义令牌（yf-aesthetic 融合） */"]
+    lines: list[str] = ["      /* OKLCH 品牌十级色阶 + 微染中性灰 + 语义令牌 + 出版图表色阶 */"]
     for k, v in palette["accent_scale"].items():
         lines.append(f"      --accent-{k}: {v};")
     for k, v in palette["neutral_scale"].items():
@@ -329,6 +353,10 @@ def palette_to_css_vars(palette: dict[str, Any]) -> str:
         lines.append(f"      --{k.replace('_', '-')}: {v};")
     for k, v in palette["semantic"].items():
         lines.append(f"      --{k.replace('_', '-')}: {v};")
+    for idx, v in enumerate(palette.get("chart_series") or (), start=1):
+        lines.append(f"      --chart-{idx}: {v};")
+    if palette.get("muted_series"):
+        lines.append(f"      --chart-muted: {palette['muted_series']};")
     lines.append(f"      --shadow-tint: {palette['shadow_tint']};")
     return "\n".join(lines)
 

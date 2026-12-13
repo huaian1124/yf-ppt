@@ -1057,6 +1057,17 @@ def assemble_deck_html(
       --t-h2: 58px;
       --t-h1: 78px;
       --t-hero: 108px;
+      /* 8px 空间模数与页边距基准（保持跨页视觉基准线稳定，减少排版漂移） */
+      --sp-1: 8px;
+      --sp-2: 16px;
+      --sp-3: 24px;
+      --sp-4: 32px;
+      --sp-5: 40px;
+      --sp-6: 48px;
+      --sp-7: 56px;
+      --sp-8: 64px;
+      --margin-x: 96px;
+      --margin-y: 72px;
       /* 同心圆角法则（Concentric Radius：内圆角 = 外圆角 - 内边距，消灭嵌套月牙缝） */
       --r-outer: 16px;
       --r-pad: 12px;
@@ -1114,10 +1125,29 @@ def assemble_deck_html(
       --hairline: rgba(255, 255, 255, 0.14);
       --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 10px 28px rgba(0, 0, 0, 0.44);
       --shadow-panel: 0 2px 6px rgba(0, 0, 0, 0.42), 0 18px 46px rgba(0, 0, 0, 0.52);
-      --surface-2: rgba(255, 255, 255, 0.06);
     }}
+    [data-polarity="dark"] .unified-panel {{
+      background: var(--surface-2, rgba(255, 255, 255, 0.06));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-panel);
+    }}
+    /* 中英分治字距：拉丁大标微紧，中文大标题留呼吸感防字形粘连 */
     .track-display {{ letter-spacing: -0.025em; }}
+    .track-latin {{ letter-spacing: -0.025em; }}
+    .track-cjk {{ letter-spacing: 0.015em; }}
+    html[lang^="zh"] .track-display {{ letter-spacing: 0.005em; }}
     .track-h2 {{ letter-spacing: -0.015em; }}
+    /* 按需出版级版式组件（零强制：三线表 / 指标横带 / 社论原话 / 算式拆解行） */
+    .editorial-table {{ width: 100%; border-collapse: collapse; font-size: var(--t-body); font-variant-numeric: tabular-nums; }}
+    .editorial-table thead th {{ text-align: left; font-weight: 700; padding: 14px 16px; border-top: 2px solid var(--accent-text, var(--ink)); border-bottom: 1.5px solid var(--ink); }}
+    .editorial-table tbody td {{ padding: 14px 16px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }}
+    .editorial-table tbody tr:last-child td {{ border-bottom: 1.5px solid var(--ink); }}
+    .editorial-table .num-col {{ text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; }}
+    .metric-strip {{ display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-5); padding: var(--sp-3) 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }}
+    .metric-strip .metric-unit {{ font-size: 0.48em; font-weight: 600; margin-left: 0.18em; color: var(--text-secondary, var(--ink-muted)); }}
+    .editorial-quote {{ margin: 0; padding: var(--sp-2) 0 var(--sp-2) var(--sp-4); border-left: 3px solid var(--accent-text, var(--accent)); font-family: var(--font-serif); }}
+    .editorial-quote cite {{ display: block; margin-top: var(--sp-2); font-style: normal; font-family: var(--font-sans); font-size: var(--t-micro); color: var(--text-secondary, var(--ink-muted)); }}
+    .equation-row {{ display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); padding: 12px 0; border-bottom: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }}
+    .equation-row.is-total {{ border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); font-weight: 700; margin-top: var(--sp-1); }}
     .glass-clear-dim {{ background: rgba(12, 14, 18, 0.35); }}
     @media (prefers-reduced-motion: reduce) {{
       [data-anim], [data-yf-glass] {{ transition: opacity 200ms ease !important; animation: none !important; }}

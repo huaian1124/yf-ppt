@@ -78,11 +78,39 @@ def offline_html(deck: Path, entry: Path, source: str) -> str:
     return CSS_URL.sub(inline_css, source)
 
 
+def _attach_chart_ea_font(tx_pr_owner, font_name: str) -> None:
+    """为原生图表 txPr 补齐 <a:ea>，防止 PowerPoint/WPS 中文字体退回默认宋体或等线。"""
+    from pptx.oxml.ns import qn
+    from pptx.oxml.xmlchemy import OxmlElement
+
+    tx_pr = tx_pr_owner.find(qn("c:txPr"))
+    if tx_pr is None:
+        return
+    for def_rpr in tx_pr.findall(f".//{qn('a:defRPr')}"):
+        ea = def_rpr.find(qn("a:ea"))
+        if ea is None:
+            ea = OxmlElement("a:ea")
+            latin = def_rpr.find(qn("a:latin"))
+            if latin is not None:
+                def_rpr.insert(list(def_rpr).index(latin) + 1, ea)
+            else:
+                def_rpr.append(ea)
+        ea.set("typeface", font_name)
+
+
 def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None = None) -> None:
     from html_to_pptx import _has_local_font_hint
     from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
-    from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_MARK
+    from pptx.enum.chart import (
+        XL_CHART_TYPE,
+        XL_DATA_LABEL_POSITION,
+        XL_LEGEND_POSITION,
+        XL_MARKER_STYLE,
+        XL_TICK_MARK,
+    )
+    from pptx.oxml.ns import qn
+    from pptx.oxml.xmlchemy import OxmlElement
     from pptx.util import Pt
 
     kinds = {
@@ -128,19 +156,34 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
     chart.font.name = spec.get("font", default_font)
     chart.font.size = Pt(spec.get("font_size", 17))
     pal = palette or {}
+    surfaces = pal.get("surfaces") if isinstance(pal.get("surfaces"), dict) else {}
+    is_dark_pal = str(pal.get("polarity") or "").strip().lower() == "dark"
     default_ink = pal.get("chart_ink", "#26221E")
     default_grid = pal.get("chart_gridline", "#DDD7CE")
     default_series_color = pal.get("accent", "#B84A27")
+    muted_series_color = pal.get("muted_series") or ("#969490" if is_dark_pal else "#8A8782")
     ink = RGBColor.from_string(spec.get("ink", default_ink).lstrip("#"))
     chart.font.color.rgb = ink
+    _attach_chart_ea_font(chart._chartSpace, chart.font.name)
     if chart.has_legend:
         try:
+            pos_map = {
+                "top": XL_LEGEND_POSITION.TOP,
+                "bottom": XL_LEGEND_POSITION.BOTTOM,
+                "right": XL_LEGEND_POSITION.RIGHT,
+                "left": XL_LEGEND_POSITION.LEFT,
+            }
+            leg_pos = pos_map.get(str(spec.get("legend_position", "top")).strip().lower(), XL_LEGEND_POSITION.TOP)
+            chart.legend.position = leg_pos
+            chart.legend.include_in_layout = False
             chart.legend.font.name = chart.font.name
             chart.legend.font.size = Pt(max(12, int(spec.get("font_size", 17)) - 2))
             chart.legend.font.color.rgb = ink
+            _attach_chart_ea_font(chart.legend._element, chart.font.name)
         except Exception:
             pass
     num_fmt = spec.get("number_format")
+    grid_hex = spec.get("gridline_color", default_grid).lstrip("#").upper()
     if not is_radial:
         for axis in (chart.category_axis, chart.value_axis):
             axis.major_tick_mark = XL_TICK_MARK.NONE
@@ -148,10 +191,29 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             axis.tick_labels.font.name = chart.font.name
             axis.tick_labels.font.size = chart.font.size
             axis.tick_labels.font.color.rgb = ink
+            _attach_chart_ea_font(axis._element, chart.font.name)
+        # FT/Tufte 出版级骨架：隐去多余数值轴竖线，分类轴保留 0.75pt 细腻基线，水平网格采用 0.5pt 极淡虚线
+        try:
+            chart.value_axis.format.line.fill.background()
+            chart.category_axis.format.line.color.rgb = RGBColor.from_string(grid_hex)
+            chart.category_axis.format.line.width = Pt(0.75)
+        except Exception:
+            pass
         chart.value_axis.has_major_gridlines = True
-        chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(
-            spec.get("gridline_color", default_grid).lstrip("#")
-        )
+        gl_line = chart.value_axis.major_gridlines.format.line
+        gl_line.color.rgb = RGBColor.from_string(grid_hex)
+        gl_line.width = Pt(0.5)
+        gl_ln_el = chart.value_axis.major_gridlines._element.find(f".//{qn('a:ln')}")
+        if gl_ln_el is not None:
+            srgb = gl_ln_el.find(f"./{qn('a:solidFill')}/{qn('a:srgbClr')}")
+            if srgb is not None and srgb.find(qn("a:alpha")) is None:
+                al = OxmlElement("a:alpha")
+                al.set("val", "55000")
+                srgb.append(al)
+            if gl_ln_el.find(qn("a:prstDash")) is None:
+                dash = OxmlElement("a:prstDash")
+                dash.set("val", "sysDot")
+                gl_ln_el.append(dash)
         for field in ("minimum_scale", "maximum_scale", "major_unit"):
             if field in spec:
                 setattr(chart.value_axis, field, spec[field])
@@ -181,15 +243,12 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         plot.data_labels.font.size = chart.font.size
         plot.data_labels.font.color.rgb = ink
         plot.data_labels.font.bold = True
+        _attach_chart_ea_font(plot.data_labels._element, chart.font.name)
         if num_fmt:
             plot.data_labels.number_format = str(num_fmt)
             plot.data_labels.number_format_is_linked = False
         if kind == "line" and spec.get("label_bg", True) is not False:
             # 折线图数据标签自动加微衬底，彻底阻断横向网格线穿字（兼容嵌套 surfaces.surface_2 与平铺 surface_2）
-            from pptx.oxml.ns import qn
-            from pptx.oxml.xmlchemy import OxmlElement
-            surfaces = pal.get("surfaces") if isinstance(pal.get("surfaces"), dict) else {}
-            is_dark_pal = str(pal.get("polarity") or "").strip().lower() == "dark"
             fallback_lbg = "#1D1E21" if is_dark_pal else "#FDFBF7"
             default_lbg = surfaces.get("surface_2") or pal.get("surface_2") or fallback_lbg
             raw_lbg = spec.get("label_bg")
@@ -231,28 +290,87 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
                         if idx == lower:
                             labels.position = XL_DATA_LABEL_POSITION.BELOW
                     break
-    accent_scale = pal.get("accent_scale") if isinstance(pal.get("accent_scale"), dict) else {}
-    radial_defaults = [
-        accent_scale.get(step) for step in ("500", "300", "700", "200", "800", "400", "600", "900")
-        if accent_scale.get(step)
-    ] or [default_series_color, "#4F7CAC", "#C67B30", "#2F6F62", "#8F3A4B", "#6B7280"]
+    # 出版级多系列色阶：主系列忠实承接品牌强调色，其余系列采用 OKLCH 跨色相/退后灰和谐色阶
+    pal_chart_series = list(pal.get("chart_series") or [])
+    if pal_chart_series:
+        series_defaults = [default_series_color, *pal_chart_series[1:]]
+    else:
+        accent_scale = pal.get("accent_scale") if isinstance(pal.get("accent_scale"), dict) else {}
+        scale_extra = [accent_scale[step] for step in ("300", "700", "200", "800") if accent_scale.get(step)]
+        fallback_extra = scale_extra or ["#4F7CAC", "#C67B30", "#2F6F62", "#8F3A4B"]
+        series_defaults = [default_series_color, muted_series_color, *fallback_extra]
+
+    # 支持 highlight_series（按索引或系列名称聚焦主角，未高亮系列自动退为低饱和灰）
+    hi_raw = spec.get("highlight_series")
+    hi_indices: set[int] | None = None
+    if hi_raw is not None:
+        hi_items = hi_raw if isinstance(hi_raw, (list, tuple, set)) else [hi_raw]
+        hi_indices = set()
+        for item in hi_items:
+            if isinstance(item, int):
+                hi_indices.add(item)
+            elif isinstance(item, str):
+                for idx_s, s_obj in enumerate(spec["series"]):
+                    if str(s_obj.get("name")) == item:
+                        hi_indices.add(idx_s)
+
+    marker_ring_hex = str(
+        surfaces.get("surface_1") or pal.get("surface_1") or ("#151311" if is_dark_pal else "#FFFFFF")
+    ).lstrip("#").upper()
+
     for s_idx, (style, series) in enumerate(zip(spec["series"], plot.series)):
-        fallback_s_color = radial_defaults[s_idx % len(radial_defaults)] if s_idx > 0 else default_series_color
-        color = RGBColor.from_string(style.get("color", fallback_s_color).lstrip("#"))
+        is_muted = hi_indices is not None and s_idx not in hi_indices
+        fallback_s_color = (
+            muted_series_color if is_muted else series_defaults[s_idx % len(series_defaults)]
+        )
+        hex_str = str(style.get("color", fallback_s_color)).lstrip("#").upper()
+        color = RGBColor.from_string(hex_str)
         if kind == "line":
+            default_lw = 2.0 if is_muted else 3.2
             series.format.line.color.rgb = color
-            series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 3.0))))
+            series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", default_lw))))
             try:
-                # 灰度投影时仍能凭点形对应图例。
+                # 灰度投影时仍能凭点形对应图例；底色 1.5pt 外描边让圆点呈现精密仪表铆钉感
                 markers = (XL_MARKER_STYLE.CIRCLE, XL_MARKER_STYLE.SQUARE,
                            XL_MARKER_STYLE.TRIANGLE, XL_MARKER_STYLE.DIAMOND)
                 series.marker.style = markers[s_idx % len(markers)]
                 series.marker.size = int(style.get("marker_size", spec.get("marker_size", 8)))
                 series.marker.format.fill.solid()
                 series.marker.format.fill.fore_color.rgb = color
-                series.marker.format.line.color.rgb = color
+                series.marker.format.line.color.rgb = RGBColor.from_string(marker_ring_hex)
+                series.marker.format.line.width = Pt(1.5)
             except Exception:
                 pass
+        elif kind == "area":
+            # 面积图纵向渐变半透明衰减（顶部 32% → 底部 4%），透出虚线网格而不糊成死实色块
+            sp_pr = series._element.find(qn("c:spPr"))
+            if sp_pr is None:
+                sp_pr = OxmlElement("c:spPr")
+                series._element.append(sp_pr)
+            for old_tag in ("a:solidFill", "a:gradFill", "a:noFill"):
+                old_el = sp_pr.find(qn(old_tag))
+                if old_el is not None:
+                    sp_pr.remove(old_el)
+            gfill = OxmlElement("a:gradFill")
+            gs_lst = OxmlElement("a:gsLst")
+            for pos, alpha_v in (("0", "32000"), ("100000", "4000")):
+                gs = OxmlElement("a:gs")
+                gs.set("pos", pos)
+                srgb = OxmlElement("a:srgbClr")
+                srgb.set("val", hex_str)
+                al = OxmlElement("a:alpha")
+                al.set("val", alpha_v)
+                srgb.append(al)
+                gs.append(srgb)
+                gs_lst.append(gs)
+            gfill.append(gs_lst)
+            lin = OxmlElement("a:lin")
+            lin.set("ang", "5400000")
+            lin.set("scaled", "1")
+            gfill.append(lin)
+            sp_pr.insert(0, gfill)
+            series.format.line.color.rgb = color
+            series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 2.0))))
         else:
             series.format.fill.solid()
             series.format.fill.fore_color.rgb = color
@@ -261,7 +379,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
                 pt_fill = pt_obj.format.fill
                 pt_fill.solid()
                 pt_fill.fore_color.rgb = RGBColor.from_string(
-                    radial_defaults[p_idx % len(radial_defaults)].lstrip("#")
+                    series_defaults[p_idx % len(series_defaults)].lstrip("#")
                 )
         for index, hex_color in style.get("point_colors", {}).items():
             pt_obj = series.points[int(index)]
@@ -280,8 +398,14 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         split_labels(chart, spec, frame.height.pt)
     elif layout == "table":
         from native_charts import add_reading_table
-        base = pal.get("surface_1") or (pal.get("surfaces") or {}).get("surface_1") or "#FFFFFF"
-        add_reading_table(slide, frame, spec, ink, spec.get("table_bg") or base)
+        base = surfaces.get("surface_1") or pal.get("surface_1") or "#FFFFFF"
+        header_bg = surfaces.get("surface_3") or surfaces.get("surface_2") or base
+        add_reading_table(
+            slide, frame, spec, ink, spec.get("table_bg") or base,
+            accent_hex=default_series_color,
+            header_bg=header_bg,
+            hairline_hex=grid_hex,
+        )
 
 
 def add_editable_details(

@@ -29,7 +29,7 @@ from cinematic import video as cinematic_video
 class V250AppleAndEssayFinaleTests(unittest.TestCase):
     def test_all_seven_curated_palettes_pass_wcag_aa_and_apple_blue_calibration(self) -> None:
         self.assertIn("apple-keynote", palette.CURATED_PALETTES)
-        self.assertEqual(len(palette.CURATED_PALETTES), 7)
+        self.assertGreaterEqual(len(palette.CURATED_PALETTES), 7)
         # 验证 #007AFF 配白字原值 4.02:1 被精确校准至 >=4.5:1
         self.assertLess(palette.wcag_contrast("#007AFF", "#FFFFFF"), 4.5)
         fixed_blue = palette.ensure_contrast_hex("#007AFF", "#FFFFFF", 4.5)

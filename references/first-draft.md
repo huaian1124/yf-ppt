@@ -11,7 +11,7 @@
 ```text
 <deck>/
 ├── yf-deck.json          # title, ratio:"16:9", canvas:[1920,1080], slides[{title,notes,sources,charts,motion_layers}]
-├── web/theme.json        # palette(7 套预设), font_style, accent, polarity, bg, motion:"refined"|"cinematic"
+├── web/theme.json        # palette(10 套预设), font_style, accent, polarity, bg, motion:"refined"|"cinematic"
 ├── web/slides/s01.html …
 └── assets/media/*.jpg    # 同画风本地高清素材（全幅背景优先 2560×1440，硬底线 >=1920×1080，禁外链/水印）
 ```
