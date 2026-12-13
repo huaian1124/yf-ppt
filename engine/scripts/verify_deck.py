@@ -882,6 +882,38 @@ def capture_html_slides(
                         const activeSlide =
                             document.querySelector(`[data-slide="${idx}"]`) ||
                             document.querySelector('.slide.is-active, .slide.active');
+                        // 当前页的离线图表必须有实际内容。图形型内容仍需看成图核对。
+                        const chartIssues = [];
+                        const chartBoxes = activeSlide ? activeSlide.querySelectorAll('[data-yf-native-chart]') : [];
+                        for (const box of chartBoxes) {
+                            const id = box.getAttribute('data-yf-native-chart');
+                            const seen = el => {
+                                const r = el.getBoundingClientRect();
+                                const cs = getComputedStyle(el);
+                                if (!r.width || !r.height || r.right <= 0 || r.bottom <= 0 ||
+                                    r.x >= innerWidth || r.y >= innerHeight || cs.visibility !== 'visible') return false;
+                                for (let o = el; o; o = o.parentElement) {
+                                    if (Number(getComputedStyle(o).opacity) === 0) return false;
+                                }
+                                return true;
+                            };
+                            const pixels = box.querySelectorAll('svg path,svg text,svg rect,svg line,svg circle,svg polygon,svg polyline,img,canvas');
+                            const text = (box.innerText || '').trim();
+                            const painted = Array.from(pixels).some(el => seen(el) && (el.tagName !== 'IMG' || el.naturalWidth > 0));
+                            const table = box.querySelector('table');
+                            if (!seen(box) || (!text && !painted)) {
+                                chartIssues.push(id + ' 图框为空或不可见');
+                            } else if (table) {
+                                const bad = Array.from(table.querySelectorAll('td,th')).some(el => {
+                                    const r = el.getBoundingClientRect();
+                                    const area = box.getBoundingClientRect();
+                                    return !seen(el) || el.scrollWidth > el.clientWidth + 3 ||
+                                        r.left < area.left-3 || r.right > area.right+3 ||
+                                        r.top < area.top-3 || r.bottom > area.bottom+3;
+                                });
+                                if (bad) chartIssues.push(id + ' 表格单元格越界或不可见');
+                            }
+                        }
                         const headerSelectors = [
                             'header', '.slide-header', '.deck-header', '.topbar', '.brand-lockup', '.header'
                         ];
@@ -1550,6 +1582,7 @@ def capture_html_slides(
                             allImgSrcs,
                             domTextLen,
                             svgCount: svgs,
+                            chartIssues,
                             headerRect,
                             pageNumRect,
                         };
@@ -1735,6 +1768,8 @@ def capture_html_slides(
         if item["page_errors"]:
             issues.append(f"Slide {item['slide']}: page errors {item['page_errors']}")
 
+        for problem in m.get("chartIssues", []):
+            issues.append(f"Slide {item['slide']}: {problem}")
         expensive_filters = m.get("expensiveSvgFilters") or []
         if expensive_filters:
             summary = ", ".join(

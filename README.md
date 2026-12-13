@@ -1,11 +1,13 @@
-# yf-PPT v2.12.0
+# yf-PPT v2.14.0
 
-yf-PPT 是一项开源演示制作 Agent Skill。v2.12.0 保留可编辑首稿、模板改稿、原生转场和离线网页工作流，重点完成**暗底图表可读性修复、8 种原生图表扩展、OOXML 真交错与中文字体锁定、渲染与原子写入加固、旗舰审美手册与 Antigravity 专属适配**：
+制作、修改和验收可编辑演示文稿。先确定听众看完要做的决定，再从材料选择图表、算式、原话或实物。保留原模板和局部修改范围。
 
-- **视觉与图表引擎升级**：暗色主题原生图表 `chart_ink`/`chart_gridline` 与折线标签衬底自动跟随深浅极性；显式 `bg_hex` 保真并启用双向 WCAG 对比度搜索；原生图表从 3 种扩展至 **8 种**（新增 `stacked_column`/`stacked_bar`/`area`/`doughnut`/`pie`）。
-- **OOXML 动效与字体加固**：决策尾页实现真实逐行交错（`140 + row * 130 ms`）、顶部强调短线、随境柔影及全尾页 `<a:latin>`+`<a:ea>` 中文字体锁定；百叶切换补齐 `mc:Ignorable="p14"`；修复 `orbit_ring` 描边死分支与 `aesthetic_audit.py` 真实 `P95 - P05` 区间。
-- **稳定性、性能与低 Token 重构**：LibreOffice 始终隔离 `UserInstallation`、PyMuPDF 按画幅等比渲染、Keynote 按数字页号排序；`export_images.py` 升级 `compress_level=6` 与 `32M` 并发预算；`morph` 原子写入且 `setup_runtime.py` 支持 `--skip-browser`；重构 `SKILL.md` 6 条极简红线并新增 [旗舰审美手册](references/aesthetic-mastery.md) 与 [Antigravity 指南](references/antigravity.md)。
-- **防覆盖与环境建议**：手工修改或来源不明的 PPTX/ZIP/编号图均前置保护；推荐 Python 3.11+ 与 Pillow 13，详见[安装指南](references/install.md)。
+## v2.14.0 的变化
+
+- **同一组数字有两种读法。** 空的网页图框自动补成带行列标题的表格，原生稿保留图表和内嵌工作簿。按页核对图框归属，支持正文引用一个读数或两个时点的差值。参阅[图表和标注示例](references/chart-delivery.md)。
+- **先看原图，再调整标签。** 双折线可选逐点分开，密集数据可选原生图加表。默认保留已有排法。图例增加点形区分，系列颜色和条件一起复核。
+- **看清中文和读序。** 标题优先匹配原生题名，避免把金额当标题。检查短状态词、表格小字、底板遮挡、显式断行，区分确定的问题和需要看成图的提示。
+- **逐对报告联动。** 全部可见页对是新覆盖率的分母。静态结构、实际放映与测得帧率分开记录。原有模板、局改、电影化、静态和网页流程保留。
 
 ## 能做什么
 
@@ -28,7 +30,7 @@ yf-PPT 是一项开源演示制作 Agent Skill。v2.12.0 保留可编辑首稿�
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.12.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.14.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

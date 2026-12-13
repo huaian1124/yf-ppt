@@ -20,11 +20,12 @@ from uuid import uuid4
 SKILL = Path(__file__).resolve().parents[1]
 ENGINE = SKILL / "engine" / "scripts"
 sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(SKILL / "scripts"))
+from chart_delivery import prepare_charts, series_grid
 from export_images import _sha256_file
 ASSET_TAG = re.compile(r"<(?:img|source|audio|video)\b[^>]*>", re.I)
 ASSET_ATTR = re.compile(r"(\s(?:src|poster|srcset)\s*=\s*)(?:(['\"])(.*?)\2|([^\s'\"<>]+))", re.I | re.S)
 CSS_URL = re.compile(r"\burl\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)'\"\s]+))\s*\)", re.I)
-CHART_MARKER = re.compile(r"\sdata-yf-native-chart\s*=\s*(['\"])([A-Za-z0-9_-]+)\1")
 CANVAS_MARKER = re.compile(r"\bdata-canvas\s*=\s*['\"](\d+x\d+)['\"]", re.I)
 LATEST_PPTX_POINTER = ".yf-latest-pptx.json"
 
@@ -94,6 +95,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         "doughnut": XL_CHART_TYPE.DOUGHNUT,
         "pie": XL_CHART_TYPE.PIE,
     }
+    series_grid(spec)
     x, y, w, h = spec["box"]
     if min(x, y) < 0 or min(w, h) <= 0:
         raise ValueError(f"图表边界无效：{spec['id']}")
@@ -101,8 +103,6 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
     data = CategoryChartData()
     data.categories = categories
     for series in spec["series"]:
-        if len(series["values"]) != len(categories):
-            raise ValueError(f"图表 {spec['id']} 的类别数和数据点数需要一致。")
         data.add_series(series["name"], series["values"])
     kind = str(spec.get("type", "column")).strip().lower()
     if kind not in kinds:
@@ -111,6 +111,8 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
     is_stacked = kind in ("stacked_column", "stacked_bar")
     frame = slide.shapes.add_chart(kinds[kind], round(x * px), round(y * py), round(w * px), round(h * py), data)
     frame.name = spec.get("title", spec["id"])
+    from native_charts import register_chart
+    register_chart(frame, spec)
     chart = frame.chart
     # 禁用 Office 从单一数据系列自动生成的图表标题。
     chart._chartSpace.chart.get_or_add_autoTitleDeleted().set("val", "1")
@@ -157,9 +159,15 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             chart.value_axis.tick_labels.number_format = str(num_fmt)
             chart.value_axis.tick_labels.number_format_is_linked = False
     plot = chart.plots[0]
+    layout = spec.get("label_layout", "keep")
+    if layout not in ("keep", "split", "table"):
+        raise ValueError("label_layout 只支持 keep、split 或 table。")
+    if layout == "split" and not spec.get("data_labels", True):
+        raise ValueError("逐点排布需要启用数据标签。")
+    show_values = bool(spec.get("data_labels", True)) and layout != "table"
     if kind in ("column", "stacked_column", "bar", "stacked_bar"):
         plot.gap_width = spec.get("gap_width", 38)
-    if spec.get("data_labels", True):
+    if show_values:
         plot.has_data_labels = True
         if kind == "line":
             plot.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE
@@ -211,6 +219,18 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
                 dlbls_el.insert(list(dlbls_el).index(anchor), sp_pr)
             else:
                 dlbls_el.append(sp_pr)
+        # 两条始终分离的折线把数值放在各自外侧，缺测或交叉时保留原布局。
+        if kind == "line" and len(plot.series) == 2:
+            from copy import deepcopy
+            for lower, upper in ((0, 1), (1, 0)):
+                a, b = spec["series"][lower]["values"], spec["series"][upper]["values"]
+                if len(a) and all(x is not None and y is not None and x < y for x, y in zip(a, b)):
+                    for idx, series in enumerate(plot.series):
+                        labels = series.data_labels
+                        labels._element[:] = [deepcopy(node) for node in plot.data_labels._element]
+                        if idx == lower:
+                            labels.position = XL_DATA_LABEL_POSITION.BELOW
+                    break
     accent_scale = pal.get("accent_scale") if isinstance(pal.get("accent_scale"), dict) else {}
     radial_defaults = [
         accent_scale.get(step) for step in ("500", "300", "700", "200", "800", "400", "600", "900")
@@ -223,7 +243,10 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             series.format.line.color.rgb = color
             series.format.line.width = Pt(float(style.get("line_width_pt", spec.get("line_width_pt", 3.0))))
             try:
-                series.marker.style = XL_MARKER_STYLE.CIRCLE
+                # 灰度投影时仍能凭点形对应图例。
+                markers = (XL_MARKER_STYLE.CIRCLE, XL_MARKER_STYLE.SQUARE,
+                           XL_MARKER_STYLE.TRIANGLE, XL_MARKER_STYLE.DIAMOND)
+                series.marker.style = markers[s_idx % len(markers)]
                 series.marker.size = int(style.get("marker_size", spec.get("marker_size", 8)))
                 series.marker.format.fill.solid()
                 series.marker.format.fill.fore_color.rgb = color
@@ -233,7 +256,7 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         else:
             series.format.fill.solid()
             series.format.fill.fore_color.rgb = color
-        if is_radial and not style.get("point_colors"):
+        if is_radial and not (style.get("color") and style.get("point_colors")):
             for p_idx, pt_obj in enumerate(series.points):
                 pt_fill = pt_obj.format.fill
                 pt_fill.solid()
@@ -245,15 +268,23 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
             fill = pt_obj.format.fill
             fill.solid()
             fill.fore_color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
-            if style.get("highlight_point_labels", False) and spec.get("data_labels", True):
+            if style.get("highlight_point_labels", False) and show_values:
                 try:
                     pt_obj.data_label.font.color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
                     pt_obj.data_label.font.bold = True
                 except Exception:
                     pass
 
+    if layout == "split":
+        from native_charts import split_labels
+        split_labels(chart, spec, frame.height.pt)
+    elif layout == "table":
+        from native_charts import add_reading_table
+        base = pal.get("surface_1") or (pal.get("surfaces") or {}).get("surface_1") or "#FFFFFF"
+        add_reading_table(slide, frame, spec, ink, spec.get("table_bg") or base)
 
-def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -> None:
+
+def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None, *, bindings=()) -> None:
     from html_to_pptx import EMU_PER_PX
     from pptx import Presentation
 
@@ -272,7 +303,9 @@ def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -
     from motion_kit.palette import load_deck_palette
 
     deck_palette = load_deck_palette(deck_dir or path.parent.parent)
+    from text_review import set_title
     for slide, entry in zip(pptx.slides, slides):
+        set_title(slide, entry.get("title"))
         for chart in entry.get("charts", []):
             x, y, w, h = chart["box"]
             if x + w > width or y + h > height:
@@ -288,6 +321,9 @@ def add_editable_details(path: Path, meta: dict, deck_dir: Path | None = None) -
         from motion_kit import apply_deck_motion_layers
 
         apply_deck_motion_layers(pptx, meta, deck_dir or path.parent.parent)
+    if bindings:
+        from native_charts import bind_values
+        bind_values(pptx, bindings)
     pptx.save(path)
 
 
@@ -707,6 +743,7 @@ def main(argv: list[str] | None = None) -> None:
     bundled = None
     if entry.is_file():
         source = entry.read_text(encoding="utf-8")
+        source, bindings = prepare_charts(source, meta)
         bundled = offline_html(deck, entry, source).encode("utf-8")
         canvas = CANVAS_MARKER.search(source)
         if canvas:
@@ -735,17 +772,17 @@ def main(argv: list[str] | None = None) -> None:
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
-                if sorted(charts) != sorted(m[2] for m in CHART_MARKER.finditer(source)) or len(set(charts)) != len(charts):
-                    raise ValueError("请给每份原生图表设置唯一 ID，并与网页上的 data-yf-native-chart 对应。")
                 # 临时隐藏网页绘制的图表，为可编辑原生图表留出同一位置。
                 native_source = entry
                 try:
-                    if charts:
+                    if charts or bindings:
                         with NamedTemporaryFile(mode="w", suffix=".html", prefix=".yf-native-", dir=entry.parent,
                                                 encoding="utf-8", delete=False) as editable:
                             native_source = Path(editable.name)
-                            editable.write(source.replace("</head>",
-                                "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style></head>", 1))
+                            hide = "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style>"
+                            head = re.search(r"</head\s*>", source, re.I)
+                            index = head.start() if head else 0
+                            editable.write(source[:index] + hide + source[index:])
                     from html_to_pptx import compile_html_to_pptx
 
                     result = compile_html_to_pptx(
@@ -759,7 +796,7 @@ def main(argv: list[str] | None = None) -> None:
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
-                    add_editable_details(output, meta, deck)
+                    add_editable_details(output, meta, deck, bindings=bindings)
                     if args.action == "first-draft":
                         from verify_first_draft import audit
 

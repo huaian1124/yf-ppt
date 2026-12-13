@@ -1,0 +1,273 @@
+"""核对可编辑图表的缓存、工作簿和已绑定的正文，不刷新外部链接。"""
+from __future__ import annotations
+
+from hashlib import sha256
+from io import BytesIO
+import json
+import re
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile, BadZipFile
+
+from lxml import etree
+from pptx.oxml.xmlchemy import OxmlElement
+
+from chart_delivery import resolve_value, series_grid
+
+_EXT = "{D71840A9-08A9-4DF2-B2EE-24793B9B92FD}"
+_TAG = "{urn:yf-ppt:chart:1}source"
+
+
+def mark(shape, **values):
+    """用标准扩展节点记录来源，不占用读屏软件读取的替代文字。"""
+    prop = shape._element.xpath("./*/p:cNvPr")[0]
+    nodes = prop.xpath("./a:extLst")
+    extensions = nodes[0] if nodes else OxmlElement("a:extLst")
+    if not nodes:
+        prop.append(extensions)
+    ext = OxmlElement("a:ext")
+    ext.set("uri", _EXT)
+    etree.SubElement(ext, _TAG, attrib=values)
+    extensions.append(ext)
+
+
+def _source(shape):
+    nodes = shape._element.xpath("./*/p:cNvPr/a:extLst/a:ext")
+    return next((n.find(_TAG).attrib for n in nodes if n.get("uri") == _EXT and n.find(_TAG) is not None), {})
+
+
+def _hash(grid):
+    # 按 Excel 的十进制精度归一，保留空值、文本和顺序。
+    rows = [[format(x, ".15g") if type(x) in (int, float) else x for x in row] for row in grid]
+    return sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
+
+
+def register_chart(frame, spec):
+    mark(frame, chart=spec["id"], digest=_hash(series_grid(spec)),
+         fmt=str(spec.get("number_format", "")))
+    prop = frame._element.xpath("./*/p:cNvPr")[0]
+    if not prop.get("descr"):
+        names = "、".join(str(s["name"]) for s in spec["series"])
+        cats = spec["categories"]
+        scope = str(cats[0]) if len(cats) == 1 else f"{cats[0]}至{cats[-1]}"
+        prop.set("descr", str(spec.get("alt") or f"{spec.get('title') or names}。{scope}，{len(cats)} 项。"
+                              + (f"单位为{spec['unit']}。" if spec.get("unit") else "")))
+
+
+def bind_values(pptx, bindings):
+    for page, expr, template, value, anchor in bindings:
+        shapes = [sh for sh in pptx.slides[page - 1].shapes if sh.has_text_frame
+                  and "".join(sh.text.split()) == "".join(value.split())
+                  and (not anchor or sh.name == "!!" + anchor)]
+        if len(shapes) != 1:
+            raise ValueError(f"P{page} {expr} 需匹配唯一的正文文本框。同文时请指定 data-morph-id。")
+        mark(shapes[0], ref=expr, template=template)
+
+
+def _workbook(blob):
+    # shortcut: 仅接受静态单表和普通的纵向 A1 引用。多表、公式或外链留给原软件核实。
+    with ZipFile(BytesIO(blob)) as z:
+        if len(z.infolist()) > 2048 or sum(e.file_size for e in z.infolist()) > 32 * 1024**2:
+            raise NotImplementedError("工作簿超过静态检查预算")
+        sheets = ET.fromstring(z.read("xl/workbook.xml")).findall(".//{*}sheet")
+        if len(sheets) != 1 or any("externalLinks/" in n for n in z.namelist()):
+            raise NotImplementedError("多表或外部引用")
+        rid = sheets[0].get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        target = next((r.get("Target") for r in rels if r.get("Id") == rid and r.get("TargetMode") != "External"), "")
+        if not re.fullmatch(r"(?:/xl/)?worksheets/sheet\d+\.xml", target):
+            raise NotImplementedError("非常规工作表路径")
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            shared = ["".join(x.text or "" for x in si.iterfind(".//{*}t"))
+                      for si in ET.fromstring(z.read("xl/sharedStrings.xml"))]
+        cells = {}
+        for node in ET.fromstring(z.read(target.lstrip("/") if target.startswith("/") else "xl/"+target)).iterfind(".//{*}c"):
+            ref, kind = node.get("r"), node.get("t", "n")
+            if node.find("{*}f") is not None or kind not in ("s", "n", "inlineStr", "str"):
+                raise NotImplementedError(f"{ref} 含公式或特殊单元格")
+            raw = node.findtext("{*}v")
+            if kind == "s":
+                raw = shared[int(raw)]
+            elif kind == "inlineStr":
+                raw = "".join(t.text or "" for t in node.iterfind(".//{*}t"))
+            elif kind == "n" and raw is not None:
+                raw = float(raw)
+            cells[ref] = raw
+        return sheets[0].get("name"), cells
+
+
+def _compare(series, sheet, cells, label, errors):
+    count = 0
+    for key in ("tx", "cat", "val"):
+        refs = series._element.xpath(f"./c:{key}/c:strRef | ./c:{key}/c:numRef")
+        if len(refs) != 1:
+            raise NotImplementedError("缺少普通单列引用")
+        ref = refs[0]
+        addr = ref.findtext("{*}f") or ""
+        match = re.fullmatch(r"(.+)!\$?([A-Z]{1,3})\$?(\d+)(?::\$?\2\$?(\d+))?", addr)
+        if not match or match[1].strip("'").replace("''", "'") != sheet:
+            raise NotImplementedError("复杂引用或跨表引用")
+        start = int(match[3])
+        length = int(match[4] or match[3]) - start + 1
+        cache = ref.find("{*}numCache")
+        numeric = cache is not None
+        if cache is None:
+            cache = ref.find("{*}strCache")
+        if cache is None or not 0 < length <= 100000:
+            raise NotImplementedError("缺少缓存或范围异常")
+        if int(cache.find("{*}ptCount").get("val")) != length:
+            errors.append(f"{label} {addr} 引用范围与缓存长度不一致。")
+            continue
+        points = {}
+        for pt in cache.findall("{*}pt"):
+            index = int(pt.get("idx"))
+            if index in points or not 0 <= index < length:
+                raise ValueError("图表数据点编号重复或越界")
+            item = pt.findtext("{*}v")
+            points[index] = float(item) if numeric and item is not None else item
+        for idx in range(length):
+            cell = match[2] + str(start + idx)
+            v, actual = points.get(idx), cells.get(cell)
+            if isinstance(v, float) and isinstance(actual, float):
+                same = format(v, ".15g") == format(actual, ".15g")
+            else:
+                same = v == actual
+            if not same and len(errors) < 40:
+                errors.append(f"{label} {cell} 图表缓存 {v} 与工作簿 {actual} 不一致。")
+            if key == "val" and v is not None:
+                count += 1
+    return count
+
+
+def split_labels(chart, spec, height_pt):
+    """作者确认有冲突时才启用。按本图的显式轴界留出一行高度。"""
+    from copy import deepcopy
+    from pptx.enum.chart import XL_DATA_LABEL_POSITION as Position
+
+    plot = chart.plots[0]
+    rows = [row["values"] for row in spec["series"]]
+    if len(rows) != 2 or spec.get("type", "").lower() != "line":
+        raise ValueError("split 仅用于两条折线。")
+    lo, hi = spec.get("minimum_scale"), spec.get("maximum_scale")
+    # shortcut: 这里用图框估计绘图区，高密度图必须看实际渲染结果。
+    padding = (hi-lo) * float(spec.get("font_size", 17)) * 1.55 / max(height_pt, 1) if (
+        hi is not None and lo is not None and hi > lo) else 0
+    for j, series in enumerate(plot.series):
+        labels = series.data_labels
+        if not labels._element.xpath("./c:showVal"):
+            labels._element[:] = [deepcopy(el) for el in plot.data_labels._element]
+        for i, value in enumerate(rows[j]):
+            if value is None:
+                continue
+            other = rows[1-j][i]
+            up = other is None or value > other or (value == other and j == 0)
+            if padding:
+                if other is not None and (min(value, other) >= hi-padding or max(value, other) <= lo+padding):
+                    # 两条线同时贴边时不能一起向内挪。保留当前排法，成图仍挤则改用表。
+                    continue
+                if value >= hi-padding:
+                    up = False
+                if value <= lo+padding:
+                    up = True
+            series.points[i].data_label.position = Position.ABOVE if up else Position.BELOW
+            point = labels._element.get_dLbl_for_point(i)
+            if point is not None:
+                for node in point.xpath("./c:showVal"):
+                    node.set("val", "1")
+
+
+def _table_values(table):
+    return [[cell.text for cell in row.cells] for row in table.rows]
+
+
+def add_reading_table(slide, frame, spec, ink, bg):
+    """在图框内给独立读数表留出空间，保留表头、单位、零值和缺测。"""
+    from chart_delivery import number
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    from pptx.util import Pt
+
+    unit = spec.get("unit", "")
+    grid = [[f"系列（{unit}）" if unit else "系列", *spec["categories"]]]
+    grid.extend([s["name"], *[number(x, spec) for x in s["values"]]] for s in spec["series"])
+    rows, cols = len(grid), len(grid[0])
+    height = Pt(rows * 29)
+    if frame.height < height + Pt(135) or frame.width < Pt(cols * 42):
+        raise ValueError(f"图表 {spec['id']} 放不下原生读数表，请增大图框或拆页。")
+    frame.height -= height + Pt(12)
+    box = slide.shapes.add_table(rows, cols, frame.left, frame.top + frame.height + Pt(12),
+                                 frame.width, height)
+    box.name = f"{spec['id']} 读数表"
+    table = box.table
+    table.first_row = True
+    for i, row in enumerate(grid):
+        for j, value in enumerate(row):
+            cell = table.cell(i, j)
+            cell.text = str(value)
+            cell.margin_top = cell.margin_bottom = Pt(0)
+            cell.margin_left = cell.margin_right = Pt(2)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = RGBColor.from_string(bg.lstrip("#"))
+            p = cell.text_frame.paragraphs[0]
+            p.alignment = PP_ALIGN.CENTER
+            for run in p.runs:
+                run.font.name = frame.chart.font.name
+                run.font.size = Pt(14)
+                run.font.bold = not i or not j
+                run.font.color.rgb = ink
+    mark(box, table=spec["id"], digest=_hash(_table_values(table)))
+
+
+def audit_charts(deck, errors, warnings):
+    report = {"charts": 0, "values_checked": 0, "bindings_checked": 0, "unverified": []}
+    charts, bindings = {}, []
+    for page, slide in enumerate(deck.slides, 1):
+        if slide._element.get("show") in ("0", "false"):
+            continue
+        for shape in slide.shapes:
+            if not shape.has_chart:
+                if shape.has_table:
+                    info = _source(shape)
+                    if info.get("table") and info.get("digest") != _hash(_table_values(shape.table)):
+                        errors.append(f"P{page} {shape.name} 与生成时读数不一致，请核对图表和原始数据。")
+                if shape.has_text_frame:
+                    info = _source(shape)
+                    if info.get("ref"):
+                        bindings.append((page, shape.text, info))
+                continue
+            src = _source(shape)
+            label = f"P{page} 图表 {shape.name}"
+            report["charts"] += 1
+            try:
+                chart = shape.chart
+                if src.get("chart"):
+                    key = src["chart"]
+                    if key in charts:
+                        errors.append(f"{label} 来源 ID 重复。")
+                    spec = dict(id=key, number_format=src.get("fmt"),
+                                categories=[str(c.label) for c in chart.plots[0].categories],
+                                series=[dict(name=s.name, values=list(s.values)) for s in chart.series])
+                    charts[key] = spec
+                    if _hash(series_grid(spec)) != src.get("digest"):
+                        errors.append(f"{label} 数值、系列或类别与生成时不一致，请复核来源与正文后重新生成。")
+                part = chart.part.chart_workbook.xlsx_part
+                if part is None:
+                    raise NotImplementedError("无内嵌工作簿")
+                sheet, cells = _workbook(part.blob)
+                for series in chart.series:
+                    report["values_checked"] += _compare(series, sheet, cells, label, errors)
+            except NotImplementedError as exc:
+                report["unverified"].append(f"{label} {exc}，需用目标软件复核。")
+            except (BadZipFile, KeyError, IndexError, AttributeError, ValueError, TypeError, ET.ParseError) as exc:
+                (errors if src.get("chart") else report["unverified"]).append(f"{label} 工作簿或缓存无法完整读取：{exc}")
+    for page, text, info in bindings:
+        try:
+            new = info["template"].replace("{value}", resolve_value(info["ref"], charts))
+            if "".join(new.split()) != "".join(text.split()):
+                errors.append(f"P{page} {info['ref']} 标注与图表不一致，应为「{new}」。")
+            report["bindings_checked"] += 1
+        except (ValueError, KeyError) as exc:
+            errors.append(f"P{page} 无法核对正文引用：{exc}")
+    warnings.extend(report["unverified"])
+    return report

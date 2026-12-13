@@ -51,6 +51,8 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v2100_review_fixes",
     "test_v2110_review_fixes",
     "test_v2120_optimization",
+    "test_v2130_editorial",
+    "test_v2140_delivery",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )

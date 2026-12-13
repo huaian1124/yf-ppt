@@ -1,18 +1,20 @@
 ---
 name: yf-ppt
-description: 制作 PPT、PPTX、幻灯片与演示文稿（slides / presentation / deck），用于答辩、汇报、路演和整稿翻新。默认交付 2K 级清晰度、120fps 流畅、5 大原生动态家族、8 种原生图表与反 AI 味策展审美的可编辑 PPTX 首稿，同时完整支持原模板局部改稿、结构验收、离线 HTML 与高刷视频素材。
+description: 制作和修改可编辑 PPT、PPTX、幻灯片及演示文稿（slides / presentation / deck）。适用于答辩、汇报、路演、模板填充、整稿翻新、原生转场、结构检查和离线网页演示。
 license: MIT
 metadata:
-  version: "2.12.0"
+  version: "2.14.0"
 ---
 
-# yf-PPT v2.12.0
+# yf-PPT v2.14.0
 
-> 按需路由：**只读命中场景对应的 1 篇文档即可开工**，勿预读其余参考。常规新建/整稿翻新只读 [可编辑原生首稿](references/first-draft.md)。
+> 按下表选入口，常规新建只读 [可编辑原生首稿](references/first-draft.md)。有模板先沿用，局部修改只碰指定范围。
+
+先确定听众看完要做的决定。挑最难的一页，把结论、依据和适用范围放在能相互指认的位置。图上查得到标题中的数，原话留出处，估算留口径。现场稿先给看得清的变化，阅读稿补足原数。同类对照保留对齐。交付前分别核对网页、原生图表、工作簿和正文。未实测项单列。
 
 | 场景 | 唯一入口（完整功能保留） |
 | --- | --- |
-| 新建 / 整稿翻新（默认：2K 清晰度 + 120fps + 5 大动效家族 + 8 种可编辑图表） | [可编辑原生首稿](references/first-draft.md) |
+| 新建 / 整稿翻新（可编辑原生 PPTX，逐页验收） | [可编辑原生首稿](references/first-draft.md) |
 | 旧 PPTX 保留母版局部改页 / 只读结构验收 | [原生改稿与结构验收](references/native-pptx.md) |
 | 纯网页放映 / 液态玻璃 / 离线 HTML 模板 | [网页与模板流程](references/web-slides.md) |
 | 小组汇报 JSON（圆窗 + 双段收尾，支持 `--style cinema`） | [动态小组汇报](references/group-report.md) |
@@ -22,11 +24,11 @@ metadata:
 
 ## 核心红线（6 条）
 
-1. **动效边界**：常规首稿禁 3D `prism` 硬盒（仅 [电影级改版](references/cinematic.md) 按需使用）；按题材择一主家族，禁套娃折扇/花瓣，百叶 `blinds` 仅限首尾 `<=2` 次。
-2. **审美与对比度**：禁 Tailwind/紫蓝渐变与无脑暖米白；7 套色板（含 `apple-keynote`）及显式 `bg` 保真且经双向 WCAG ≥4.5:1 校准（`python -S` 同效）；按章节切极性，优先 `.unified-panel` 发丝面板与盘古空格。
-3. **字号与 2K**：`1920×1080` 下顶层/组合/表格/继承/短正文均 `>=28px(14pt)`；全屏图优先 2K，验收折算裁切与放大真实可见宽且取消 400px 豁免。
-4. **智能尾页**：`smart_finale` 自主三选一（`decision`/`defense`/`essay`），严审原始类型并逐行核验，冲突字段向 `stderr` 提示；多页稿禁空致谢与严谨业务抒情尾页。
-5. **防覆盖与事务**：既有 PPTX/ZIP/编号图先核对回执，手工改稿用 `--out-name` 另存；局部选图用独立 `--out-dir`/`--out-zip`；导出与 `preview` 走原子事务。
-6. **异常排查**：渲染、字体、浏览器或门禁问题直查 [修复索引](references/repair.md)。
+1. **原生联动**。默认每对相邻可见页用同名可编辑对象延续视线，优先复用图文主体。常规稿禁 3D `prism`，百叶 `blinds` 仅限首尾共 ≤2 次。静态、指定模板及局改按用户范围执行。
+2. **读图与阅读**。优先品牌、材料本色与有意义的标注。以 4.5∶1 为正文对比目标。核对去色后的数据系列和[图表标注](references/chart-delivery.md)。逐页看最终 PPTX 并试播，区分结构检查、兼容回退与实测帧率。
+3. **字号与清晰度**。1920×1080 下正文（含组内、表格、继承样式及短正文）≥28px（14pt）。纯页码和非关键页脚建议 ≥22px（11pt）。全屏图优先 2560×1440，检查裁切放大后的有效像素。
+4. **收尾**。用有依据的决定、问题或原话回应开场。多页稿避免空致谢。按材料选 `smart_finale` 的 `decision`、`defense` 或 `essay`，保留原字段校验。
+5. **防覆盖**。已有 PPTX、ZIP 和编号图先核回执。手工改稿用 `--out-name` 另存，局部选图用独立的 `--out-dir` 或 `--out-zip`。导出与预览保留原子事务。
+6. **异常排查**。渲染、字体、浏览器或检查问题见[修复索引](references/repair.md)。
 
 进阶与环境：[旗舰审美手册](references/aesthetic-mastery.md) · [Antigravity](references/antigravity.md) · [安装](references/install.md) · [DeepSeek Harness](references/deepseek-harness.md) · [WorkBuddy](references/workbuddy.md)

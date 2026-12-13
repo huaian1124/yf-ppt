@@ -21,6 +21,6 @@ metadata:
 ## 3. 五条核心设计原则
 1. **视觉世界 + 克制三色 + 母图派生**：锁死 `style_dna`（60–75% 底材 + 20–30% 墨阶 + 5–10% 唯一强调色），以 `s1` 为母图按页换镜头（见 [画风方向](references/art-directions.md)）。
 2. **一页一主角**：现场演讲突出视觉隐喻与大留白；传阅/咨询用 Action Title + 精密图表表格，不同时堆图表和表格。
-3. **版式多元与代码测试**：开放画布排字、按内容切版式原型（见 [品牌与构图](references/brand-and-canvas.md)），每页须具高水准视觉点睛，拒绝 5 分钟纯文字灰白卡片页。
+3. **版式与复核**。按材料关系选择[品牌与构图](references/brand-and-canvas.md)中的布局。保留有助于对照的重复，删去无助于理解的装饰。在最终画面上检查重点和读序。
 4. **字阶与留白**：演讲外边距 `5%–8%`、主标 `84–140px`、正文 `26–36px`；传阅外边距 `3.5%–5%`、主标 `42–58px`、正文 `17–24px`；全套统一字体族。
 5. **正向 6 段 Brief 与忠实还原**：提示词编写与 `design-baseline.txt` 收口见 [提示词编译](references/prompt-compiler.md)；像素骨架量测、四路素材路由、`deck_shell.py` 组装、`html_to_pptx.py` 编译与 `verify_deck.py` 核验见 [还原细则](references/restore-and-pptx.md)。

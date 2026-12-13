@@ -28,3 +28,9 @@ python -X utf8 "<技能>/scripts/native_motion.py" --in "<技能>/assets/high-mo
 - 验收宽屏画幅、文字和边界时可导出静态渲染。实际转场以播放软件的放映结果为准。
 
 同名对象规则与旋转遮罩见[微软 Morph 说明](https://support.microsoft.com/en-gb/powerpoint/morph-transition-tips-and-tricks)及[开源 Morph Motion PPTX](https://github.com/SorenWang/morph_motion_pptx_skill)。改已有模板用[原生平滑改版](morph-dynamic.md)。
+
+## 怎样判断每次翻页都接得上
+
+在 `quality.visible_pair_coverage` 看 `with_subject`、`total` 和 `without_subject`。单页的比例为空。兼容字段 `hero_morph_ratio` 仅比较 Morph 页对。推进、擦除、百叶和兼容回退单独记录，不能代替连续主体。只有标题框宽度在变、页面内容原地不动，或者数字从座位变成金额，都需要重排。
+
+可以用同一时刻、同一物件或同一问题连接两页。先看第一帧、结束帧和实际放映。若数字只为装饰，删掉再试。核对应用的安装路径与版本，某些兼容客户端也会注册 PowerPoint 的自动化接口。报告页码到达、是否看见预期平滑、兼容回退与帧率实测的各自证据。

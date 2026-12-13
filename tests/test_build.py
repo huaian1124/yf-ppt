@@ -216,6 +216,32 @@ class BuildBrowserTests(unittest.TestCase):
         proc = call_main(build.main, ["export", str(self.deck), "--html-only"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_offline_chart_and_invalid_revision(self):
+        parts = self.deck / "web/slides"
+        parts.mkdir()
+        chart = dict(id="seats", type="line", box=[100, 250, 1500, 590],
+                     categories=["晚八点", "晚九点"], series=[dict(name="东厅", values=[52, 24])])
+        meta = dict(title="夜读", slides=[dict(title="清点", charts=[chart])])
+        (self.deck/"yf-deck.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        source = ('<div data-yf-native-chart="seats" style="position:absolute;left:100px;top:250px;'
+                  'width:1500px;height:590px"></div><div data-yf-value="seats:0:0-1">净减 {value} 人</div>')
+        part = parts/"s01.html"
+        part.write_text(source, encoding="utf-8")
+        self._export_html()
+        result = self.deck/"dist/deck.html"
+        known = result.read_bytes()
+        ctx = self._browser.new_context(offline=True)
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto(result.as_uri())
+        self.assertEqual(page.locator('table[data-yf-fallback] td').all_text_contents(), ["52", "24"])
+        self.assertTrue(page.get_by_text("净减 28 人").is_visible())
+        self.assertEqual(part.read_text(encoding="utf-8"), source)
+        part.write_text("<p>漏掉了整张图</p>", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "缺少图框"):
+            call_main(build.main, ["export", str(self.deck), "--html-only"])
+        self.assertEqual(result.read_bytes(), known)
+
     def test_enabled_wheel_moves_once_per_gesture_and_ignores_zoom(self):
         parts = self.deck / "web/slides"
         parts.mkdir()

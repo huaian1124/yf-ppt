@@ -16,6 +16,8 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from native_charts import audit_charts
+from text_review import PERIOD, PUNCT, check_region, critical, headline_rank, similar
 from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
 
 NS = {
@@ -67,9 +69,8 @@ DECISION_ACTION_SIGNAL_RE = re.compile(
     r"(?i)下一步|行动|负责|节点|排期|拍板|决策|审批|预算|里程碑|推进|计划|落地|风险|诉求|结论|"
     r"\b(?:next\s*steps?|action|owner|due|eta|decision|milestone)\b"
 )
-# v2.7.0 统一必过红线与审美建议分层：以下 7 项在默认首稿构建（first-draft）与 --strict-aesthetic 中强制阻断
+# 配色和布局是编辑建议。确定的格式与内容问题由严格检查阻断。
 BLOCKING_AESTHETIC_FLAGS = frozenset({
-    "tailwind-default-palette",
     "tool-or-demo-leak",
     "small-body-font",
     "ai-cliche-names",
@@ -332,6 +333,8 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     errors, warnings, pages = [], [], []
     anti_ai_flags: set[str] = set()
     previous = None
+    pair_report = []
+    chart_report = audit_charts(deck, errors, warnings)
     media = []
     media_files = 0
     with ZipFile(path) as package:
@@ -379,6 +382,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     blinds_pages: list[int] = []
     fan_pages: list[int] = []
     slide_text_records: list[dict] = []
+    text_layouts = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
@@ -399,6 +403,13 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         use_bg_overflow = False
         small_pics = 0
         slide_texts: list[str] = []
+        text_origins = []
+        priority = (-1, 0, 0)
+        pending, region_issues = set(), []
+        timed = slide._element.find("p:timing", NS) is not None
+        title_ph = any(s._element.xpath("./p:nvSpPr/p:nvPr/p:ph[@type='title' or @type='ctrTitle']") for s in native)
+        headline = ""
+        headline_pt = 0
         body_pts: list[float] = []
         max_title_pt = 0.0
         dec_nums_on_page: set[int] = set()
@@ -429,7 +440,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         has_defense_empty = False
 
         # 1. 递归审计所有可见叶子形状（含组合 GROUP 内文本、原生表格单元格与全部可见动效位图）
-        for shape, abs_l, abs_t, abs_w, abs_h in leaf_shapes:
+        for leaf_idx, (shape, abs_l, abs_t, abs_w, abs_h) in enumerate(leaf_shapes):
             fmeta = _shape_finale_meta(shape)
             if fmeta is not None:
                 fkind, frole, fidx = fmeta
@@ -529,7 +540,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                             page_emojis += em_cnt
                             total_emojis += em_cnt
                         compact_cell = len(re.sub(r"\s+", "", cell_txt))
-                        if compact_cell <= 2:
+                        if not compact_cell:
                             continue
                         cell_small: list[float] = []
                         for p_obj in cell.text_frame.paragraphs:
@@ -564,16 +575,24 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                         cjk_latin_sticky_hits += len(CJK_LATIN_STICKY_RE.findall(txt_clean))
                     is_footer_or_header = (abs_t >= deck.slide_height * 0.87 or abs_t <= deck.slide_height * 0.11)
                     compact_len = len(re.sub(r"\s+", "", txt_clean))
+                    important = critical(txt_clean, is_footer_or_header)
+                    if PUNCT.search(txt_clean):
+                        pending.add(f"{shape.name} 检查中文标点或数字单位断行")
                     if not is_footer_or_header:
                         page_body_chars += compact_len
                         page_max_box_chars = max(page_max_box_chars, compact_len)
                     is_pure_2d_num = bool(re.fullmatch(r"0?[1-9]", txt_clean))
                     is_page_num_only = not PAGE_NUM_STRIP_RE.sub("", txt_clean).strip()
+                    visible_text = (not is_page_num_only and compact_len >= 3
+                                    and _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h,
+                                                              deck.slide_width, deck.slide_height) > 0)
+                    eff_bg = check_region(leaf_idx, leaf_shapes, deck.slide_width, deck.slide_height,
+                                          slide_solid_bg, timed, region_issues, pending)
                     sh_fill_el = shape._element.find("./p:spPr/a:solidFill/a:srgbClr", NS)
-                    sh_fill_alpha = shape._element.find("./p:spPr/a:solidFill/a:srgbClr/a:alpha", NS)
-                    is_short_badge = (sh_fill_el is not None and compact_len <= 4)
-                    # 按版面角色豁免页眉/页脚/纯页码/单二字编号/极短实色胶囊标签，不再用 >=8 字符放过短正文
-                    exempt_font_floor = is_footer_or_header or is_page_num_only or is_pure_2d_num or compact_len <= 2 or is_short_badge
+                    is_short_badge = sh_fill_el is not None and compact_len <= 4
+                    exempt_font_floor = is_page_num_only or (not important and (
+                        is_footer_or_header or is_pure_2d_num or compact_len <= 2 or is_short_badge))
+                    largest = 0.0
                     for p_obj in shape.text_frame.paragraphs:
                         for r_obj in p_obj.runs:
                             rtxt = (r_obj.text or "").strip()
@@ -583,6 +602,14 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                             if pt_val is None:
                                 continue
                             max_title_pt = max(max_title_pt, pt_val)
+                            largest = max(largest, pt_val)
+                            if is_page_num_only and pt_val < 10.95:
+                                pending.add(f"{shape.name} 页码低于 11 磅")
+                            if visible_text and abs_t < deck.slide_height * 0.55:
+                                rank = headline_rank(shape, txt_clean, pt_val, abs_t / deck.slide_height)
+                                if rank > priority:
+                                    priority = rank
+                                    headline, headline_pt = txt_clean, pt_val
                             if is_pure_2d_num and pt_val >= 36.0:
                                 dec_nums_on_page.add(int(txt_clean))
                                 if shape.name.startswith("!!"):
@@ -593,26 +620,19 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                             # 统一精确硬下限 14pt（解析继承字号且覆盖顶层与组合内短正文）
                             if (not exempt_font_floor) and pt_val < 13.95:
                                 body_pts.append(pt_val)
-                            # Apple HIG 静态 WCAG 实测：仅检查实色填充容器内文字或无大照片纯色底幻灯片上的显式文字
-                            eff_bg: str | None = None
-                            if sh_fill_el is not None and sh_fill_el.get("val") and sh_fill_alpha is None:
-                                eff_bg = sh_fill_el.get("val").strip().upper()
-                            elif slide_solid_bg and not has_large_bg_pic and sh_fill_el is None:
-                                eff_bg = slide_solid_bg
                             r_clr_el = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr", NS)
                             r_clr_alpha = r_obj._r.find("./a:rPr/a:solidFill/a:srgbClr/a:alpha", NS)
-                            if eff_bg and r_clr_el is not None and r_clr_el.get("val") and r_clr_alpha is None and len(rtxt) >= 4:
+                            if eff_bg and r_clr_el is not None and r_clr_el.get("val") and r_clr_alpha is None and rtxt:
                                 fg_hex = r_clr_el.get("val").strip().upper()
                                 floor = 3.0 if (pt_val >= 18.0 or bool(r_obj.font.bold and pt_val >= 14.0)) else 4.5
                                 ratio = wcag_contrast(fg_hex, eff_bg)
-                                if ratio < floor and not (sh_fill_el is None and any(
-                                    other is not shape and other.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE
-                                    and ol <= abs_l + abs_w * 0.5 <= ol + ow
-                                    and ot <= abs_t + abs_h * 0.5 <= ot + oh
-                                    and other._element.find("./p:spPr/a:solidFill/a:srgbClr", NS) is not None
-                                    for other, ol, ot, ow, oh in leaf_shapes
-                                )):
-                                    low_contrast_native.append(f"P{page}({ratio:.2f}:1<{floor:.1f}:1)")
+                                if ratio < floor:
+                                    low_contrast_native.append(f"P{page} {shape.name}({ratio:.2f}:1<{floor:.1f}:1)")
+                    if visible_text and not is_footer_or_header:
+                        text_origins.append((abs_l/deck.slide_width, abs_t/deck.slide_height,
+                                             abs_w/deck.slide_width, largest))
+        if region_issues:
+            (errors if strict_aesthetic else warnings).append(f"第 {page} 页 " + "、".join(region_issues[:5]))
         # 2. 顶层 Morph 锚点与 useBgFill 溢出核验
         for shape in slide.shapes:
             if shape._element.get("useBgFill") == "1":
@@ -684,11 +704,23 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
             nt = (slide.notes_slide.notes_text_frame.text or "").strip()
             if 1 <= len(nt) < 15:
                 short_notes_pages.append(page)
-        # 内容页空洞/缺具象信息锚点检查（跳过封面/序幕/目录及末两页收尾）
-        is_middle_content = total_visible >= 5 and 3 <= page <= total_visible - 2 and ("目录" not in joined_txt)
-        if is_middle_content and not has_content_visual and not re.search(r"\d", joined_txt):
-            anti_ai_flags.add("abstract-no-evidence")
-            warnings.append(f"第 {page} 页既无图表/实景图也无具体数字，易显得空泛口号化，建议补入真实数据或案例。")
+        if headline.startswith(("“", "「")) and headline in slide_texts:
+            idx = slide_texts.index(headline)
+            if idx+1 < len(slide_texts) and slide_texts[idx+1].endswith(("”", "」")):
+                headline += slide_texts[idx+1]
+        if headline and headline in slide_texts:
+            earlier = [s.text.strip() for s, _, top, _, _ in leaf_shapes if s.has_text_frame
+                       and top >= deck.slide_height * .87]
+            if any(t in earlier for t in slide_texts[:slide_texts.index(headline)]):
+                pending.add("底栏排在标题之前，请核对阅读顺序")
+        # 仅标记可定位的套话，不以缺少数字否定引语或定性观察。
+        if headline_pt >= 22 and not re.search(r'[“”「」《》"]|(?:回归分析|研究方法|实证研究|文献综述)$', headline):
+            phrases = set(re.findall(r"赋能|聚力|共创|引领|重塑|驱动|全面升级|新篇章|新未来|新高度|新生态|新动能|新征程|新格局", headline))
+            if len(phrases) >= 2:
+                anti_ai_flags.add("abstract-no-evidence")
+                warnings.append(f"第 {page} 页大字「{headline[:36]}」含多处泛化表达，核对主语、变化和依据。原话或品牌口号可保留。")
+        layout = text_origins if len(text_origins) >= 3 and not (has_content_visual or has_large_bg_pic or PERIOD.search(headline)) else None
+        text_layouts.append((page, layout))
 
         if use_bg_overflow:
             warnings.append(f"第 {page} 页 useBgFill 形状大幅超出画布边界，旋转 Morph 时可能露出直边裁切穿帮。")
@@ -731,9 +763,14 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     warnings.append(
                         f"第 {prior_page}→{page} 页使用了硬盒式 prism 3D 转场，建议改用有机平滑 Morph（accordion_deck/stage_anchor/parallax_frame/depth_rail/wheel_anchor）或仅在首尾使用 bookend_blinds。"
                     )
+                special = ((trans_kind == "blinds" and (len(pages) == 1 or len(pages) == total_visible-1)
+                            and total_visible >= 4) or trans_kind == "fade")
+                if strict_aesthetic and not special:
+                    errors.append(f"第 {prior_page}→{page} 页为 {trans_kind}，默认首稿要求原生对象平滑转换。")
+            elif trans_kind != "morph":
+                errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
+                transition_kinds.add(trans_kind)
             else:
-                if trans_kind != "morph":
-                    errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
                 morph_pairs += 1
                 transition_kinds.add("morph")
                 page_rotated = False
@@ -741,7 +778,17 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                     m = _anchor_metrics(prior[name], current[name], deck.slide_width, deck.slide_height)
                     if m:
                         transitions.append(name)
-                        if m["hero"]:
+                        before, after = prior[name], current[name]
+                        text_changed = before.has_text_frame and after.has_text_frame and before.text != after.text
+                        if text_changed and before.text.strip() and after.text.strip():
+                            pending.add(f"{name} 文字发生变化，请核对主体是否一致")
+                        only_box = (before.shape_type == MSO_SHAPE_TYPE.TEXT_BOX and not text_changed
+                                    and before.left == after.left and before.top == after.top
+                                    and before.rotation == after.rotation
+                                    and before._element.txBody.xml == after._element.txBody.xml)
+                        if only_box:
+                            pending.add(f"{name} 仅文字框尺寸变化，请确认实际字形移动")
+                        elif m["hero"]:
                             hero_anchors.append(name)
                         if m["rotated"]:
                             page_rotated = True
@@ -753,12 +800,18 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
                 elif hero_anchors:
                     hero_morph_count += 1
                 else:
-                    warnings.append(f"第 {prior_page}→{page} 页仅靠细轨/小对象过检（{', '.join(transitions)}），建议增加主角级联动锚点。")
+                    weak_text = all(current[n].shape_type == MSO_SHAPE_TYPE.TEXT_BOX for n in transitions)
+                    msg = f"第 {prior_page}→{page} 页仅检测到细轨、小对象或文字框变化（{', '.join(transitions)}），请核对可见主体。"
+                    (errors if strict_aesthetic and weak_text else warnings).append(msg)
                 if page_rotated:
                     rotated_morph_pairs += 1
 
+            pair_report.append({"from": prior_page, "to": page, "transition": trans_kind,
+                                "moving": transitions, "subjects": hero_anchors,
+                                "review": sorted(v for v in pending if "主体" in v or "字形" in v)})
         pages.append({
-            "page": page, "editable_items": len(native),
+            "page": page, "editable_items": len(native), "heading": headline,
+            "title_placeholder": title_ph, "review": sorted(pending),
             "native_charts": sum(item.has_chart for item in native),
             "transition": trans_kind, "moved_anchors": transitions, "hero_anchors": hero_anchors,
         })
@@ -777,8 +830,7 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
     tw_hits = detect_tailwind_hexes(all_srgb_hexes)
     if len(tw_hits) >= 3:
         anti_ai_flags.add("tailwind-default-palette")
-        msg = f"检测到 {len(tw_hits)} 个 Tailwind 默认原值色（{', '.join(tw_hits[:6])}），易显 AI 模板感，建议改用 OKLCH 策展色板由主色动态衍生中性色。"
-        (errors if strict_aesthetic else warnings).append(msg)
+        warnings.append(f"出现 {len(tw_hits)} 个常用色值（{', '.join(tw_hits[:6])}），核对品牌与系列区分即可。")
     if tool_leak_hits:
         anti_ai_flags.add("tool-or-demo-leak")
         msg = f"检测到工具名/版本号/DEMO 占位痕迹（{', '.join(tool_leak_hits[:6])}），正式交付前须清除。"
@@ -792,9 +844,20 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
         anti_ai_flags.add("small-body-font")
         msg = f"正文出现低于 14pt 投影可读下限的文本（{', '.join(small_body_pages[:6])}）；1920×1080 下 1px=0.5pt，HTML 正文须 >=28px。"
         (errors if strict_aesthetic else warnings).append(msg)
+    # 只在连续可见页复用多处正文起点时合报，忽略单一页眉、母版和图表。
+    run = []
+    for p, layout in [*text_layouts, (0, None)]:
+        if run and not similar(run[0][1], layout):
+            if len(run) >= 3:
+                numbers = [str(n) for n, _ in run]
+                anti_ai_flags.add("repeated-text-layout")
+                warnings.append(f"P{', P'.join(numbers)} 正文位置连续相似。若非同类对照或指定模板，按材料改成算式、图解或原话等。")
+            run = []
+        if layout:
+            run.append((p, layout))
     if len(three_card_pages) > 1:
         anti_ai_flags.add("repeated-three-card-layout")
-        warnings.append(f"三卡并排骨架出现 {len(three_card_pages)} 页（P{', P'.join(map(str, three_card_pages))}），建议全稿上限 1 页，其余改为数据图/时间轴/左右图文。")
+        warnings.append(f"三卡并排骨架出现 {len(three_card_pages)} 页（P{', P'.join(map(str, three_card_pages))}）。同类对照和指定模板可保留，若只是分段，按内容关系重排。")
     for name, pts in floating_num_positions.items():
         if len(pts) >= 2:
             jumps = sum(1 for a, b in zip(pts, pts[1:]) if abs(a[1] - b[1]) >= 0.35 and abs(a[2] - b[2]) >= 0.30)
@@ -940,6 +1003,14 @@ def audit(path: Path, *, strict_aesthetic: bool = False):
 
     quality = {
         "hero_morph_ratio": hero_ratio,
+        "visible_pair_coverage": {
+            "total": len(pair_report), "with_subject": hero_morph_count,
+            "ratio": round(hero_morph_count / len(pair_report), 3) if pair_report else None,
+            "without_subject": [[x["from"], x["to"]] for x in pair_report if not x["subjects"]],
+            "pairs": pair_report,
+        },
+        "chart_integrity": chart_report,
+        "review_pages": [p["page"] for p in pages if p["review"]],
         "rotated_morph_pairs": rotated_morph_pairs,
         "rhythm_transitions": rhythm_pairs,
         "timing_pages": timing_pages,
@@ -994,11 +1065,12 @@ def main():
     parser.add_argument(
         "--strict-aesthetic",
         action="store_true",
-        help="将 7 项必过红线（Tailwind 色/工具痕迹/正文<14pt/AI假名/WCAG不足/干瘪感谢页/业务尾页错配）升级为阻断错误",
+        help="严格核对正文、颜色对比、可见性、内容与跨页联动，风格偏好只提示",
     )
     args = parser.parse_args()
     result = audit(args.pptx, strict_aesthetic=args.strict_aesthetic)
     if args.compact:
+        result["quality"]["visible_pair_coverage"].pop("pairs", None)
         slim = {
             "ok": result["ok"], "slides": result["visible_slides"],
             "rule_tiers": result["rule_tiers"],

@@ -100,3 +100,7 @@ python "<技能目录>/engine/scripts/verify_deck.py" --html "<项目目录>/web
 | 5 页品牌路演，指定高性能设备并有试演时间 | 开场 3D，后续降低运镜并保留统一转场策略 | 三维模型与镜头、离线资源、减少动态效果及 PPTX 按需降级 |
 
 风格线索来自用户提供的[视频整理来源](https://www.douyin.com/jingxuan?modal_id=7715463634839465114)。固定舞台参考 [Frontend Slides](https://github.com/zarazhangrui/frontend-slides)，网页构建沿用 Oil Slide。
+
+## 交付网页里的数据
+
+用 [图表交付说明](chart-delivery.md) 让同一组数据生成原生图和可读表。独立网页里的信息不依赖讲者补充。检查 `dist/deck.html` 的实际内容，包括无网打开、分页、数据标签、表头、单位、遮挡和越界。图表为空时，切换正常也不能交付。

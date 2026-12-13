@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -56,10 +57,10 @@ def analyze_slide_image(path: Path) -> dict[str, Any]:
 
 
 def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[str, Any]:
-    pngs = sorted(
-        p for p in render_dir.glob("*.png")
-        if not any(tok in p.name.lower() for tok in ("overview", "grayscale", "grid"))
-    )
+    pngs = [p for p in render_dir.glob("*.png")
+            if not any(tok in p.name.lower() for tok in ("overview", "grayscale", "grid"))]
+    pngs.sort(key=lambda p: [int(s) if s.isdecimal() else s.casefold()
+                             for s in re.split(r"(\d+)", p.name)])
     if not pngs:
         return {"ok": False, "slides": 0, "warnings": [], "errors": [f"未在 {render_dir} 找到单页渲染 PNG。"]}
 
@@ -68,7 +69,7 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
     for idx, row in enumerate(pages, 1):
         if row["flat_warning"]:
             warnings.append(
-                f"第 {idx} 页（{row['file']}）灰度动态范围仅 {row['gray_span']}（P05={row['p05']}, P95={row['p95']}），去色后层次偏平，建议拉开字号/明度对比。"
+                f"第 {idx} 页（{row['file']}）灰度跨度 {row['gray_span']}（P05={row['p05']}, P95={row['p95']}）。请看灰度图核对字与底、相邻系列。大面积留白也会使跨度偏小。"
             )
 
     polarities = [r["polarity"] for r in pages]
@@ -101,7 +102,10 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
             "dark_pages": polarities.count("dark"),
             "light_pages": polarities.count("light"),
             "has_polarity_rhythm": has_rhythm,
+            # 保留旧字段供既有调用方使用。分位数只能描述全页像素分布。
             "all_clear_hierarchy": not any(r["flat_warning"] for r in pages),
+            "low_span_pages": [r["file"] for r in pages if r["flat_warning"]],
+            "scope": "全页亮度分布，低跨度仅提示复核。局部文字对比和可读性需另验。",
         },
         "outputs": outputs,
         "warnings": warnings,
