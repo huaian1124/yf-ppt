@@ -273,6 +273,9 @@ def _motion_review(pairs, flag):
     longest = swaps = repeats = 0
     previous = None
     issues = []
+    photo_pages = []
+    streak = longest_photo = 0
+    styles = []
 
     def advise(code, message):
         issues.append(message)
@@ -280,6 +283,13 @@ def _motion_review(pairs, flag):
 
     for pair in pairs:
         m = pair["focus"]
+        # 列入全部具名运动图片，避免大画框或同一张图的裁剪掩盖重复搬图。
+        moving_pictures = pair["moving_pictures"]
+        if moving_pictures:
+            photo_pages.append(pair["to"])
+        streak = streak + 1 if moving_pictures else 0
+        longest_photo = max(longest_photo, streak)
+        styles.extend(pair["turns"])
         if m:
             reasons = []
             travel = max(a["travel"] for a in pair["movement"])
@@ -309,7 +319,12 @@ def _motion_review(pairs, flag):
         if repeats == 4 and not swap:
             advise("repeated-motion", f"到第 {pair['to']} 页连续四次同类动作（{'、'.join(key)}）。"
                  "同类对照可保留，否则在段落交界改换观察对象。")
+    if longest_photo >= 2 or len(photo_pages) > max(1, len(pairs)//5):
+        issues.append(f"图片移动或变焦进入第 {photo_pages} 页，最长连续 {longest_photo} 次。"
+                      "回看相邻两次，优先改为文字、分栏、翻叶或遮幕接续。")
     return {"advice": issues, "longest_picture_swap_run": longest,
+            "picture_motion_pages": photo_pages, "longest_picture_run": longest_photo,
+            "turns": styles,
             "picture_swaps": sum(bool(p["focus"] and p["focus"]["action"] == "换图") for p in pairs)}
 
 
@@ -861,6 +876,7 @@ def audit(
             prior_page, prior = previous
             subject_pairs: list[dict] = []
             movement = []
+            moving_pictures = []
             if trans_kind in ("prism", "push", "wipe", "zoom", "blinds") or (
                 trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
             ):
@@ -886,6 +902,8 @@ def audit(
                     m = _anchor_metrics(prior[name], current[name], deck.slide_width, deck.slide_height)
                     if m:
                         transitions.append(name)
+                        if m["kind"] == "图片":
+                            moving_pictures.append(name)
                         before, after = prior[name], current[name]
                         sem = analyze_morph_pair_semantics(name, before, after)
                         subject_pairs.append(sem)
@@ -932,6 +950,9 @@ def audit(
                 "transition": trans_kind,
                 "focus": max(movement, key=lambda m: m["area"], default=None),
                 "movement": movement,
+                "moving_pictures": moving_pictures,
+                "turns": sorted({match[1] for name in transitions
+                                 if (match := re.match(r"^!!turn-\d+-([a-z]+)-", name))}),
                 "polarity_change": polarity_seq[-1][1] != polarity_seq[-2][1],
                 "duration_ms": int(raw_duration) if raw_duration.isdecimal() else None,
                 "moving": transitions,

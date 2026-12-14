@@ -24,6 +24,41 @@ from scripts.native_motion import transition
 
 
 class EditorialTests(TestCase):
+    def test_native_turn_library(self):
+        from motion_kit import apply_deck_motion_layers
+        from motion_kit.turns import TURNS, choose_turn
+        self.assertEqual(choose_turn("detail", ["focus", "ripple"]), "scan")
+        for style in TURNS:
+            with self.subTest(style=style), TemporaryDirectory() as tmp:
+                p = Presentation()
+                for i in range(3):
+                    s = p.slides.add_slide(p.slide_layouts[6])
+                    if i == 1:
+                        s._element.set("show", "0")
+                layer = dict(type="page_turn", style=style, text="卷首", box=[100, 100, 1200, 750])
+                meta = dict(slides=[{}, {}, dict(motion_layers=[layer])])
+                apply_deck_motion_layers(p, meta, Path(tmp))
+                path = Path(tmp)/"pair.pptx"
+                p.save(path)
+                saved = Presentation(path)
+                self.assertEqual(len(saved.slides[1].shapes), 0)
+                self.assertEqual([sh.name for sh in saved.slides[0].shapes], [sh.name for sh in saved.slides[2].shapes])
+                pair = audit(path)["quality"]["visible_pair_coverage"]["pairs"][0]
+                self.assertEqual(pair["turns"], [style])
+                self.assertEqual(pair["moving_pictures"], [])
+                self.assertEqual(pair["transition"], "morph")
+
+    def test_turn_rejects_bad_input_before_drawing(self):
+        from motion_kit.turns import add_turn
+        p = Presentation()
+        for _ in range(2):
+            p.slides.add_slide(p.slide_layouts[6])
+        for bad in [{"style":"missing"}, {"style":"type"}, {"box":[0,0,9000,300]},
+                    {"accent":"xyz"}, {"dur_ms":True}, {"reverse":"yes"}]:
+            with self.assertRaises(ValueError):
+                add_turn(p, 1, {"style":"gate", **bad})
+        self.assertEqual(sum(len(s.shapes) for s in p.slides), 0)
+
     def test_pace_uses_crop_scale_rotation_and_previous_visible_slide(self):
         from html_to_pptx import _motion_duration
         from morph_geometry import duration
@@ -106,6 +141,8 @@ class EditorialTests(TestCase):
             result = audit(path)
             self.assertIn("repeated-picture-swap", result["rule_tiers"]["advisory"])
             self.assertEqual(result["quality"]["motion_review"]["longest_picture_swap_run"], 3)
+            self.assertEqual(result["quality"]["motion_review"]["picture_motion_pages"], [2, 3, 4])
+            self.assertEqual(result["quality"]["motion_review"]["longest_picture_run"], 3)
             self.assertNotIn("repeated-picture-swap", audit(path, delivery_mode="static")["rule_tiers"]["advisory"])
             pic.left = Inches(5)
             self.assertGreater(_motion_duration(deck, page, 700), 700)

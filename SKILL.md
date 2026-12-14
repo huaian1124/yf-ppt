@@ -3,12 +3,14 @@ name: yf-ppt
 description: 制作和修改可编辑 PPT、PPTX、幻灯片及演示文稿（slides / presentation / deck）。适用于答辩、汇报、路演、模板填充、整稿翻新、原生转场、结构检查和离线网页演示。
 license: MIT
 metadata:
-  version: "2.18.0"
+  version: "2.19.0"
 ---
 
-# yf-PPT v2.18.0
+# yf-PPT v2.19.0
 
 按任务只读相应入口。先保留用户模板、原话和改动范围。
+
+翻页先从[原生翻页库](references/page-turns.md)按内容选择。默认以文字、框、纸页、线条或分栏接续，避免连续搬动上一页的图片。仅为讲解同一细节才做图片位移或变焦，一般控制在全稿页对的五分之一以内。不得突然切黑、闪白或跨屏飞入。回看实播中间帧，发现突变就重排，不能仅靠延长时间通过。
 
 - 新建、整稿翻新用[可编辑首稿](references/first-draft.md)。先试最难的内页，按听众要做的判断安排标题、证据和限制。同类比较保持对齐，收尾回应开场。
 - [原稿局改与检查](references/native-pptx.md) · [已有 PPTX 平滑改版](references/morph-dynamic.md) · [全稿换页](references/native-motion.md)

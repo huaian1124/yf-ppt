@@ -282,6 +282,7 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
     pal_sub = deck_pal["semantic"]["text_secondary"].lstrip("#")
     cache: dict[str, bytes] = {}
     injected = 0
+    recent_turns = []
     for page_no, (slide, entry) in enumerate(zip(pptx.slides, meta.get("slides") or []), 1):
         layers = entry.get("motion_layers") or []
         if not layers:
@@ -291,7 +292,13 @@ def apply_deck_motion_layers(pptx: Any, meta: dict[str, Any], deck_dir: Path) ->
         for layer in layers:
             layer_tint = str(layer.get("shadow_tint") or slide_tint)
             kind = str(layer.get("type") or "").strip().lower()
-            if kind == "bg_dim":
+            if kind == "page_turn":
+                from .turns import add_turn
+                selected, count = add_turn(pptx, page_no-1, {"ink": pal_ink, "paper": pal_surface,
+                                            "accent": pal_accent, **layer}, canvas, recent_turns)
+                recent_turns.append(selected)
+                injected += count
+            elif kind == "bg_dim":
                 add_bg_dim(
                     slide, canvas,
                     color_hex=str(layer.get("color") or pal_dark),
