@@ -1,4 +1,13 @@
-# yf-PPT v2.19.0
+# yf-PPT v2.20.0
+
+## v2.20.0 单一坐标源、矢量直出与原生图解
+
+- **DOM Slot 单一坐标源与 6 套非对称版式**：`charts[]`、`diagrams[]` 与 `motion_layers[]`（含 `page_turn`）可省略手写 `box`，直接对齐 Chromium 实测 DOM 槽位；`deck_shell` 内置 `.layout-asym` / `.layout-focus-top` / `.layout-bento` / `.layout-compare` / `.layout-timeline` / `.layout-pocket` 6 套零强制网格骨架。见[版式与原生图解](references/diagrams-and-layouts.md)。
+- **矢量保真升级**：单层简单 CSS `linear-gradient(...)` 直出原生 OOXML `<a:gradFill>` 形状（零位图）；内联 `<svg>` 升级为 `<asvg:svgBlip>` + PNG 双轨嵌入，现代 Office/WPS 放大无限清晰且旧版无损回退。
+- **4 种原生可编辑结构图解**：新增 `scripts/native_diagrams.py`（`flow`/`layers`/`matrix`/`timeline`），离线网页自动渲染 SVG 预览、PPTX 同位生成原生可编辑形状与连接线。
+- **重叠与遮字门禁**：`verify_first_draft` 新增 `quality.layout_overlaps`，精准提示独立文本框部分重叠（`text-partial-overlap`）及前景填充 `page_turn(z="front")` 遮字（`turn-occludes-text`，放行镂空框线）。
+
+## v2.19.0 原生翻页库
 
 新增[原生翻页库](references/page-turns.md)。用目标页的 `motion_layers` 选择 16 个可编辑动作，或按 7 类场景自动选择。单独列出图片变焦和位移页对。[下载正式版](https://github.com/huaian1124/yf-ppt/releases/tag/v2.19.0)。
 
@@ -42,7 +51,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.19.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-2.20.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

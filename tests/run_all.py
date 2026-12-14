@@ -20,7 +20,7 @@ import time
 
 REPO = Path(__file__).resolve().parents[1]
 TESTS_DIR = REPO / "tests"
-PLAYWRIGHT_TEST_FILES = {"test_verify_summary.py", "test_v2150_bg_browser.py"}
+PLAYWRIGHT_TEST_FILES = {"test_verify_summary.py", "test_v2150_bg_browser.py", "test_v2200_browser_e2e.py"}
 PLAYWRIGHT_EXTRA_TARGETS = [
     ("test_build.BuildBrowserTests", "tests.test_build.BuildBrowserTests"),
 ]
@@ -40,7 +40,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v200_organic_motion", "test_v2100_review_fixes", "test_v210_typography_aesthetics",
     "test_v2110_review_fixes", "test_v2120_optimization", "test_v2130_editorial",
     "test_v2140_delivery", "test_v2150_bg_browser", "test_v2150_design_audit",
-    "test_v2160_editorial_aesthetics",
+    "test_v2160_editorial_aesthetics", "test_v2200_browser_e2e", "test_v2200_layouts_diagrams_vector",
     "test_v220_aesthetic_fusion", "test_v230_anti_ai_guardrails",
     "test_v240_2k_antislop_and_palette", "test_v250_apple_and_essay_finale",
     "test_v250_theater_and_archetypes", "test_v260_smart_finale", "test_v270_release_integrity",

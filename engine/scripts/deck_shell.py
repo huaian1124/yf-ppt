@@ -1148,6 +1148,19 @@ def assemble_deck_html(
     .editorial-quote cite {{ display: block; margin-top: var(--sp-2); font-style: normal; font-family: var(--font-sans); font-size: var(--t-micro); color: var(--text-secondary, var(--ink-muted)); }}
     .equation-row {{ display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); padding: 12px 0; border-bottom: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }}
     .equation-row.is-total {{ border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); font-weight: 700; margin-top: var(--sp-1); }}
+    /* 按需出版级非对称版式骨架（零强制：与 DOM Slot 自动坐标配合，消除三等宽卡片与手算坐标） */
+    .layout-asym {{ display: grid; grid-template-columns: var(--asym-ratio, 38fr 62fr); gap: var(--sp-6); align-items: stretch; height: 100%; }}
+    .layout-asym.is-reversed {{ grid-template-columns: var(--asym-ratio-rev, 62fr 38fr); }}
+    .layout-focus-top {{ display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--sp-5); height: 100%; }}
+    .layout-focus-top .focus-strip {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--hairline); }}
+    .layout-bento {{ display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); height: 100%; }}
+    .layout-bento .bento-main {{ grid-column: span 7; grid-row: span 2; min-width: 0; min-height: 0; }}
+    .layout-bento .bento-sub {{ grid-column: span 5; min-width: 0; min-height: 0; }}
+    .layout-compare {{ display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); gap: var(--sp-6); align-items: stretch; height: 100%; }}
+    .layout-compare .compare-divider {{ background: var(--hairline); align-self: stretch; }}
+    .layout-timeline {{ display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }}
+    .layout-pocket {{ position: relative; display: flex; flex-direction: column; justify-content: center; width: var(--pocket-w, 46%); max-width: 880px; height: 100%; padding: var(--margin-y) var(--margin-x); }}
+    .layout-pocket.is-right {{ margin-left: auto; }}
     .glass-clear-dim {{ background: rgba(12, 14, 18, 0.35); }}
     @media (prefers-reduced-motion: reduce) {{
       [data-anim], [data-yf-glass] {{ transition: opacity 200ms ease !important; animation: none !important; }}

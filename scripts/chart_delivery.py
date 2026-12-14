@@ -177,12 +177,16 @@ def resolve_value(expr, charts):
 
 
 def _table(spec):
-    w, h = spec["box"][2:]
+    box = spec.get("box")
     rows, cols = len(spec["series"]) + 1, len(spec["categories"]) + 1
     title = spec.get("title") or "各系列读数"
-    if min(w / cols, h / rows) < 28:
-        raise ValueError(f"图表 {spec['id']} 空框太小，无法放下可读表格。请放大图框或提供网页图形。")
-    size = max(28, min(40, int(h / rows * .55), int(w / cols * .28)))
+    if box is not None:
+        w, h = box[2:]
+        if min(w / cols, h / rows) < 28:
+            raise ValueError(f"图表 {spec['id']} 空框太小，无法放下可读表格。请放大图框或提供网页图形。")
+        size = max(28, min(40, int(h / rows * .55), int(w / cols * .28)))
+    else:
+        size = 28
     out = [f'<table data-yf-fallback="1" aria-label="{escape(str(title))}" '
            f'style="width:100%;height:100%;font-size:{size}px;line-height:1.15;'
            'color:inherit;table-layout:fixed;border-collapse:collapse;text-align:center">']
@@ -443,9 +447,10 @@ def prepare_charts_with_report(source, meta, *, previous_snapshot: dict | None =
             key = spec["id"]
             if not isinstance(key, str) or not re.fullmatch("[A-Za-z0-9_-]+", key) or key in charts:
                 raise ValueError(f"图表需要唯一 ID：{key}")
-            box = spec["box"]
-            if len(box) != 4 or not all(type(x) in (int, float) and math.isfinite(x) for x in box) or min(box[:2]) < 0 or min(box[2:]) <= 0:
-                raise ValueError(f"图表边界无效：{key}")
+            box = spec.get("box")
+            if box is not None:
+                if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(type(x) in (int, float) and math.isfinite(x) for x in box) or min(box[:2]) < 0 or min(box[2:]) <= 0:
+                    raise ValueError(f"图表边界无效：{key}")
             charts[key], pages[key] = chart_data(spec), page
 
     curr_snap = chart_snapshot(meta, prepared=charts)
@@ -557,7 +562,7 @@ def prepare_charts_with_report(source, meta, *, previous_snapshot: dict | None =
         if ("hidden" in attrs or style.get("display") == "none" or style.get("visibility") == "hidden"
                 or style.get("opacity") in ("0", "0.0")):
             raise ValueError(f"{label} 网页图框不可见。")
-        if spec.get("web_layout") != "independent":
+        if spec.get("web_layout") != "independent" and spec.get("box") is not None:
             for prop, expected in zip(("left", "top", "width", "height"), spec["box"]):
                 val = style.get(prop, "")
                 if re.fullmatch(r"-?\d+(?:\.\d+)?px|0", val) and abs(float(val.removesuffix("px")) - expected) > 2:

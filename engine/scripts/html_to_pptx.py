@@ -43,6 +43,9 @@ from pptx.dml.color import RGBColor
 from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.opc.package import Part
+from pptx.opc.packuri import PackURI
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import qn
 from pptx.util import Pt
@@ -303,6 +306,274 @@ def parse_css_color(color_str: str | None) -> tuple[RGBColor, float] | None:
             a = max(0.0, min(1.0, float(a_raw)))
         return RGBColor(r, g, b), a
     return None
+
+
+_CSS_GRAD_SIDE_ANGLES: dict[str, float] = {
+    "to top": 0.0,
+    "to top right": 45.0,
+    "to right top": 45.0,
+    "to right": 90.0,
+    "to bottom right": 135.0,
+    "to right bottom": 135.0,
+    "to bottom": 180.0,
+    "to bottom left": 225.0,
+    "to left bottom": 225.0,
+    "to left": 270.0,
+    "to top left": 315.0,
+    "to left top": 315.0,
+}
+
+_SVG_BLIP_EXT_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
+_ASVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _split_css_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def parse_css_linear_gradient(css_bg: str | None) -> dict[str, Any] | None:
+    """将单一 CSS linear-gradient(...) 解析为 OOXML 角度与色标数组；不支持复杂语法时返回 None 回退截图。"""
+    if not css_bg or not isinstance(css_bg, str):
+        return None
+    s = css_bg.strip()
+    m = re.fullmatch(r"linear-gradient\((.*)\)", s, re.I | re.S)
+    if not m:
+        return None
+    tokens = _split_css_top_level_commas(m.group(1))
+    if len(tokens) < 2:
+        return None
+
+    css_deg = 180.0
+    first = tokens[0].strip().lower()
+    norm_first = re.sub(r"\s+", " ", first)
+    stop_tokens = tokens
+    if norm_first in _CSS_GRAD_SIDE_ANGLES:
+        css_deg = _CSS_GRAD_SIDE_ANGLES[norm_first]
+        stop_tokens = tokens[1:]
+    else:
+        ang_m = re.fullmatch(r"(-?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)", first, re.I)
+        if ang_m:
+            val = float(ang_m.group(1))
+            unit = ang_m.group(2).lower()
+            if unit == "deg":
+                css_deg = val
+            elif unit == "rad":
+                css_deg = math.degrees(val)
+            elif unit == "grad":
+                css_deg = val * 0.9
+            elif unit == "turn":
+                css_deg = val * 360.0
+            stop_tokens = tokens[1:]
+
+    if len(stop_tokens) < 2:
+        return None
+
+    raw_stops: list[tuple[RGBColor | None, float, float | None]] = []
+    color_re = re.compile(
+        r"^(rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}|transparent)(?:\s+(-?(?:\d+(?:\.\d+)?|\.\d+)%))?(?:\s+(-?(?:\d+(?:\.\d+)?|\.\d+)%))?$",
+        re.I,
+    )
+    for tok in stop_tokens:
+        cm = color_re.fullmatch(tok.strip())
+        if not cm:
+            return None
+        c_str = cm.group(1).strip()
+        if c_str.lower() == "transparent":
+            rgb_col: RGBColor | None = None
+            alpha = 0.0
+        else:
+            parsed = parse_css_color(c_str)
+            if parsed is None:
+                return None
+            rgb_col, alpha = parsed
+        pos1 = max(0.0, min(1.0, float(cm.group(2)[:-1]) / 100.0)) if cm.group(2) else None
+        raw_stops.append((rgb_col, alpha, pos1))
+        if cm.group(3):
+            pos2 = max(0.0, min(1.0, float(cm.group(3)[:-1]) / 100.0))
+            raw_stops.append((rgb_col, alpha, pos2))
+
+    # 透明色标沿用最近不透明色标的 RGB，避免 PowerPoint 渐变出现发灰中段
+    resolved_rgb: list[RGBColor] = []
+    for i, (rgb_col, _a, _p) in enumerate(raw_stops):
+        if rgb_col is not None:
+            resolved_rgb.append(rgb_col)
+            continue
+        neighbor = None
+        for dist in range(1, len(raw_stops)):
+            if i + dist < len(raw_stops) and raw_stops[i + dist][0] is not None:
+                neighbor = raw_stops[i + dist][0]
+                break
+            if i - dist >= 0 and raw_stops[i - dist][0] is not None:
+                neighbor = raw_stops[i - dist][0]
+                break
+        resolved_rgb.append(neighbor if neighbor is not None else RGBColor(0, 0, 0))
+
+    # 补齐首尾与中间缺省位置（遵循 CSS 线性渐变均匀插值规范）
+    positions: list[float | None] = [p for _, _, p in raw_stops]
+    if positions[0] is None:
+        positions[0] = 0.0
+    if positions[-1] is None:
+        positions[-1] = 1.0
+    idx = 0
+    while idx < len(positions):
+        if positions[idx] is not None:
+            idx += 1
+            continue
+        start = idx - 1
+        end = idx
+        while end < len(positions) and positions[end] is None:
+            end += 1
+        p0 = float(positions[start] or 0.0)
+        p1 = float(positions[end] if positions[end] is not None else 1.0)
+        span = end - start
+        for k in range(1, span):
+            positions[start + k] = p0 + (p1 - p0) * (k / span)
+        idx = end
+
+    # CSS 0deg 自下向上、90deg 自左向右；OOXML a:lin/@ang 0° 自左向右顺时针（1° = 60,000）
+    ooxml_deg = (css_deg - 90.0) % 360.0
+    stops = [
+        {"rgb": resolved_rgb[i], "alpha": raw_stops[i][1], "pos": round(max(0.0, min(1.0, float(positions[i] or 0.0))), 5)}
+        for i in range(len(raw_stops))
+    ]
+    return {"css_deg": css_deg, "ooxml_deg": ooxml_deg, "ooxml_ang": round(ooxml_deg * 60_000), "stops": stops}
+
+
+def _apply_native_linear_gradient(shape: Any, grad_spec: dict[str, Any], eff_opacity: float = 1.0) -> None:
+    """将解析后的 CSS 线性渐变以标准 OOXML <a:gradFill> 写入矢量形状。"""
+    sp_pr = shape._element.spPr
+    insert_idx: int | None = None
+    for idx, child in enumerate(list(sp_pr)):
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag in ("noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"):
+            if insert_idx is None:
+                insert_idx = idx
+            sp_pr.remove(child)
+    grad_fill = etree.Element(qn("a:gradFill"))
+    grad_fill.set("rotWithShape", "1")
+    gs_lst = etree.SubElement(grad_fill, qn("a:gsLst"))
+    for st in grad_spec["stops"]:
+        gs = etree.SubElement(gs_lst, qn("a:gs"))
+        gs.set("pos", str(round(max(0.0, min(1.0, float(st["pos"]))) * 100_000)))
+        srgb = etree.SubElement(gs, qn("a:srgbClr"))
+        rgb: RGBColor = st["rgb"]
+        srgb.set("val", f"{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}")
+        alpha = max(0.0, min(1.0, float(st["alpha"]) * eff_opacity))
+        if alpha < 0.999:
+            a_el = etree.SubElement(srgb, qn("a:alpha"))
+            a_el.set("val", str(round(alpha * 100_000)))
+    lin = etree.SubElement(grad_fill, qn("a:lin"))
+    lin.set("ang", str(int(grad_spec["ooxml_ang"]) % 21_600_000))
+    lin.set("scaled", "1")
+
+    if insert_idx is not None:
+        sp_pr.insert(insert_idx, grad_fill)
+    else:
+        ln = sp_pr.find(qn("a:ln"))
+        if ln is not None:
+            sp_pr.insert(list(sp_pr).index(ln), grad_fill)
+        else:
+            sp_pr.append(grad_fill)
+
+
+def _emit_native_linear_gradient_item(slide: Any, item: dict[str, Any]) -> Any | None:
+    """将简单线性渐变容器直接输出为原生矢量形状（零位图），支持圆角、描边与透明度。"""
+    if not item.get("nativeLinearGradient"):
+        return None
+    grad_spec = parse_css_linear_gradient(item.get("backgroundImage"))
+    if grad_spec is None:
+        return None
+    r = item["rect"]
+    x, y, w, h = float(r["x"]), float(r["y"]), float(r["w"]), float(r["h"])
+    if w <= 0.2 or h <= 0.2:
+        return None
+    eff_op = float(item.get("opacity", 1.0))
+    radius_px = float(item.get("radiusPx", 0.0))
+    parsed_edges, uniform = _parse_item_borders(item)
+    border_rgba = None
+    border_width_px = 0.0
+    border_style = "solid"
+    if uniform:
+        w0, c0, a0, s0 = parsed_edges["top"]
+        border_rgba = (c0, a0)
+        border_width_px = w0
+        border_style = s0
+    shape = add_native_shape(
+        slide, x, y, w, h,
+        fill_rgba=None,
+        border_rgba=border_rgba,
+        border_width_px=border_width_px,
+        radius_px=radius_px,
+        border_style=border_style,
+    )
+    _apply_native_linear_gradient(shape, grad_spec, eff_opacity=eff_op)
+    if parsed_edges and not uniform:
+        for side, (bw, bc, ba, bs) in parsed_edges.items():
+            if side == "top":
+                _add_styled_line(slide, x, y, x + w, y, bc, ba, bw, bs)
+            elif side == "bottom":
+                _add_styled_line(slide, x, y + h, x + w, y + h, bc, ba, bw, bs)
+            elif side == "left":
+                _add_styled_line(slide, x, y, x, y + h, bc, ba, bw, bs)
+            elif side == "right":
+                _add_styled_line(slide, x + w, y, x + w, y + h, bc, ba, bw, bs)
+    return shape
+
+
+def attach_svg_blip(slide: Any, pic_shape: Any, svg_markup: str | bytes | None) -> str | None:
+    """为图片形状附加 Office 2019+/365/WPS 双轨原生 SVG 矢量扩展（保留原 PNG 作为旧版回退）。"""
+    if pic_shape is None or not svg_markup:
+        return None
+    svg_bytes = svg_markup.encode("utf-8") if isinstance(svg_markup, str) else bytes(svg_markup)
+    if not svg_bytes or len(svg_bytes) > 131_072 or b"<svg" not in svg_bytes.lower():
+        return None
+    blip = pic_shape._element.find(f"{qn('p:blipFill')}/{qn('a:blip')}")
+    if blip is None:
+        return None
+
+    digest = hashlib.sha1(svg_bytes).hexdigest()[:14]
+    pkg = slide.part.package
+    cache: dict[str, Part] | None = getattr(pkg, "_yf_svg_part_cache", None)
+    if cache is None:
+        cache = {}
+        setattr(pkg, "_yf_svg_part_cache", cache)
+    svg_part = cache.get(digest)
+    if svg_part is None:
+        partname = PackURI(f"/ppt/media/image_svg_{digest}.svg")
+        svg_part = Part(partname, "image/svg+xml", pkg, blob=svg_bytes)
+        cache[digest] = svg_part
+
+    r_id = slide.part.relate_to(svg_part, RT.IMAGE)
+    ext_lst = blip.find(qn("a:extLst"))
+    if ext_lst is None:
+        ext_lst = etree.SubElement(blip, qn("a:extLst"))
+    for old_ext in list(ext_lst.findall(qn("a:ext"))):
+        if old_ext.get("uri") == _SVG_BLIP_EXT_URI:
+            ext_lst.remove(old_ext)
+    ext = etree.SubElement(ext_lst, qn("a:ext"))
+    ext.set("uri", _SVG_BLIP_EXT_URI)
+    svg_blip = etree.SubElement(ext, f"{{{_ASVG_NS}}}svgBlip", nsmap={"asvg": _ASVG_NS})
+    svg_blip.set(f"{{{_R_NS}}}embed", r_id)
+    return r_id
 
 
 def _attach_alpha(element: Any, alpha: float) -> None:
@@ -3404,9 +3675,11 @@ def _build_slide_from_extracted(
         "box": 0,
         "table": 0,
         "gradient_box": 0,
+        "native_gradient": 0,
         "transformed": 0,
         "img": 0,
         "svg": 0,
+        "svg_vector": 0,
         "text": 0,
         "picture_bg": 1 if has_picture_bg else 0,
     }
@@ -3547,21 +3820,27 @@ def _build_slide_from_extracted(
                     counts["transformed"] += 1
                     fg_emitted += 1
         elif kind == "gradient_box":
-            r = item["rect"]
-            cid = str(item.get("captureId") or "")
-            out_png = resolver.resolve_capture(cid)
-            if out_png is None and page is not None and cid:
-                cand_png = tmp_dir / f"{cid}.png"
-                if _capture_element_png(page, s_idx, cid, cand_png, hide_children=bool(item.get("hasChildren"))):
-                    out_png = cand_png
-            if out_png is not None and out_png.is_file():
-                cx = max(0.0, float(r["x"]))
-                cy = max(0.0, float(r["y"]))
-                cw = min(float(canvas_w), float(r["x"]) + float(r["w"])) - cx
-                ch = min(float(canvas_h), float(r["y"]) + float(r["h"])) - cy
-                _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir)
+            native_grad_shape = _emit_native_linear_gradient_item(slide, item)
+            if native_grad_shape is not None:
                 counts["gradient_box"] += 1
+                counts["native_gradient"] += 1
                 fg_emitted += 1
+            else:
+                r = item["rect"]
+                cid = str(item.get("captureId") or "")
+                out_png = resolver.resolve_capture(cid)
+                if out_png is None and page is not None and cid:
+                    cand_png = tmp_dir / f"{cid}.png"
+                    if _capture_element_png(page, s_idx, cid, cand_png, hide_children=bool(item.get("hasChildren"))):
+                        out_png = cand_png
+                if out_png is not None and out_png.is_file():
+                    cx = max(0.0, float(r["x"]))
+                    cy = max(0.0, float(r["y"]))
+                    cw = min(float(canvas_w), float(r["x"]) + float(r["w"])) - cx
+                    ch = min(float(canvas_h), float(r["y"]) + float(r["h"])) - cy
+                    _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir)
+                    counts["gradient_box"] += 1
+                    fg_emitted += 1
         elif kind == "svg":
             r = item["rect"]
             cid = str(item.get("captureId") or "")
@@ -3571,7 +3850,7 @@ def _build_slide_from_extracted(
                 if _capture_element_png(page, s_idx, cid, cand_png, hide_children=False):
                     out_png = cand_png
             if out_png is not None and out_png.is_file():
-                _add_picture_fit(
+                svg_pic = _add_picture_fit(
                     slide,
                     out_png,
                     float(r["x"]),
@@ -3580,6 +3859,9 @@ def _build_slide_from_extracted(
                     float(r["h"]),
                     tmp_dir=tmp_dir,
                 )
+                if svg_pic is not None and item.get("svgMarkup"):
+                    if attach_svg_blip(slide, svg_pic, item.get("svgMarkup")):
+                        counts["svg_vector"] += 1
                 counts["svg"] += 1
                 fg_emitted += 1
         elif kind == "img":
@@ -3708,6 +3990,7 @@ def _build_slide_from_extracted(
         "transition": applied_transition,
         "morph_matched": sorted(matched_morph_ids),
         "animated_shapes": animated_count,
+        "slots": extracted.get("slots") or {},
     }
     return stats, curr_morph_ids
 

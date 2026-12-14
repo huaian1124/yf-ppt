@@ -21,7 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from morph_geometry import change, duration
 from native_charts import audit_charts
-from text_review import PERIOD, PUNCT, analyze_morph_pair_semantics, check_region, critical, headline_rank, similar
+from text_review import PERIOD, PUNCT, analyze_morph_pair_semantics, check_region, critical, detect_layout_overlaps, headline_rank, similar
 from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
 
 NS = {
@@ -498,6 +498,7 @@ def audit(
     fan_pages: list[int] = []
     slide_text_records: list[dict] = []
     text_layouts = []
+    layout_overlaps: list[dict] = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
@@ -515,6 +516,12 @@ def audit(
             three_card_pages.append(page)
         leaf_shapes = list(_iter_leaf_shapes_with_bounds(slide.shapes))
         native = list(editable_items(slide.shapes, leaves=leaf_shapes))
+        timed = slide._element.find("p:timing", NS) is not None
+        page_overlaps = detect_layout_overlaps(
+            leaf_shapes, deck.slide_width, deck.slide_height, page=page, timed=timed
+        )
+        if page_overlaps:
+            layout_overlaps.extend(page_overlaps)
         current = {}
         use_bg_overflow = False
         small_pics = 0
@@ -522,7 +529,6 @@ def audit(
         text_origins = []
         priority = (-1, 0, 0)
         pending, region_issues = set(), []
-        timed = slide._element.find("p:timing", NS) is not None
         title_ph = any(s._element.xpath("./p:nvSpPr/p:nvPr/p:ph[@type='title' or @type='ctrTitle']") for s in native)
         headline = ""
         headline_pt = 0
@@ -1030,6 +1036,20 @@ def audit(
         flag("low-contrast-native-text", f"纯底原生文本对比度不足（{', '.join(uniq_lc[:5])}），请调整字色或底色。")
     if cjk_latin_sticky_hits >= 6:
         flag("cjk-latin-spacing", f"{cjk_latin_sticky_hits} 处中英文紧贴，建议加半角空格。")
+    partial_hits = [o for o in layout_overlaps if o["kind"] == "text-partial-overlap"]
+    if partial_hits:
+        summary = "；".join(
+            f"P{o['page']} {o['shape_a']}∩{o['shape_b']}({o['overlap_ratio']:.0%})"
+            for o in partial_hits[:4]
+        )
+        flag("text-partial-overlap", f"检测到独立文本框部分重叠（{summary}），请调整版式间距或折行高度。")
+    turn_hits = [o for o in layout_overlaps if o["kind"] == "turn-occludes-text"]
+    if turn_hits:
+        summary = "；".join(
+            f"P{o['page']} {o['shape_a']}遮挡{o['shape_b']}({o['overlap_ratio']:.0%})"
+            for o in turn_hits[:4]
+        )
+        flag("turn-occludes-text", f"前景翻页层遮挡正文（{summary}），请改用 z='behind' 或调整 slot/box 留白。")
     # --- v2.5.0 动效治理：反百叶滥用 & 反单一折扇单调套娃 ---
     mid_blinds = [p for p in blinds_pages if total_visible >= 5 and 3 <= p <= total_visible - 1]
     if len(blinds_pages) > 2 or mid_blinds:
@@ -1104,6 +1124,7 @@ def audit(
         },
         "chart_integrity": chart_report,
         "background_risks": background_risks,
+        "layout_overlaps": layout_overlaps,
         "review_pages": [p["page"] for p in pages if p["review"]],
         "rotated_morph_pairs": rotated_morph_pairs,
         "rhythm_transitions": rhythm_pairs,

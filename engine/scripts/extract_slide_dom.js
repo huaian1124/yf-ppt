@@ -514,6 +514,96 @@
       };
     };
 
+    const slots = {};
+    const collectSlots = () => {
+      const candidates = slide.querySelectorAll('[data-yf-native-chart], [data-yf-native-diagram], [data-yf-slot], [id]');
+      for (const el of candidates) {
+        if (isControlOrIgnored(el)) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none') continue;
+        const r = toStageRect(el.getBoundingClientRect());
+        if (r.w <= 1 || r.h <= 1) continue;
+        const box = {
+          x: Math.round(r.x * 100) / 100,
+          y: Math.round(r.y * 100) / 100,
+          w: Math.round(r.w * 100) / 100,
+          h: Math.round(r.h * 100) / 100,
+        };
+        const chartId = (el.getAttribute('data-yf-native-chart') || '').trim();
+        if (chartId) slots[`chart:${chartId}`] = box;
+        const diagId = (el.getAttribute('data-yf-native-diagram') || '').trim();
+        if (diagId) slots[`diagram:${diagId}`] = box;
+        const slotName = (el.getAttribute('data-yf-slot') || '').trim();
+        if (slotName) slots[`slot:${slotName}`] = box;
+        const domId = (el.getAttribute('id') || '').trim();
+        if (domId && !domId.startsWith('h2p-') && !slots[`#${domId}`]) {
+          slots[`#${domId}`] = box;
+        }
+      }
+    };
+    collectSlots();
+
+    const serializeStandaloneSvg = (svgEl, rect, computedColor) => {
+      try {
+        if (svgEl.querySelector('foreignObject, script, filter')) return null;
+        const clone = svgEl.cloneNode(true);
+        if (!clone.getAttribute('xmlns')) {
+          clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        }
+        if (!clone.getAttribute('viewBox')) {
+          const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+          if (vb && vb.width > 0 && vb.height > 0) {
+            clone.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
+          } else if (rect.w > 0 && rect.h > 0) {
+            clone.setAttribute('viewBox', `0 0 ${Math.round(rect.w * 100) / 100} ${Math.round(rect.h * 100) / 100}`);
+          }
+        }
+        clone.setAttribute('width', String(Math.max(1, Math.round(rect.w * 100) / 100)));
+        clone.setAttribute('height', String(Math.max(1, Math.round(rect.h * 100) / 100)));
+        if (computedColor && isRepresentableColor(computedColor)) {
+          clone.style.color = computedColor;
+        }
+        let markup = new XMLSerializer().serializeToString(clone);
+        if (!markup || markup.length > 131072) return null;
+        if (/\b(?:href|xlink:href)\s*=\s*['"]\s*https?:/i.test(markup)) return null;
+        if (computedColor && isRepresentableColor(computedColor) && /\bcurrentColor\b/i.test(markup)) {
+          markup = markup.replace(/\bcurrentColor\b/gi, computedColor);
+        }
+        return markup;
+      } catch (_err) {
+        return null;
+      }
+    };
+
+    const isSimpleNativeLinearGradient = (bgImg, cs) => {
+      if (!bgImg || typeof bgImg !== 'string') return false;
+      const trimmed = bgImg.trim();
+      if (!/^linear-gradient\(/i.test(trimmed) || !trimmed.endsWith(')')) return false;
+      // Reject multi-layer backgrounds (comma at depth 0) or nested unsupported functions
+      let depth = 0;
+      for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+          depth--;
+          if (depth === 0 && i < trimmed.length - 1) return false;
+        } else if (ch === ',' && depth === 0) {
+          return false;
+        }
+      }
+      if (depth !== 0) return false;
+      if (/(?:radial-gradient|conic-gradient|repeating-|url\(|oklch\(|lab\(|lch\(|color-mix\(|calc\()/i.test(trimmed)) {
+        return false;
+      }
+      const bf = (cs.backdropFilter || cs.webkitBackdropFilter || '').trim();
+      if (bf && bf !== 'none') return false;
+      const sh = (cs.boxShadow || '').trim();
+      if (sh && sh !== 'none') return false;
+      const cp = (cs.clipPath || '').trim();
+      if (cp && cp !== 'none') return false;
+      return true;
+    };
+
     // Walk elements for shapes, images, svgs, gradients, pseudo-elements
     const walkElements = (root) => {
       const children = Array.from(root.children || []);
@@ -534,14 +624,17 @@
         if (tag === 'SVG') {
           if (isVisibleRect(r)) {
             const cid = tagForCapture(el);
-            pushItem({
+            const svgMarkup = serializeStandaloneSvg(el, r, cs.color);
+            const svgItem = {
               kind: 'svg',
               captureId: cid,
               rect: r,
               stackPath,
               domOrder: ++domOrder,
               motion,
-            }, stackInfo);
+            };
+            if (svgMarkup) svgItem.svgMarkup = svgMarkup;
+            pushItem(svgItem, stackInfo);
           }
           // Do not descend into SVG internals
           continue;
@@ -957,11 +1050,28 @@
               }, stackInfo);
             } else {
               const cid = tagForCapture(el);
+              const nativeLinGrad = isSimpleNativeLinearGradient(cs.backgroundImage, cs);
               pushItem({
                 kind: 'gradient_box',
                 captureId: cid,
                 rect: r,
                 hasChildren: el.childNodes.length > 0,
+                backgroundImage: cs.backgroundImage,
+                opacity: effOpacity,
+                radiusPx,
+                borders: {
+                  top: [bt, btc],
+                  right: [br, brc],
+                  bottom: [bb, bbc],
+                  left: [bl, blc],
+                },
+                borderStyles: {
+                  top: cs.borderTopStyle || 'solid',
+                  right: cs.borderRightStyle || 'solid',
+                  bottom: cs.borderBottomStyle || 'solid',
+                  left: cs.borderLeftStyle || 'solid',
+                },
+                nativeLinearGradient: nativeLinGrad,
                 stackPath,
                 domOrder: ++domOrder,
                 motion,
@@ -1613,13 +1723,15 @@
         captureRequests.push(capReq);
         fgCount++;
       } else if (item.kind === 'gradient_box') {
-        captureRequests.push({
-          captureId: item.captureId,
-          kind: 'gradient_box',
-          slideIdx,
-          rect: item.rect,
-          hideChildren: Boolean(item.hasChildren),
-        });
+        if (!item.nativeLinearGradient) {
+          captureRequests.push({
+            captureId: item.captureId,
+            kind: 'gradient_box',
+            slideIdx,
+            rect: item.rect,
+            hideChildren: Boolean(item.hasChildren),
+          });
+        }
         fgCount++;
       } else if (item.kind === 'svg') {
         captureRequests.push({
@@ -1682,6 +1794,7 @@
       items,
       captureRequests,
       droppedImages,
+      slots,
     };
   }
 

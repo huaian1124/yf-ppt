@@ -165,6 +165,96 @@ def check_region(index, leaves, width, height, bg, timed, issues, pending, *, pa
     return color
 
 
+def _has_visible_fill(shape) -> bool:
+    """判断形状是否具备非空填充（放行 a:noFill 镂空框线，避免 focus/ripple/diamond 误报遮字）。"""
+    sp_pr = shape._element.find("./p:spPr", {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"})
+    if sp_pr is None:
+        return False
+    a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    if sp_pr.find(f"{{{a_ns}}}noFill") is not None:
+        return False
+    return any(
+        sp_pr.find(f"{{{a_ns}}}{tag}") is not None
+        for tag in ("solidFill", "gradFill", "blipFill", "pattFill")
+    )
+
+
+def detect_layout_overlaps(leaves, width, height, *, page: int = 0, timed: bool = False) -> list[dict]:
+    """检测同页独立文本部分重叠与前景 page_turn(z='front') 实色/半透明遮字。"""
+    hits: list[dict] = []
+    min_touch_emu = 25400.0  # 4px @ 6350 EMU/px，过滤紧邻贴边误差
+    n = len(leaves)
+
+    def _on_canvas(x, y, w, h) -> bool:
+        return w > 0 and h > 0 and x + w > 0 and y + h > 0 and x < width and y < height
+
+    for i in range(n):
+        sh_a, ax, ay, aw, ah = leaves[i]
+        if not sh_a.has_text_frame or not _on_canvas(ax, ay, aw, ah):
+            continue
+        txt_a = " ".join(sh_a.text.split())
+        if not txt_a:
+            continue
+        name_a = sh_a.name or ""
+        area_a = aw * ah
+
+        # 1. 独立非动效文本框之间的部分重叠（过滤完全同框，已由 check_region 阻断）
+        if not timed and not name_a.startswith("!!") and not sh_a.rotation:
+            for j in range(i + 1, n):
+                sh_b, bx, by, bw, bh = leaves[j]
+                if not sh_b.has_text_frame or sh_b.rotation or not _on_canvas(bx, by, bw, bh):
+                    continue
+                name_b = sh_b.name or ""
+                if name_b.startswith("!!"):
+                    continue
+                txt_b = " ".join(sh_b.text.split())
+                if not txt_b or txt_b == txt_a:
+                    continue
+                if (ax, ay, aw, ah) == (bx, by, bw, bh):
+                    continue
+                iw = min(ax + aw, bx + bw) - max(ax, bx)
+                ih = min(ay + ah, by + bh) - max(ay, by)
+                if iw < min_touch_emu or ih < min_touch_emu:
+                    continue
+                ratio = (iw * ih) / max(1.0, min(area_a, bw * bh))
+                if ratio >= 0.20:
+                    hits.append({
+                        "page": page,
+                        "kind": "text-partial-overlap",
+                        "shape_a": name_a,
+                        "shape_b": name_b,
+                        "text_a": txt_a[:28],
+                        "text_b": txt_b[:28],
+                        "overlap_ratio": round(ratio, 3),
+                    })
+
+        # 2. 前景 page_turn（!!turn-* 且 Z 轴位于正文之上、非镂空框线）遮挡正文
+        if not name_a.startswith("!!turn-"):
+            for j in range(i + 1, n):
+                sh_turn, tx, ty, tw, th = leaves[j]
+                t_name = sh_turn.name or ""
+                if not t_name.startswith("!!turn-") or not _on_canvas(tx, ty, tw, th):
+                    continue
+                if not _has_visible_fill(sh_turn):
+                    continue
+                iw = min(ax + aw, tx + tw) - max(ax, tx)
+                ih = min(ay + ah, ty + th) - max(ay, ty)
+                if iw < min_touch_emu or ih < min_touch_emu:
+                    continue
+                cover = (iw * ih) / max(1.0, area_a)
+                if cover >= 0.15:
+                    hits.append({
+                        "page": page,
+                        "kind": "turn-occludes-text",
+                        "shape_a": t_name,
+                        "shape_b": name_a,
+                        "text_b": txt_a[:28],
+                        "overlap_ratio": round(cover, 3),
+                    })
+                    break
+    return hits
+
+
 def _units(readings):
     return list(dict.fromkeys(u for _, u in readings if u))
 

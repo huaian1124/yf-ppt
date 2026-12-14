@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import hashlib
 import json
 import mimetypes
@@ -410,6 +411,72 @@ def pptx_chart(slide, spec: dict, px: float, py: float, *, palette: dict | None 
         )
 
 
+def _lookup_slot_box(
+    slot_map: dict,
+    raw_slot: str | None,
+    default_key: str | None,
+    canvas: tuple[float, float],
+    *,
+    min_w: float,
+    min_h: float,
+    label: str,
+) -> list[float]:
+    cw, ch = float(canvas[0]), float(canvas[1])
+    candidates: list[str] = []
+    if raw_slot:
+        s = str(raw_slot).strip()
+        if s:
+            candidates.extend((s, f"slot:{s}", f"#{s.lstrip('#')}"))
+    if default_key:
+        candidates.append(default_key)
+    hit = None
+    for key in candidates:
+        val = slot_map.get(key)
+        if isinstance(val, dict) and all(k in val for k in ("x", "y", "w", "h")):
+            hit = val
+            break
+    if hit is None:
+        raise ValueError(f"{label} 省略了 box，且在页面 DOM 中未找到匹配槽位（尝试：{', '.join(candidates)}）。")
+    x = max(0.0, float(hit["x"]))
+    y = max(0.0, float(hit["y"]))
+    w = min(cw - x, float(hit["w"]))
+    h = min(ch - y, float(hit["h"]))
+    if w < min_w or h < min_h:
+        raise ValueError(f"{label} 解析到的槽位尺寸过小（{w:.1f}×{h:.1f}px，需至少 {min_w:.0f}×{min_h:.0f}px）。")
+    return [round(x, 2), round(y, 2), round(w, 2), round(h, 2)]
+
+
+def resolve_slot_boxes(meta: dict, compiled_slides: list[dict], canvas: tuple[float, float]) -> dict:
+    """用 Chromium 实测的 DOM Slot 坐标回填缺省 box（不修改原始 meta）。"""
+    resolved = copy.deepcopy(meta)
+    slides = resolved.get("slides") or []
+    for idx, entry in enumerate(slides):
+        slot_map = (compiled_slides[idx].get("slots") or {}) if idx < len(compiled_slides) else {}
+        page_no = idx + 1
+        for chart in entry.get("charts") or []:
+            if chart.get("box") is None:
+                cid = str(chart.get("id") or "")
+                chart["box"] = _lookup_slot_box(
+                    slot_map, chart.get("slot"), f"chart:{cid}" if cid else None,
+                    canvas, min_w=120.0, min_h=90.0, label=f"第 {page_no} 页图表 {cid}",
+                )
+        for diag in entry.get("diagrams") or []:
+            if diag.get("box") is None:
+                did = str(diag.get("id") or "")
+                diag["box"] = _lookup_slot_box(
+                    slot_map, diag.get("slot"), f"diagram:{did}" if did else None,
+                    canvas, min_w=160.0, min_h=120.0, label=f"第 {page_no} 页图解 {did}",
+                )
+        for layer in entry.get("motion_layers") or []:
+            if isinstance(layer, dict) and layer.get("slot") and layer.get("box") is None:
+                kind = str(layer.get("type") or "layer")
+                layer["box"] = _lookup_slot_box(
+                    slot_map, layer.get("slot"), None,
+                    canvas, min_w=80.0, min_h=80.0, label=f"第 {page_no} 页动效层 {kind}",
+                )
+    return resolved
+
+
 def add_editable_details(
     path: Path, meta: dict, deck_dir: Path | None = None, *, bindings=(), review_refs=()
 ) -> None:
@@ -432,13 +499,21 @@ def add_editable_details(
 
     deck_palette = load_deck_palette(deck_dir or path.parent.parent)
     from text_review import set_title
+    has_diagrams = any(entry.get("diagrams") for entry in slides)
+    if has_diagrams:
+        from native_diagrams import add_native_diagram
     for slide, entry in zip(pptx.slides, slides):
         set_title(slide, entry.get("title"))
         for chart in entry.get("charts", []):
             x, y, w, h = chart["box"]
-            if x + w > width or y + h > height:
+            if x + w > width + 1.0 or y + h > height + 1.0:
                 raise ValueError(f"图表超出画布：{chart['id']}")
             pptx_chart(slide, chart, px, py, palette=deck_palette)
+        for diag in entry.get("diagrams", []):
+            x, y, w, h = diag["box"]
+            if x + w > width + 1.0 or y + h > height + 1.0:
+                raise ValueError(f"图解超出画布：{diag['id']}")
+            add_native_diagram(slide, diag, px, py, palette=deck_palette)
         notes = entry.get("notes", "")
         if entry.get("sources"):
             notes = "\n\n".join(filter(None, (notes, "资料来源\n" + "\n".join(entry["sources"]))))
@@ -507,7 +582,7 @@ def pptx_input_digest(bundled: bytes, meta: dict, deck_dir: Path | None = None) 
     digest = hashlib.sha256(bundled)
     # 纳入实际参与尾页智能路由、动效染色与动效图层图片内容的全部输入，避免改标题或同名换图后预览仍提供旧稿
     annotations = [
-        {k: row.get(k) for k in ("title", "notes", "sources", "charts", "motion_layers", "shadow_tint")}
+        {k: row.get(k) for k in ("title", "notes", "sources", "charts", "diagrams", "motion_layers", "shadow_tint")}
         for row in meta["slides"]
     ]
     asset_fps = _motion_layer_asset_fingerprints(meta, deck_dir)
@@ -888,6 +963,11 @@ def main(argv: list[str] | None = None) -> None:
         source, bindings, chart_delivery_report = prepare_charts_with_report(
             source, meta, previous_snapshot=prev_chart_snapshot
         )
+        if any(row.get("diagrams") for row in meta.get("slides") or []) or "data-yf-native-diagram" in source.lower():
+            from motion_kit.palette import load_deck_palette
+            from native_diagrams import prepare_diagrams
+
+            source, _ = prepare_diagrams(source, meta, palette=load_deck_palette(deck))
         bundled = offline_html(deck, entry, source).encode("utf-8")
         canvas = CANVAS_MARKER.search(source)
         if canvas:
@@ -930,14 +1010,18 @@ def main(argv: list[str] | None = None) -> None:
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
-                # 临时隐藏网页绘制的图表，为可编辑原生图表留出同一位置。
+                diagrams = [diag["id"] for row in meta["slides"] for diag in row.get("diagrams", [])]
+                # 临时隐藏网页绘制的图表与结构图解，保留其 DOM 布局盒尺寸供原生对象精确落位。
                 native_source = entry
                 try:
-                    if charts or bindings:
+                    if charts or diagrams or bindings:
                         with NamedTemporaryFile(mode="w", suffix=".html", prefix=".yf-native-", dir=entry.parent,
                                                 encoding="utf-8", delete=False) as editable:
                             native_source = Path(editable.name)
-                            hide = "<style>[data-yf-native-chart],[data-yf-native-chart] *{visibility:hidden!important}</style>"
+                            hide = (
+                                "<style>[data-yf-native-chart],[data-yf-native-chart] *,"
+                                "[data-yf-native-diagram],[data-yf-native-diagram] *{visibility:hidden!important}</style>"
+                            )
                             head = re.search(r"</head\s*>", source, re.I)
                             index = head.start() if head else 0
                             editable.write(source[:index] + hide + source[index:])
@@ -954,8 +1038,14 @@ def main(argv: list[str] | None = None) -> None:
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
+                    res_canvas = result.get("canvas") or {}
+                    slot_canvas = (
+                        float(res_canvas.get("width") or (meta.get("canvas") or (1920, 1080))[0]),
+                        float(res_canvas.get("height") or (meta.get("canvas") or (1920, 1080))[1]),
+                    )
+                    resolved_meta = resolve_slot_boxes(meta, result.get("compiled_slides") or [], slot_canvas)
                     add_editable_details(
-                        output, meta, deck, bindings=bindings,
+                        output, resolved_meta, deck, bindings=bindings,
                         review_refs=chart_delivery_report.get("review_refs") or (),
                     )
                     if args.action == "first-draft":
