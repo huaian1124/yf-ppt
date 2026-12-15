@@ -11,7 +11,14 @@ import math
 import re
 from typing import Any
 
-DIAGRAM_KINDS = ("flow", "layers", "matrix", "timeline")
+from _diagram_layouts_v3 import (
+    EXTRA_DIAGRAM_KINDS,
+    add_extra_native_diagram,
+    check_diagram_overflow,
+    render_extra_diagram_svg,
+)
+
+DIAGRAM_KINDS = ("flow", "layers", "matrix", "timeline") + EXTRA_DIAGRAM_KINDS
 
 _DEFAULT_LIGHT_TOKENS = {
     "surface": "FFFFFF",
@@ -92,6 +99,22 @@ def validate_diagram_spec(spec: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"分层架构图解 {diag_id} 需包含 2–5 层（当前 {len(items)} 层）。")
     if kind in ("flow", "timeline") and not (2 <= len(items) <= 6):
         raise ValueError(f"图解 {diag_id} 需包含 2–6 个节点（当前 {len(items)} 个）。")
+    if kind == "architecture" and not (2 <= len(items) <= 5):
+        raise ValueError(f"架构总图 {diag_id} 需包含 2–5 层（当前 {len(items)} 层）。")
+    if kind == "funnel" and not (2 <= len(items) <= 6):
+        raise ValueError(f"漏斗图解 {diag_id} 需包含 2–6 级（当前 {len(items)} 级）。")
+    if kind == "cycle" and not (3 <= len(items) <= 6):
+        raise ValueError(f"飞轮闭环图解 {diag_id} 需包含 3–6 个环节（当前 {len(items)} 个）。")
+    if kind == "tree":
+        min_tree = 2 if isinstance(spec.get("root"), dict) else 3
+        if not (min_tree <= len(items) <= 6):
+            raise ValueError(f"树状图解 {diag_id} 需包含 {min_tree}–6 个节点（当前 {len(items)} 个）。")
+    if kind == "hub_spoke":
+        min_hs = 3 if isinstance(spec.get("center"), dict) else 4
+        if not (min_hs <= len(items) <= 7):
+            raise ValueError(f"核心辐射图解 {diag_id} 需包含 {min_hs}–7 个节点（当前 {len(items)} 个）。")
+    if kind == "swimlane" and not (2 <= len(items) <= 4):
+        raise ValueError(f"泳道图解 {diag_id} 需包含 2–4 条角色泳道（当前 {len(items)} 条）。")
     box = spec.get("box")
     if box is not None:
         if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(
@@ -317,6 +340,8 @@ def render_diagram_svg(spec: dict[str, Any], *, palette: dict[str, Any] | None =
             max_u = max(6.0, (cw - 28.0) / 17.5)
             for li, ln in enumerate(_wrap_chars(str(it.get("body") or ""), max_u)):
                 parts.append(_svg_text(qx + 14, card_top + 66 + li * 24, ln, size=17, fill=tok["muted"]))
+    elif kind in EXTRA_DIAGRAM_KINDS:
+        parts.extend(render_extra_diagram_svg(kind, spec, tok, 24.0, top_y, w - 48.0, area_h, hl))
 
     label = escape(title or f"{kind} diagram")
     return (
@@ -337,11 +362,18 @@ class _DiagramSlots(HTMLParser):
             self.lines.append(self.lines[-1] + len(line))
         self.count = 0
         self.stack: list[list[Any]] = []
-        self.slots: list[tuple[int, dict[str, str | None], int, int]] = []
+        self.slots: list[tuple[int, dict[str, str | None], int, int, bool, str]] = []
 
     def _source_pos(self) -> int:
         line, col = self.getpos()
         return self.lines[line - 1] + col
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        info = dict(attrs)
+        if "data-yf-native-diagram" in info:
+            pos = self._source_pos()
+            raw = self.get_starttag_text() or ""
+            self.slots.append((self.count, info, pos, pos + len(raw), True, tag))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         info = dict(attrs)
@@ -353,7 +385,7 @@ class _DiagramSlots(HTMLParser):
         tracked = "data-yf-native-diagram" in info
         if tag in self.VOID:
             return
-        self.stack.append([tag, is_slide, (self.count, info, start) if tracked else None])
+        self.stack.append([tag, is_slide, (self.count, info, start, tag) if tracked else None])
 
     def handle_endtag(self, tag: str) -> None:
         for idx in range(len(self.stack) - 1, -1, -1):
@@ -361,12 +393,12 @@ class _DiagramSlots(HTMLParser):
                 item = self.stack[idx][2]
                 del self.stack[idx:]
                 if item:
-                    self.slots.append((*item, self._source_pos()))
+                    self.slots.append((item[0], item[1], item[2], self._source_pos(), False, item[3]))
                 return
 
 
 def prepare_diagrams(source: str, meta: dict[str, Any], *, palette: dict[str, Any] | None = None) -> tuple[str, set[str]]:
-    """为离线网页中空的 [data-yf-native-diagram] 容器注入矢量 SVG 预览，并校验页码归属。"""
+    """为离线网页中空的 [data-yf-native-diagram] 容器注入矢量 SVG 预览，安全展开自闭合槽位并校验页码归属。"""
     diagrams: dict[str, dict[str, Any]] = {}
     pages: dict[str, int] = {}
     for page, slide in enumerate(meta.get("slides") or [], 1):
@@ -385,15 +417,20 @@ def prepare_diagrams(source: str, meta: dict[str, Any], *, palette: dict[str, An
     parser.close()
     found: set[str] = set()
     changes: list[tuple[int, int, str]] = []
-    for page, attrs, left, right in sorted(parser.slots, key=lambda s: s[2]):
+    for page, attrs, left, right, is_self_closing, tag in sorted(parser.slots, key=lambda s: s[2]):
         page = page or (1 if not parser.count and len(meta.get("slides") or []) == 1 else 0)
         did = str(attrs.get("data-yf-native-diagram") or "").strip()
         if did in found or pages.get(did) != page:
             raise ValueError(f"第 {page} 页图解 {did} 重复、错页或未在清单登记。")
         found.add(did)
-        body = source[left:right]
-        if not re.sub(r"<!--.*?-->", "", body, flags=re.S).strip():
-            changes.append((left, right, render_diagram_svg(diagrams[did], palette=palette)))
+        svg = render_diagram_svg(diagrams[did], palette=palette)
+        if is_self_closing:
+            open_tag = re.sub(r"\s*/\s*>$", ">", source[left:right])
+            changes.append((left, right, f"{open_tag}{svg}</{tag}>"))
+        else:
+            body = source[left:right]
+            if not re.sub(r"<!--.*?-->", "", body, flags=re.S).strip():
+                changes.append((left, right, svg))
     if not changes:
         return source, found
     chunks: list[str] = []
@@ -788,5 +825,18 @@ def add_native_diagram(
                 font_name=font_name, margin_pt=8.0,
             )
             created.append(card)
+    elif kind in EXTRA_DIAGRAM_KINDS:
+        created.extend(
+            add_extra_native_diagram(
+                kind, slide, spec, tok, x, top_y, w, area_h, px, py, hl, font_name, prefix,
+                helpers={
+                    "add_card": _add_card,
+                    "add_arrow": _add_arrow_connector,
+                    "write_lines": _write_card_lines,
+                    "apply_font": _apply_font,
+                    "clear_shadow": _clear_shadow,
+                },
+            )
+        )
 
     return created

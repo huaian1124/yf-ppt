@@ -2250,11 +2250,35 @@ def audit_html_glass_discipline(html_path: Path) -> list[str]:
 
 
 def render_pptx_to_pngs(
-    pptx_path: Path, out_dir: Path, *, include_hidden: bool = False, use_mupdf: bool = False,
+    pptx_path: Path,
+    out_dir: Path,
+    *,
+    include_hidden: bool = False,
+    use_mupdf: bool = False,
+    render_backend: str = "libreoffice",
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("pptx-s*.png"):
         old.unlink()
+
+    req_backend = str(render_backend or "libreoffice").strip().lower()
+    if req_backend in ("auto", "powerpoint", "wps") and sys.platform == "win32":
+        scripts_dir = Path(__file__).resolve().parents[2] / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        try:
+            from com_renderer import render_pptx_via_com
+
+            com_res = render_pptx_via_com(
+                pptx_path, out_dir, backend=req_backend, include_hidden=include_hidden
+            )
+            if com_res.get("ok"):
+                return com_res
+            if req_backend != "auto":
+                return com_res
+        except (ImportError, OSError, ValueError) as exc:
+            if req_backend != "auto":
+                return {"renderer": f"{req_backend}-com", "ok": False, "error": str(exc), "images": []}
 
     pdftoppm = shutil.which("pdftoppm")
     soffice = find_soffice()
@@ -3653,6 +3677,13 @@ def main() -> int:
     parser.add_argument("--skip-pptx", action="store_true", help="Skip PPTX audit & LibreOffice/Keynote rendering for fast HTML verification (~3s)")
     parser.add_argument("--slides", type=str, default=None, help="Optional comma-separated 1-based slide numbers for fast incremental HTML verification (e.g. --slides 4 or --slides 2,4)")
     parser.add_argument("--no-render", action="store_true", help="Skip PPTX-to-PNG visual rendering (audit only)")
+    parser.add_argument(
+        "--render-backend",
+        dest="render_backend",
+        choices=("auto", "powerpoint", "wps", "libreoffice"),
+        default="libreoffice",
+        help="PPTX 导图渲染后端（auto 在 Windows 优先本机 PowerPoint/WPS COM，无则回退 LibreOffice）",
+    )
     parser.add_argument("--json", action="store_true", help="Print full JSON report to stdout")
     parser.add_argument("--summary", action="store_true", help="输出精简 JSON，明细仍写入 audit-report.json")
     parser.add_argument("--crops", action="store_true", help="有边界框的阻断项附局部截图")
@@ -3844,7 +3875,7 @@ def main() -> int:
         if not audit.get("ok"):
             all_ok = False
         if args.pptx.is_file() and not args.no_render:
-            render_res = render_pptx_to_pngs(args.pptx, shots_dir)
+            render_res = render_pptx_to_pngs(args.pptx, shots_dir, render_backend=args.render_backend)
             report["pptx_render"] = render_res
             if render_res.get("ok") and len(render_res.get("images", [])) == slide_count:
                 pptx_paths = [Path(p) for p in render_res["images"]]

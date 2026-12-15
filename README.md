@@ -1,4 +1,12 @@
-# yf-PPT v2.20.0
+# yf-PPT v3.0.0
+
+## v3.0.0 出版级视觉、官方母版直注与真机闭环
+
+- **官方 `.pptx` 模板直注与真 OOXML 主题**：`build.py first-draft --template <official.pptx>` 原生继承学校/企业母版 LOGO、页眉、页脚与色板；新建稿自动写入 `ppt/theme/theme1.xml`（含 `<a:ea>`/`<a:latin>` 字体方案与色板）；内置 **14 套**非 Tailwind 策展色板与单色/参考图 OKLCH 设计系统（`extract_palette.py --seed-hex`）。
+- **光学微排版与整稿节奏体检**：新增 W3C `clreq` 中文避头尾与防孤字审计（`scripts/typography.py`）、展示级大字光学负字距（`≥32pt`/`≥48pt`），以及整稿版式熵与节奏体检（`scripts/deck_rhythm.py`），全部以非阻断审阅建议输出。
+- **高阶出版图表、10 类原生图解、OMML 公式与语法高亮代码**：新增 4 种高阶图表（`slope`/`dumbbell`/`waterfall`/`small_multiples` + 终值防撞算法）；原生可编辑图解由 4 类扩至 **10 类**（新增 `architecture`/`funnel`/`cycle`/`tree`/`hub_spoke`/`swimlane`）；新增纯标准库 LaTeX→原生 OOXML `<m:oMath>` 数学公式、多语言语法高亮代码块、`<a href>` 原生超链接，以及 Quiet-Zone 主体安全区、6 种原生矢量裁切蒙版（`data-yf-crop`）与多段平滑渐晕。
+- **双屏演讲台、步进揭露与真机验真闭环**：支持 `data-yf-step` 双端同步点击步进（PPTX 原生 `<p:timing>` `clickEffect` + 网页交互）；`deck.html` 内置双屏同步演讲台（`S` 键，`BroadcastChannel` 隔离防回环）与审阅浮层（`G` 灰度/`R` 网格/`M` 动效）；新增结构化讲稿与离线打印讲义（`scripts/handout.py`）、Windows 本机 PowerPoint/WPS COM 无头导图通道（`verify_deck.py --render-backend auto`）、`--only-slides` 带全局/单页指纹的增量重建，以及坏页局部特写拼图（`scripts/defect_crops.py`）。见[v3 进阶指南](references/v3-pro-guide.md)。
+- **极致首稿低 Token 预算**：常规首稿必读入口（`SKILL.md + references/first-draft.md`）进一步压低至 **5.77 KB**（`< 5.8 KB`），全量强门禁测试 `< 15s`（零跳过），纯网页路径保持零第三方依赖兼容 `python -S`。
 
 ## v2.20.0 单一坐标源、矢量直出与原生图解
 
@@ -51,7 +59,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-2.20.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-3.0.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

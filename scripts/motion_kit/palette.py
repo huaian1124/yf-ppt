@@ -17,7 +17,7 @@ TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "EA580C", "FB923C", "F97316", "C2410C",
 }) | AI_PURPLE_BLUE_HEXES
 
-# 10 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅与瑞士/金融时报/博物夜绿等出版展陈流派）
+# 14 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅与瑞士/金融时报/学术/蓝图/博物/高定等流派）
 CURATED_PALETTES: dict[str, dict[str, str]] = {
     "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
     "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
@@ -29,6 +29,10 @@ CURATED_PALETTES: dict[str, dict[str, str]] = {
     "swiss-stone": {"polarity": "light", "bg": "#F2F0EB", "ink": "#141413", "accent": "#C93B2B"},
     "ft-salmon": {"polarity": "light", "bg": "#FFF1E5", "ink": "#1F1B18", "accent": "#0D6670"},
     "midnight-sage": {"polarity": "dark", "bg": "#0F1815", "ink": "#F1EFEA", "accent": "#C9A46A"},
+    "academic-slate": {"polarity": "light", "bg": "#F1F3F5", "ink": "#16202A", "accent": "#1D4E89"},
+    "blueprint-studio": {"polarity": "dark", "bg": "#0E1C26", "ink": "#ECEFEA", "accent": "#D48C46"},
+    "museum-umber": {"polarity": "dark", "bg": "#1A1512", "ink": "#F2ECE1", "accent": "#C99A4E"},
+    "atelier-silver": {"polarity": "light", "bg": "#ECECE8", "ink": "#191918", "accent": "#A63229"},
 }
 
 
@@ -361,8 +365,181 @@ def palette_to_css_vars(palette: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _nudge_non_tailwind(
+    hex_str: str,
+    *,
+    ref_bg: str | None = None,
+    min_ratio: float = 0.0,
+) -> str:
+    """避开 Tailwind 禁用原值与 AI 紫蓝默认色；若提供 ref_bg 与 min_ratio 则确保微调后不跌破 WCAG 对比度。"""
+    r, g, b = _parse_hex(hex_str)
+    clean = f"{r:02X}{g:02X}{b:02X}"
+    cur = f"#{clean}"
+    if clean not in TAILWIND_BANNED_HEXES:
+        return cur
+    L, C, h = hex_to_oklch(clean)
+    # 浅底优先压暗以增对比度，深底优先提亮以增对比度
+    prefer_dark = (wcag_luminance(ref_bg) > 0.35) if ref_bg else False
+    deltas = (
+        ((-0.015, -5.0), (-0.025, -9.0), (-0.040, 6.0), (0.015, 5.0), (0.025, 9.0))
+        if prefer_dark
+        else ((0.015, 5.0), (0.025, 9.0), (0.040, -6.0), (-0.015, -5.0), (-0.025, -9.0))
+    )
+    fallback_clean: str | None = None
+    for dL, dh in deltas:
+        cand = oklch_to_hex(max(0.05, min(0.96, L + dL)), C, (h + dh) % 360.0)
+        if cand.lstrip("#").upper() in TAILWIND_BANNED_HEXES:
+            continue
+        if fallback_clean is None:
+            fallback_clean = cand
+        if not ref_bg or min_ratio <= 0.0 or wcag_contrast(cand, ref_bg) >= min_ratio:
+            return cand
+    if ref_bg and min_ratio > 0.0:
+        return ensure_contrast_hex(fallback_clean or cur, ref_bg, min_ratio, avoid_tailwind=True)
+    return fallback_clean or oklch_to_hex(max(0.08, min(0.94, L + 0.032)), max(0.01, C * 0.90), (h + 13.0) % 360.0)
+
+
+def _hue_distance(h1: float, h2: float) -> float:
+    diff = abs(h1 - h2) % 360.0
+    return min(diff, 360.0 - diff)
+
+
+def synthesize_oklch_theme(
+    seed_hex: str,
+    *,
+    polarity: str = "auto",
+    bg_hex: str | None = None,
+    colorblind_safe: bool = True,
+) -> dict[str, Any]:
+    """从单枚品牌/校徽/参考色一键合成零 Tailwind、色盲友好且双向 WCAG 达标的完整 OKLCH 设计系统。"""
+    sr, sg, sb = _parse_hex(seed_hex, "B84A27")
+    seed_norm = f"#{sr:02X}{sg:02X}{sb:02X}"
+    sL, sC, sh = hex_to_oklch(seed_norm)
+    if sC < 0.025:
+        seed_tuned = "#C67B30" if str(polarity).lower() == "dark" else "#B84A27"
+    else:
+        clamped_c = max(0.08, min(0.21, sC))
+        clamped_l = max(0.42, min(0.68, sL))
+        seed_tuned = oklch_to_hex(clamped_l, clamped_c, sh)
+    seed_clean = _nudge_non_tailwind(seed_tuned)
+
+    pol_raw = str(polarity or "auto").strip().lower()
+    if pol_raw not in ("light", "dark"):
+        if bg_hex:
+            pol_resolved = "dark" if wcag_luminance(bg_hex) < 0.25 else "light"
+        else:
+            pol_resolved = "light"
+    else:
+        pol_resolved = pol_raw
+
+    bg_clean: str | None = None
+    if bg_hex:
+        bg_clean = _nudge_non_tailwind(bg_hex)
+    else:
+        _, _, ch = hex_to_oklch(seed_clean)
+        bg_clean = _nudge_non_tailwind(
+            oklch_to_hex(0.155, 0.012, ch) if pol_resolved == "dark" else oklch_to_hex(0.962, 0.008, ch)
+        )
+
+    pal = build_aesthetic_palette(accent_hex=seed_clean, polarity=pol_resolved, bg_hex=bg_clean)
+    for key in ("surface_1", "surface_2", "surface_3"):
+        if key in pal["surfaces"]:
+            pal["surfaces"][key] = _nudge_non_tailwind(pal["surfaces"][key])
+    ref_bg = pal["surfaces"]["surface_2"] if pol_resolved == "dark" else pal["surfaces"]["surface_1"]
+
+    # 对语义色与线条执行保对比度的 Tailwind 洁净校验
+    min_ratios = {
+        "text_primary": 7.0,
+        "text_secondary": 5.0,
+        "text_muted": 4.5,
+        "accent_text": 4.5,
+        "accent_fg": 4.5,
+        "status_ok": 4.5,
+        "status_warn": 4.5,
+        "status_err": 4.5,
+    }
+    for key, mr in min_ratios.items():
+        if key in pal["semantic"]:
+            pal["semantic"][key] = ensure_contrast_hex(
+                _nudge_non_tailwind(pal["semantic"][key], ref_bg=ref_bg, min_ratio=mr),
+                ref_bg,
+                mr,
+                avoid_tailwind=True,
+            )
+    pal["semantic"]["accent_fill"] = ensure_contrast_hex(
+        _nudge_non_tailwind(pal["semantic"]["accent_fill"], ref_bg="#FFFFFF", min_ratio=4.5),
+        "#FFFFFF",
+        4.5,
+        avoid_tailwind=True,
+    )
+    for key in ("border_subtle", "border_strong", "gridline"):
+        if key in pal["semantic"]:
+            pal["semantic"][key] = _nudge_non_tailwind(pal["semantic"][key])
+    pal["shadow_tint"] = _nudge_non_tailwind(pal["shadow_tint"])
+    pal["chart_gridline"] = pal["semantic"]["gridline"]
+    pal["chart_ink"] = pal["semantic"]["text_primary"]
+    pal["muted_series"] = ensure_contrast_hex(
+        _nudge_non_tailwind(pal["muted_series"], ref_bg=ref_bg, min_ratio=3.0),
+        ref_bg,
+        3.0,
+        avoid_tailwind=True,
+    )
+
+    if colorblind_safe:
+        # 基于 Okabe-Ito 感知友好色相锚点，自动跳过与主强调色相距 <30° 的冲突锚点，防同色系撞色
+        is_dark = pol_resolved == "dark"
+        _, _, accent_h = hex_to_oklch(pal["semantic"]["accent_text"])
+        candidate_anchors = [
+            (248.0, 0.72 if is_dark else 0.44, 0.13),
+            (58.0, 0.78 if is_dark else 0.56, 0.14),
+            (172.0, 0.76 if is_dark else 0.48, 0.12),
+            (332.0, 0.68 if is_dark else 0.46, 0.13),
+            ((accent_h + 155.0) % 360.0, 0.74 if is_dark else 0.45, 0.13),
+            ((accent_h + 230.0) % 360.0, 0.66 if is_dark else 0.50, 0.12),
+        ]
+        chosen_hues: list[float] = [accent_h]
+        cb_series: list[str] = [
+            pal["semantic"]["accent_text"],
+            pal["muted_series"],
+        ]
+        for hue_deg, lum, chroma in candidate_anchors:
+            if len(cb_series) >= 6:
+                break
+            if any(_hue_distance(hue_deg, used) < 30.0 for used in chosen_hues):
+                continue
+            cand = ensure_contrast_hex(oklch_to_hex(lum, chroma, hue_deg), ref_bg, 3.0, avoid_tailwind=True)
+            cand = _nudge_non_tailwind(cand, ref_bg=ref_bg, min_ratio=3.0)
+            if cand not in cb_series:
+                cb_series.append(cand)
+                chosen_hues.append(hue_deg)
+        pal["chart_series"] = cb_series
+
+    # 全部微调完成后重算真实 contrast_report，保证报告与色值 100% 一致
+    pal["contrast_report"] = {
+        "text_primary": round(wcag_contrast(pal["semantic"]["text_primary"], ref_bg), 2),
+        "text_secondary": round(wcag_contrast(pal["semantic"]["text_secondary"], ref_bg), 2),
+        "text_muted": round(wcag_contrast(pal["semantic"]["text_muted"], ref_bg), 2),
+        "accent_text": round(wcag_contrast(pal["semantic"]["accent_text"], ref_bg), 2),
+        "white_on_accent_fill": round(wcag_contrast("#FFFFFF", pal["semantic"]["accent_fill"]), 2),
+        "status_ok": round(wcag_contrast(pal["semantic"]["status_ok"], ref_bg), 2),
+        "status_warn": round(wcag_contrast(pal["semantic"]["status_warn"], ref_bg), 2),
+        "status_err": round(wcag_contrast(pal["semantic"]["status_err"], ref_bg), 2),
+    }
+
+    all_hexes = (
+        list(pal["surfaces"].values())
+        + list(pal["semantic"].values())
+        + list(pal["chart_series"])
+        + [pal["shadow_tint"]]
+    )
+    pal["seed_hex"] = seed_norm
+    pal["colorblind_safe"] = bool(colorblind_safe)
+    pal["tailwind_clean"] = len(detect_tailwind_hexes(all_hexes)) == 0
+    return pal
+
+
 def load_deck_palette(deck_dir: Path | None) -> dict[str, Any]:
-    """从项目 web/theme.json（若存在）自动推导 OKLCH 调色板与主题元数据（支持 palette 策展预设）。"""
+    """从项目 web/theme.json（若存在）自动推导 OKLCH 调色板与主题元数据（保留显式 chart_series 与预设）。"""
     theme: dict[str, Any] = {}
     if deck_dir is not None:
         tpath = Path(deck_dir) / "web" / "theme.json"
@@ -377,6 +554,14 @@ def load_deck_palette(deck_dir: Path | None) -> dict[str, Any]:
     polarity = str(theme.get("polarity") or preset.get("polarity") or "dark")
     bg_hex = str(theme.get("bg") or preset.get("bg") or "") or None
     pal = build_aesthetic_palette(accent_hex=accent, polarity=polarity, bg_hex=bg_hex)
+    # 尊重 web/theme.json 中由 extract_palette / synthesize_oklch_theme 写入的定制 chart_series 与 accent_text
+    raw_series = theme.get("chart_series")
+    if isinstance(raw_series, list) and len(raw_series) >= 6:
+        clean_series = [f"#{_parse_hex(str(c))[0]:02X}{_parse_hex(str(c))[1]:02X}{_parse_hex(str(c))[2]:02X}" for c in raw_series[:6]]
+        pal["chart_series"] = clean_series
+    if isinstance(theme.get("accent_text"), str) and theme["accent_text"].strip().startswith("#"):
+        pal["semantic"]["accent_text"] = theme["accent_text"].strip().upper()
+        pal["semantic"]["accent_fg"] = pal["semantic"]["accent_text"]
     pal["font_style"] = str(theme.get("font_style") or "editorial-tech")
     pal["preset"] = preset_name or None
     return pal

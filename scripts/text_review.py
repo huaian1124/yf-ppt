@@ -212,8 +212,10 @@ def detect_layout_overlaps(leaves, width, height, *, page: int = 0, timed: bool 
                     continue
                 if (ax, ay, aw, ah) == (bx, by, bw, bh):
                     continue
-                iw = min(ax + aw, bx + bw) - max(ax, bx)
-                ih = min(ay + ah, by + bh) - max(ay, by)
+                ix0 = max(ax, bx)
+                iy0 = max(ay, by)
+                iw = min(ax + aw, bx + bw) - ix0
+                ih = min(ay + ah, by + bh) - iy0
                 if iw < min_touch_emu or ih < min_touch_emu:
                     continue
                 ratio = (iw * ih) / max(1.0, min(area_a, bw * bh))
@@ -226,6 +228,12 @@ def detect_layout_overlaps(leaves, width, height, *, page: int = 0, timed: bool 
                         "text_a": txt_a[:28],
                         "text_b": txt_b[:28],
                         "overlap_ratio": round(ratio, 3),
+                        "bbox_pct": [
+                            round(ix0 / max(1, width) * 100.0, 1),
+                            round(iy0 / max(1, height) * 100.0, 1),
+                            round(iw / max(1, width) * 100.0, 1),
+                            round(ih / max(1, height) * 100.0, 1),
+                        ],
                     })
 
         # 2. 前景 page_turn（!!turn-* 且 Z 轴位于正文之上、非镂空框线）遮挡正文
@@ -237,8 +245,10 @@ def detect_layout_overlaps(leaves, width, height, *, page: int = 0, timed: bool 
                     continue
                 if not _has_visible_fill(sh_turn):
                     continue
-                iw = min(ax + aw, tx + tw) - max(ax, tx)
-                ih = min(ay + ah, ty + th) - max(ay, ty)
+                ix0 = max(ax, tx)
+                iy0 = max(ay, ty)
+                iw = min(ax + aw, tx + tw) - ix0
+                ih = min(ay + ah, ty + th) - iy0
                 if iw < min_touch_emu or ih < min_touch_emu:
                     continue
                 cover = (iw * ih) / max(1.0, area_a)
@@ -250,6 +260,12 @@ def detect_layout_overlaps(leaves, width, height, *, page: int = 0, timed: bool 
                         "shape_b": name_a,
                         "text_b": txt_a[:28],
                         "overlap_ratio": round(cover, 3),
+                        "bbox_pct": [
+                            round(ix0 / max(1, width) * 100.0, 1),
+                            round(iy0 / max(1, height) * 100.0, 1),
+                            round(iw / max(1, width) * 100.0, 1),
+                            round(ih / max(1, height) * 100.0, 1),
+                        ],
                     })
                     break
     return hits

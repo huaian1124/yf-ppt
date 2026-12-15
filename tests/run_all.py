@@ -44,7 +44,8 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v220_aesthetic_fusion", "test_v230_anti_ai_guardrails",
     "test_v240_2k_antislop_and_palette", "test_v250_apple_and_essay_finale",
     "test_v250_theater_and_archetypes", "test_v260_smart_finale", "test_v270_release_integrity",
-    "test_v280_review_fixes", "test_v290_review_fixes", "test_verify_summary",
+    "test_v280_review_fixes", "test_v290_review_fixes", "test_v300_wave1_foundation",
+    "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
 
@@ -163,8 +164,8 @@ def _probe_binary(env_var: str, binary: str) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-python", help="可选：安装了 Playwright 的 .yf-ppt-runtime Python 路径")
-    parser.add_argument("--workers", type=int, default=min(8, max(2, (os.cpu_count() or 4))),
-                        help="并发工作进程数（默认 min(8, CPU核心数)）")
+    parser.add_argument("--workers", type=int, default=min(12, max(2, (os.cpu_count() or 4))),
+                        help="并发工作进程数（默认 min(12, CPU核心数)）")
     parser.add_argument("--serial", action="store_true", help="串行模式（用于测速对比）")
     parser.add_argument("--no-node", action="store_true", help="跳过 Node 插件契约测试")
     parser.add_argument("--release-gate", "--strict", dest="release_gate", action="store_true",
@@ -222,11 +223,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # LPT（最长作业优先）排序：重型浏览器与图像处理任务先入池，消除多核末尾长尾等待
     heavy_priority = {
-        "test_v2100_review_fixes": 0, "test_cinematic": 1, "test_verify_summary": 2,
-        "test_v2150_bg_browser": 3,
-        "test_morph": 4,
-        "test_build.BuildBrowserTests": 6, "test_v116_motion_kit": 7, "test_group_report": 8,
-        "test_native_motion": 9, "test_high_motion": 10,
+        "test_v2150_bg_browser": 0, "test_morph": 1, "test_v2100_review_fixes": 2,
+        "test_cinematic": 3, "test_build": 4, "test_build.BuildBrowserTests": 4,
+        "test_v2200_browser_e2e": 5, "test_v2130_editorial": 6, "test_v280_review_fixes": 7,
+        "test_verify_summary": 8, "test_v116_motion_kit": 9, "test_group_report": 10,
+        "test_native_motion": 11, "test_high_motion": 12,
     }
     if not args.serial:
         jobs.sort(key=lambda item: (heavy_priority.get(item[0], 50), item[0]))

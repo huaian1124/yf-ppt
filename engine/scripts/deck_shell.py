@@ -1134,6 +1134,26 @@ def assemble_deck_html(
     .track-display {{ letter-spacing: -0.025em; }}
     .track-latin {{ letter-spacing: -0.025em; }}
     .track-cjk {{ letter-spacing: 0.015em; }}
+    .yf-nowrap {{ white-space: nowrap; }}
+    body.yf-review-grayscale .deck-stage {{ filter: grayscale(1); }}
+    .yf-grid-overlay {{ position: absolute; inset: 0; pointer-events: none; z-index: 980; display: none;
+      background-image: linear-gradient(to right, rgba(184,74,39,0.12) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(184,74,39,0.08) 1px, transparent 1px);
+      background-size: calc(100% / 12) 100%, 100% 32px; }}
+    body.yf-review-grid .yf-grid-overlay {{ display: block; }}
+    .yf-motion-badge {{ position: fixed; top: 14px; right: 16px; z-index: 1100; display: none; padding: 6px 12px;
+      border-radius: 8px; background: rgba(21,19,17,0.86); color: #F6F2EA; font: 600 12px/1.4 system-ui,sans-serif;
+      border: 1px solid rgba(255,255,255,0.16); max-width: 440px; pointer-events: none; }}
+    body.yf-review-motion .yf-motion-badge {{ display: block; }}
+    .yf-presenter-drawer {{ position: fixed; right: 16px; bottom: 64px; width: 390px; max-height: 70vh; overflow-y: auto;
+      z-index: 1200; display: none; background: rgba(21,19,17,0.95); color: #F6F2EA; border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 12px; padding: 14px 16px; font: 13px/1.55 "Noto Sans SC",system-ui,sans-serif; box-shadow: 0 12px 32px rgba(0,0,0,0.45); }}
+    body.yf-presenter-open .yf-presenter-drawer {{ display: block; }}
+    .yf-presenter-drawer h4 {{ margin: 0 0 6px; font-size: 14px; color: #F09A74; display:flex; justify-content:space-between; }}
+    .yf-presenter-drawer .yf-p-next {{ font-size: 12px; opacity: 0.78; margin: 6px 0; padding: 6px 8px; background: rgba(255,255,255,0.06); border-radius: 6px; }}
+    .yf-presenter-drawer .yf-p-notes {{ white-space: pre-wrap; margin: 8px 0; }}
+    .yf-presenter-drawer .yf-p-bar {{ height: 4px; background: rgba(255,255,255,0.14); border-radius: 2px; overflow: hidden; margin: 6px 0 8px; }}
+    .yf-presenter-drawer .yf-p-bar > i {{ display: block; height: 100%; width: 0%; background: #E07A52; transition: width 0.3s linear; }}
     html[lang^="zh"] .track-display {{ letter-spacing: 0.005em; }}
     .track-h2 {{ letter-spacing: -0.015em; }}
     /* 按需出版级版式组件（零强制：三线表 / 指标横带 / 社论原话 / 算式拆解行） */
@@ -1469,7 +1489,10 @@ def assemble_deck_html(
 
       .deck-controls,
       .deck-tapzones,
-      .deck-morph-underlay {{
+      .deck-morph-underlay,
+      .yf-grid-overlay,
+      .yf-motion-badge,
+      .yf-presenter-drawer {{
         display: none !important;
       }}
     }}
@@ -1679,6 +1702,7 @@ def assemble_deck_html(
           if (tag === 'HEADER' || ch.classList.contains('slide-header')) return false;
           if (tag === 'SCRIPT' || tag === 'STYLE') return false;
           if (ch.getAttribute('data-anim') === 'none') return false;
+          if (ch.hasAttribute('data-yf-step') || ch.hasAttribute('data-step') || ch.classList.contains('is-step-hidden')) return false;
           if (isFullBleedBackdrop(ch)) return false;
           if (morphMatchedSet.has(ch)) return false;
           for (const m of morphMatchedSet) {{
@@ -1711,14 +1735,24 @@ def assemble_deck_html(
           s.querySelectorAll('.is-step-hidden').forEach((n) => n.classList.remove('is-step-hidden'));
         }});
         if (!slideEl || revealAll || isMotionDisabled()) return;
-        const rawClickEls = Array.from(slideEl.querySelectorAll('[data-anim-trigger="click"]')).filter(
+        const rawClickEls = Array.from(slideEl.querySelectorAll('[data-anim-trigger="click"], [data-yf-step], [data-step]')).filter(
           (el) => (el.getAttribute('data-anim') || 'float-up').toLowerCase() !== 'none'
         );
         if (!rawClickEls.length) return;
         const byOrder = new Map();
         rawClickEls.forEach((el, idx) => {{
-          const ord = parseInt(el.getAttribute('data-anim-order') || '', 10);
-          const key = Number.isFinite(ord) ? ord : idx + 1;
+          const rawStepAttr = el.hasAttribute('data-yf-step')
+            ? el.getAttribute('data-yf-step')
+            : (el.hasAttribute('data-step') ? el.getAttribute('data-step') : null);
+          let key = null;
+          if (rawStepAttr !== null) {{
+            const parsed = parseInt((rawStepAttr || '').trim(), 10);
+            if (!Number.isFinite(parsed) || parsed < 1) return;
+            key = parsed;
+          }} else {{
+            const ord = parseInt(el.getAttribute('data-anim-order') || '', 10);
+            key = (Number.isFinite(ord) && ord >= 1) ? ord : (idx + 1);
+          }}
           if (!byOrder.has(key)) byOrder.set(key, []);
           byOrder.get(key).push(el);
           el.classList.add('is-step-hidden');
@@ -1762,6 +1796,7 @@ def assemble_deck_html(
             const kind = (el.getAttribute('data-anim') || '').trim().toLowerCase();
             if (!kind || kind === 'none') return;
             if ((el.getAttribute('data-anim-trigger') || 'auto').trim().toLowerCase() === 'click') return;
+            if (el.hasAttribute('data-yf-step') || el.hasAttribute('data-step') || el.classList.contains('is-step-hidden')) return;
             if (morphMatchedSet.has(el)) return;
             for (const m of morphMatchedSet) {{
               if (el.contains(m)) return;
@@ -2216,8 +2251,9 @@ def assemble_deck_html(
 
       document.addEventListener('keydown', (e) => {{
         if (document.body.classList.contains('capture-mode') || document.body.classList.contains('studio-embed')) return;
+        if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
         const tag = (e.target && e.target.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || (e.target && e.target.isContentEditable)) return;
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
         if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {{
           e.preventDefault();
           next();
@@ -2230,11 +2266,145 @@ def assemble_deck_html(
         }} else if (e.key === 'End') {{
           e.preventDefault();
           goTo(total - 1, {{ direction: 1 }});
+        }} else if (e.key === 'g' || e.key === 'G') {{
+          document.body.classList.toggle('yf-review-grayscale');
+        }} else if (e.key === 'r' || e.key === 'R') {{
+          document.body.classList.toggle('yf-review-grid');
+        }} else if (e.key === 'm' || e.key === 'M') {{
+          document.body.classList.toggle('yf-review-motion');
+          if (typeof updateStageOverlays === 'function') updateStageOverlays(false);
+        }} else if (e.key === 's' || e.key === 'S') {{
+          document.body.classList.toggle('yf-presenter-open');
+          if (typeof updateStageOverlays === 'function') updateStageOverlays(false);
         }} else if (/^[1-9]$/.test(e.key)) {{
           const n = parseInt(e.key, 10) - 1;
           if (n < total) goTo(n);
         }}
       }});
+
+      // v3.0 双屏演讲台（BroadcastChannel + localStorage 回退，按稿件隔离且杜绝回环广播）与审阅浮层（纯 textContent 零 XSS）
+      const gridOverlay = document.createElement('div');
+      gridOverlay.className = 'yf-grid-overlay';
+      if (stage) stage.appendChild(gridOverlay);
+      const motionBadge = document.createElement('div');
+      motionBadge.className = 'yf-motion-badge';
+      document.body.appendChild(motionBadge);
+      const presenterDrawer = document.createElement('aside');
+      presenterDrawer.className = 'yf-presenter-drawer';
+      const pHead = document.createElement('h4');
+      const pTitle = document.createElement('span');
+      const pTimer = document.createElement('span');
+      pHead.appendChild(pTitle);
+      pHead.appendChild(pTimer);
+      const pBar = document.createElement('div');
+      pBar.className = 'yf-p-bar';
+      const pBarFill = document.createElement('i');
+      pBar.appendChild(pBarFill);
+      const pNext = document.createElement('div');
+      pNext.className = 'yf-p-next';
+      const pNotes = document.createElement('div');
+      pNotes.className = 'yf-p-notes';
+      presenterDrawer.appendChild(pHead);
+      presenterDrawer.appendChild(pBar);
+      presenterDrawer.appendChild(pNext);
+      presenterDrawer.appendChild(pNotes);
+      document.body.appendChild(presenterDrawer);
+
+      let stageMetaSlides = [];
+      try {{
+        const metaEl = document.getElementById('yf-stage-meta');
+        if (metaEl && metaEl.textContent) {{
+          const parsed = JSON.parse(metaEl.textContent);
+          if (parsed && Array.isArray(parsed.slides)) stageMetaSlides = parsed.slides;
+        }}
+      }} catch (_e) {{}}
+
+      const isIsolatedStageMode = () => (
+        document.body.classList.contains('capture-mode') || document.body.classList.contains('studio-embed')
+      );
+      const stageInstanceId = 'yf-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+      const stageDeckScope = (function () {{
+        const raw = String((window.location && window.location.pathname) || 'deck') + '::' + String(document.title || '');
+        let h = 2166136261;
+        for (let i = 0; i < raw.length; i++) {{
+          h ^= raw.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }}
+        return (h >>> 0).toString(16);
+      }})();
+      const stageSyncKey = 'yf-ppt-stage-sync-' + stageDeckScope;
+      let stageChannel = null;
+      let isSyncTransition = false;
+      const applyRemoteStageGo = (data) => {{
+        if (isIsolatedStageMode()) return;
+        if (!data || data.type !== 'go' || data.sender === stageInstanceId || data.deck !== stageDeckScope) return;
+        if (typeof data.index !== 'number' || !Number.isFinite(data.index)) return;
+        const target = Math.max(0, Math.min(total - 1, Math.trunc(data.index)));
+        if (target === currentIndex) return;
+        isSyncTransition = true;
+        try {{
+          goTo(target, {{ instant: false }});
+        }} finally {{
+          isSyncTransition = false;
+        }}
+      }};
+      if (!isIsolatedStageMode()) {{
+        try {{
+          if (typeof BroadcastChannel === 'function') {{
+            stageChannel = new BroadcastChannel('yf-ppt-stage-' + stageDeckScope);
+            stageChannel.onmessage = (ev) => applyRemoteStageGo(ev && ev.data);
+          }}
+        }} catch (_e) {{}}
+        window.addEventListener('storage', (ev) => {{
+          if (ev.key !== stageSyncKey || !ev.newValue) return;
+          try {{
+            applyRemoteStageGo(JSON.parse(ev.newValue));
+          }} catch (_e) {{}}
+        }});
+      }}
+
+      let slideEnteredAt = Date.now();
+      function updateStageOverlays(shouldBroadcast) {{
+        const curSlide = slides[currentIndex];
+        const info = stageMetaSlides[currentIndex] || {{}};
+        const nextInfo = stageMetaSlides[currentIndex + 1] || null;
+        const trans = (curSlide && curSlide.getAttribute('data-transition')) || 'auto';
+        const morphs = curSlide ? Array.from(curSlide.querySelectorAll('[data-morph-id]')).map((n) => n.getAttribute('data-morph-id')).filter(Boolean) : [];
+        const layers = Array.isArray(info.motion_summary) ? info.motion_summary.join(', ') : '';
+        motionBadge.textContent = `P${{currentIndex + 1}}/${{total}} · trans=${{trans}}${{layers ? ' · ' + layers : ''}}${{morphs.length ? ' · morph[' + morphs.slice(0, 4).join(',') + ']' : ''}}`;
+
+        pTitle.textContent = `演讲者视图 · P${{currentIndex + 1}}/${{total}} ${{info.title || ''}}`.trim();
+        pNext.textContent = nextInfo ? `下一页：P${{currentIndex + 2}} ${{nextInfo.title || ''}}` : '下一页：已是末页';
+        const parts = [];
+        if (info.notes) parts.push(String(info.notes));
+        if (info.cue) parts.push(`【提示】${{info.cue}}`);
+        if (Array.isArray(info.qa) && info.qa.length) parts.push('【Q&A】\\n' + info.qa.map((q) => '- ' + q).join('\\n'));
+        pNotes.textContent = parts.length ? parts.join('\\n\\n') : '（本页暂无结构化讲稿，快捷键 S 演讲台 / G 灰度 / R 网格 / M 动效）';
+
+        if (shouldBroadcast && !isSyncTransition && !isIsolatedStageMode()) {{
+          const payload = {{ type: 'go', index: currentIndex, sender: stageInstanceId, deck: stageDeckScope, ts: Date.now() }};
+          try {{
+            if (stageChannel) stageChannel.postMessage(payload);
+            localStorage.setItem(stageSyncKey, JSON.stringify(payload));
+          }} catch (_e) {{}}
+        }}
+      }}
+
+      const _origApplyChrome = applySlideChrome;
+      applySlideChrome = function(active, clamped) {{
+        _origApplyChrome(active, clamped);
+        slideEnteredAt = Date.now();
+        updateStageOverlays(!isSyncTransition);
+      }};
+      setInterval(() => {{
+        if (!document.body.classList.contains('yf-presenter-open')) return;
+        const info = stageMetaSlides[currentIndex] || {{}};
+        const budget = Number(info.duration_sec) > 0 ? Number(info.duration_sec) : 60;
+        const elapsed = Math.floor((Date.now() - slideEnteredAt) / 1000);
+        pTimer.textContent = `${{elapsed}}s / ${{budget}}s`;
+        pBarFill.style.width = `${{Math.min(100, Math.round((elapsed / budget) * 100))}}%`;
+      }}, 1000);
+      updateStageOverlays(false);
 
       document.addEventListener('click', (e) => {{
         if (Date.now() - lastSwipeAt < 350) return;

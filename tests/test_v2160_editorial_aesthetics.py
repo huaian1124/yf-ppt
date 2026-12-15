@@ -24,7 +24,7 @@ from scripts import build
 
 class V2160EditorialAestheticsTests(unittest.TestCase):
     def test_ten_curated_palettes_and_harmonious_chart_series(self) -> None:
-        self.assertEqual(len(palette.CURATED_PALETTES), 10)
+        self.assertGreaterEqual(len(palette.CURATED_PALETTES), 10)
         for name in ("swiss-stone", "ft-salmon", "midnight-sage"):
             self.assertIn(name, palette.CURATED_PALETTES)
 

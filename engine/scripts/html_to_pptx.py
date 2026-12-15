@@ -1128,6 +1128,24 @@ def _set_run_fonts(run: Any, latin_typeface: str, ea_typeface: str, *, font_size
     ea.set("typeface", ea_typeface)
 
 
+_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+_DISPLAY_TRACKING_FN: Any = None
+
+
+def _get_display_tracking_fn() -> Any:
+    global _DISPLAY_TRACKING_FN
+    if _DISPLAY_TRACKING_FN is None:
+        if str(_SCRIPTS_DIR) not in sys.path:
+            sys.path.insert(0, str(_SCRIPTS_DIR))
+        try:
+            from typography import compute_display_tracking_hundredths
+
+            _DISPLAY_TRACKING_FN = compute_display_tracking_hundredths
+        except ImportError:
+            _DISPLAY_TRACKING_FN = False
+    return _DISPLAY_TRACKING_FN if callable(_DISPLAY_TRACKING_FN) else None
+
+
 def _set_run_letter_spacing_px(run: Any, ls_px: float) -> None:
     if abs(ls_px) < 0.05:
         return
@@ -1144,6 +1162,7 @@ def _run_style_signature(run_data: dict[str, Any]) -> tuple[Any, ...]:
         str(run_data.get("color", "")),
         round(float(run_data.get("opacity", 1.0)), 3),
         round(float(run_data.get("letterSpacingPx", 0.0)), 2),
+        str(run_data.get("href", "")),
     )
 
 
@@ -1480,7 +1499,23 @@ def add_native_textbox(
                     _attach_alpha(run._r.get_or_add_rPr(), final_a)
 
             ls_px = float(run_data.get("letterSpacingPx", 0.0))
-            _set_run_letter_spacing_px(run, ls_px)
+            if abs(ls_px) >= 0.05:
+                _set_run_letter_spacing_px(run, ls_px)
+            elif fs_px >= 64.0:
+                # >=32pt(64px) 与 >=48pt(96px) 大标题未显式设 CSS 字距时，施加克制光学负字距
+                track_fn = _get_display_tracking_fn()
+                if track_fn is not None:
+                    opt_spc = track_fn(fs_px * PT_PER_PX, txt)
+                    if opt_spc != 0:
+                        run._r.get_or_add_rPr().set("spc", str(opt_spc))
+
+            href_raw = str(run_data.get("href") or "").strip()
+            if (
+                href_raw
+                and href_raw.lower().startswith(("https://", "http://", "mailto:"))
+                and not re.search(r"[\x00-\x1f\x7f\s]", href_raw)
+            ):
+                run.hyperlink.address = href_raw
 
     return box
 
@@ -2627,6 +2662,20 @@ def _parse_item_borders(
     return parsed_edges, uniform
 
 
+def _apply_optional_crop_mask(pic: Any, item: dict[str, Any]) -> None:
+    mask = str(item.get("cropMask") or "").strip().lower()
+    if not mask or pic is None:
+        return
+    if str(_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS_DIR))
+    try:
+        from visual_framing import apply_native_image_crop_shape
+
+        apply_native_image_crop_shape(pic, mask)
+    except (ImportError, ValueError) as exc:
+        print(f"[html_to_pptx] 忽略无效图片矢量裁切 {mask!r}：{exc}", file=sys.stderr)
+
+
 def _emit_direct_picture_with_borders(
     slide: Any,
     img_path: Path,
@@ -3184,9 +3233,16 @@ def validate_slide_manifest(
                     runs = ln.get("runs")
                     if not isinstance(runs, list) or len(runs) == 0:
                         raise ValueError(f"Slide #{idx} text line must have non-empty 'runs'")
-                    if any(isinstance(r, dict) and str(r.get("text") or "").strip() for r in runs):
+                    for r_i, r in enumerate(runs):
+                        if not isinstance(r, dict):
+                            raise ValueError(f"Slide #{idx} text line run #{r_i} must be an object")
+                        if "href" in r and r["href"] is not None and not isinstance(r["href"], str):
+                            raise ValueError(f"Slide #{idx} text line run #{r_i} 'href' must be a string")
+                    if any(str(r.get("text") or "").strip() for r in runs):
                         text_item_count += 1
             else:
+                if kind == "img" and "cropMask" in item and item["cropMask"] is not None and not isinstance(item["cropMask"], str):
+                    raise ValueError(f"Slide #{idx} img item #{item_idx} 'cropMask' must be a string")
                 if kind == "table":
                     text_item_count += 1
                 rect = item.get("rect")
@@ -3609,12 +3665,19 @@ def _build_slide_from_extracted(
     page: Any = None,
     font_profile: str = "auto",
     wrap_mode: str = "reflow",
+    using_template: bool = False,
 ) -> tuple[dict[str, Any], set[str]]:
     slide = prs.slides.add_slide(blank_layout)
 
     # 1. Slide background (solid fallback or locked native OOXML <p:bg><p:bgPr><a:blipFill>)
+    # 模板直注模式下若页面未声明不透明背景，则保留母版背景继承，避免纯黑/纯白覆写官方母版。
     bg_parsed = parse_css_color(extracted.get("backgroundColor"))
-    if bg_parsed:
+    has_opaque_bg = bool(bg_parsed and bg_parsed[1] > 0.01)
+    explicit_bg = extracted.get("hasExplicitBg")
+    if using_template:
+        if has_opaque_bg and (explicit_bg is not False):
+            set_slide_solid_bg(slide, bg_parsed[0])
+    elif has_opaque_bg:
         set_slide_solid_bg(slide, bg_parsed[0])
     else:
         set_slide_solid_bg(slide, RGBColor(255, 255, 255))
@@ -3693,6 +3756,7 @@ def _build_slide_from_extracted(
     used_morph_names: set[str] = set()
     morph_kind_counts: dict[tuple[str, str], int] = {}
     raw_anim_entries: list[dict[str, Any]] = []
+    click_step_shapes: dict[int, list[int]] = {}
     anim_seq = 0
 
     def _register_item_motion(item_obj: dict[str, Any], created_shapes: list[Any]) -> None:
@@ -3765,7 +3829,22 @@ def _build_slide_from_extracted(
                     pass
 
         anim_kind = str(m.get("anim") or "").strip().lower()
-        if anim_kind and anim_kind != "none" and not m.get("isHeader"):
+        raw_cs = m.get("clickStep")
+        has_click_step = (
+            motion_preset != "none"
+            and anim_kind != "none"
+            and not m.get("isHeader")
+            and isinstance(raw_cs, int)
+            and not isinstance(raw_cs, bool)
+            and raw_cs >= 1
+        )
+        if has_click_step:
+            bucket = click_step_shapes.setdefault(raw_cs, [])
+            for sh in created_shapes:
+                sid = getattr(sh, "shape_id", None)
+                if isinstance(sid, int) and sid > 0 and sid not in bucket:
+                    bucket.append(sid)
+        elif anim_kind and anim_kind != "none" and not m.get("isHeader"):
             for sh in created_shapes:
                 anim_seq += 1
                 raw_anim_entries.append(
@@ -3914,7 +3993,8 @@ def _build_slide_from_extracted(
             if not item.get("needsCapture"):
                 local_p = resolver.resolve(item.get("src", ""))
                 if local_p is not None:
-                    _emit_direct_picture_with_borders(slide, local_p, item, x, y, w, h, tmp_dir=tmp_dir)
+                    pic_obj = _emit_direct_picture_with_borders(slide, local_p, item, x, y, w, h, tmp_dir=tmp_dir)
+                    _apply_optional_crop_mask(pic_obj, item)
                     counts["img"] += 1
                     fg_emitted += 1
                     _register_item_motion(item, list(slide.shapes)[before_n:])
@@ -3932,7 +4012,8 @@ def _build_slide_from_extracted(
                     cw = min(float(canvas_w), x + w) - cx
                     ch = min(float(canvas_h), y + h) - cy
                     if cw > 1 and ch > 1:
-                        _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir, alt=item.get("alt"), trim_opaque_padding=True)
+                        pic_obj = _add_picture_fit(slide, out_png, cx, cy, cw, ch, tmp_dir=tmp_dir, alt=item.get("alt"), trim_opaque_padding=True)
+                        _apply_optional_crop_mask(pic_obj, item)
                         counts["img"] += 1
                         fg_emitted += 1
         elif kind == "text":
@@ -3981,6 +4062,16 @@ def _build_slide_from_extracted(
         if motion_preset != "none"
         else 0
     )
+    click_step_count = 0
+    if motion_preset != "none" and click_step_shapes:
+        if str(_SCRIPTS_DIR) not in sys.path:
+            sys.path.insert(0, str(_SCRIPTS_DIR))
+        try:
+            from motion_kit.ooxml import append_click_step_effects
+
+            click_step_count = append_click_step_effects(slide, list(click_step_shapes.items()))
+        except (ImportError, ValueError) as exc:
+            print(f"[html_to_pptx] 点击步进时序写入降级：{exc}", file=sys.stderr)
 
     dropped_images = extracted.get("droppedImages") or []
     stats = {
@@ -3989,7 +4080,8 @@ def _build_slide_from_extracted(
         "dropped_images": dropped_images,
         "transition": applied_transition,
         "morph_matched": sorted(matched_morph_ids),
-        "animated_shapes": animated_count,
+        "animated_shapes": animated_count + click_step_count,
+        "click_step_shapes": click_step_count,
         "slots": extracted.get("slots") or {},
     }
     return stats, curr_morph_ids
@@ -4114,6 +4206,58 @@ def _sanitize_pptx_doc_props(
         break
 
 
+def _init_presentation_canvas(
+    *,
+    canvas_w: int,
+    canvas_h: int,
+    template_path: Path | str | None = None,
+    template_layout: str | None = None,
+    deck_palette: dict[str, Any] | None = None,
+    font_profile: str = "auto",
+    override_size: bool = False,
+) -> tuple[Any, Any, int, int, int, int, dict[str, Any] | None]:
+    """初始化新建或官方模板 Presentation，并在新稿上写入规范 OOXML theme1.xml。"""
+    if str(_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS_DIR))
+    template_info: dict[str, Any] | None = None
+    if template_path is not None:
+        from ooxml_theme import open_template_presentation
+
+        prs, blank_layout, template_info = open_template_presentation(
+            template_path, layout_hint=template_layout, drop_existing_slides=True
+        )
+        if override_size:
+            slide_w_emu = round(canvas_w * EMU_PER_PX)
+            slide_h_emu = round(canvas_h * EMU_PER_PX)
+            prs.slide_width = slide_w_emu
+            prs.slide_height = slide_h_emu
+        else:
+            slide_w_emu = int(prs.slide_width)
+            slide_h_emu = int(prs.slide_height)
+            canvas_w = round(slide_w_emu / EMU_PER_PX)
+            canvas_h = round(slide_h_emu / EMU_PER_PX)
+        return prs, blank_layout, canvas_w, canvas_h, slide_w_emu, slide_h_emu, template_info
+
+    slide_w_emu = round(canvas_w * EMU_PER_PX)
+    slide_h_emu = round(canvas_h * EMU_PER_PX)
+    prs = Presentation()
+    prs.slide_width = slide_w_emu
+    prs.slide_height = slide_h_emu
+    sld_sz = getattr(prs._element, "sldSz", None)
+    if sld_sz is not None:
+        sld_sz.set("type", "screen16x9" if (canvas_w == 1920 and canvas_h == 1080) else "custom")
+    blank_layout = prs.slide_layouts[6]
+    if isinstance(deck_palette, dict) and deck_palette:
+        try:
+            from ooxml_theme import apply_ooxml_theme
+
+            latin_f, ea_f, _ = map_fonts("", 400, font_profile=font_profile)
+            apply_ooxml_theme(prs, deck_palette, latin_font=latin_f, ea_font=ea_f)
+        except (ImportError, OSError, ValueError) as exc:
+            print(f"[html_to_pptx] 主题写入降级：{exc}", file=sys.stderr)
+    return prs, blank_layout, canvas_w, canvas_h, slide_w_emu, slide_h_emu, template_info
+
+
 def build_pptx_from_manifest(
     manifest: dict[str, Any],
     assets: Any,
@@ -4125,6 +4269,9 @@ def build_pptx_from_manifest(
     port: int | None = None,
     font_profile: str = "auto",
     wrap_mode: str = "reflow",
+    template_path: Path | str | None = None,
+    template_layout: str | None = None,
+    deck_palette: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a native editable PPTX directly from a versioned slide manifest with zero Playwright/Chromium."""
     validate_slide_manifest(manifest)
@@ -4135,16 +4282,15 @@ def build_pptx_from_manifest(
     canvas = manifest["canvas"]
     canvas_w = int(round(float(canvas["width"])))
     canvas_h = int(round(float(canvas["height"])))
-    slide_w_emu = round(canvas_w * EMU_PER_PX)
-    slide_h_emu = round(canvas_h * EMU_PER_PX)
-
-    prs = Presentation()
-    prs.slide_width = slide_w_emu
-    prs.slide_height = slide_h_emu
-    sld_sz = getattr(prs._element, "sldSz", None)
-    if sld_sz is not None:
-        sld_sz.set("type", "screen16x9" if (canvas_w == 1920 and canvas_h == 1080) else "custom")
-    blank_layout = prs.slide_layouts[6]
+    prs, blank_layout, canvas_w, canvas_h, slide_w_emu, slide_h_emu, template_info = _init_presentation_canvas(
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        template_path=template_path,
+        template_layout=template_layout,
+        deck_palette=deck_palette,
+        font_profile=font_profile,
+        override_size=False,
+    )
 
     per_slide_stats: list[dict[str, Any]] = []
     prev_morph_ids: set[str] = set()
@@ -4173,6 +4319,7 @@ def build_pptx_from_manifest(
                 page=None,
                 font_profile=font_profile,
                 wrap_mode=wrap_mode,
+                using_template=template_path is not None,
             )
             per_slide_stats.append(stats)
 
@@ -4429,6 +4576,12 @@ def compile_html_to_pptx(
     wrap_mode: str = "reflow",
     reuse_page: bool = False,
     capture_dpr: float = 1.5,
+    template_path: Path | str | None = None,
+    template_layout: str | None = None,
+    deck_palette: dict[str, Any] | None = None,
+    only_slides: set[int] | None = None,
+    cached_manifest: dict[str, Any] | None = None,
+    save_manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -4447,16 +4600,15 @@ def compile_html_to_pptx(
         rel_url = html_abs.relative_to(serve_root).as_posix()
 
     canvas_w, canvas_h = _detect_html_canvas_size(html_abs, width=width, height=height, ratio=ratio)
-    slide_w_emu = round(canvas_w * EMU_PER_PX)
-    slide_h_emu = round(canvas_h * EMU_PER_PX)
-
-    prs = Presentation()
-    prs.slide_width = slide_w_emu
-    prs.slide_height = slide_h_emu
-    sld_sz = getattr(prs._element, "sldSz", None)
-    if sld_sz is not None:
-        sld_sz.set("type", "screen16x9" if (canvas_w == 1920 and canvas_h == 1080) else "custom")
-    blank_layout = prs.slide_layouts[6]
+    prs, blank_layout, canvas_w, canvas_h, slide_w_emu, slide_h_emu, template_info = _init_presentation_canvas(
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        template_path=template_path,
+        template_layout=template_layout,
+        deck_palette=deck_palette,
+        font_profile=font_profile,
+        override_size=bool(width is not None or height is not None),
+    )
 
     server, port = _start_static_server(serve_root)
     per_slide_stats: list[dict[str, Any]] = []
@@ -4525,12 +4677,89 @@ def compile_html_to_pptx(
                     )
                 )
 
+                dom_snapshot = page.evaluate(
+                    """() => {
+                        const headHtml = document.head ? document.head.innerHTML : '';
+                        const bodyAttrs = document.body ? Array.from(document.body.attributes).map(a => a.name + '=' + a.value).sort().join('|') : '';
+                        const nodes = Array.from(document.querySelectorAll('.slide[data-slide], section[data-slide]'));
+                        const slides = nodes.length > 0 ? nodes : Array.from(document.querySelectorAll('section.slide, .slide'));
+                        return {
+                            globalMarkup: headHtml + '||' + bodyAttrs,
+                            slideMarkups: slides.map(s => s.outerHTML || ''),
+                        };
+                    }"""
+                )
+                tpl_sig = ""
+                if template_path is not None:
+                    try:
+                        tp_abs = Path(template_path).resolve()
+                        tpl_sig = f"{tp_abs}:{hashlib.sha256(tp_abs.read_bytes()).hexdigest()}:{template_layout or ''}"
+                    except OSError:
+                        tpl_sig = str(template_path)
+                global_fp = hashlib.sha256(
+                    json.dumps(
+                        {
+                            "global": dom_snapshot.get("globalMarkup") or "",
+                            "canvas": [canvas_w, canvas_h],
+                            "font_profile": font_profile,
+                            "wrap_mode": wrap_mode,
+                            "capture_dpr": round(float(capture_dpr), 3),
+                            "template": tpl_sig,
+                            "palette": deck_palette or {},
+                        },
+                        sort_keys=True,
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).hexdigest()
+                raw_slide_markups = dom_snapshot.get("slideMarkups") or []
+                slide_fps: dict[str, str] = {
+                    str(idx): hashlib.sha256(str(raw_slide_markups[idx - 1]).encode("utf-8")).hexdigest()
+                    for idx in range(1, min(slide_count, len(raw_slide_markups)) + 1)
+                }
+
                 prev_morph_ids: set[str] = set()
+                cached_by_idx: dict[int, dict[str, Any]] = {}
+                cached_slide_fps: dict[str, str] = {}
+                incremental_used = False
+                if (
+                    only_slides
+                    and isinstance(cached_manifest, dict)
+                    and cached_manifest.get("global_fingerprint") == global_fp
+                    and isinstance(cached_manifest.get("slides"), list)
+                    and len(cached_manifest["slides"]) == slide_count
+                ):
+                    c_canvas = cached_manifest.get("canvas") or {}
+                    c_sfps = cached_manifest.get("slide_fingerprints")
+                    if (
+                        int(c_canvas.get("width") or 0) == canvas_w
+                        and int(c_canvas.get("height") or 0) == canvas_h
+                        and isinstance(c_sfps, dict)
+                    ):
+                        for c_sl in cached_manifest["slides"]:
+                            if not isinstance(c_sl, dict):
+                                continue
+                            sid_val = c_sl.get("slideIdx")
+                            if type(sid_val) is int and 1 <= sid_val <= slide_count:
+                                cached_by_idx[sid_val] = c_sl
+                        if set(cached_by_idx.keys()) == set(range(1, slide_count + 1)):
+                            cached_slide_fps = {str(k): str(v) for k, v in c_sfps.items()}
+                            incremental_used = True
+                extracted_slides_cache: list[dict[str, Any]] = []
 
                 for s_idx in range(1, slide_count + 1):
-                    _select_slide(page, base_url, s_idx, reuse_page)
-
-                    extracted = page.evaluate(_get_extract_slide_dom_js(), [s_idx, canvas_w, canvas_h])
+                    can_reuse = (
+                        incremental_used
+                        and s_idx not in only_slides
+                        and slide_fps.get(str(s_idx)) is not None
+                        and cached_slide_fps.get(str(s_idx)) == slide_fps.get(str(s_idx))
+                        and not cached_by_idx[s_idx].get("captureRequests")
+                    )
+                    if can_reuse:
+                        extracted = cached_by_idx[s_idx]
+                    else:
+                        _select_slide(page, base_url, s_idx, reuse_page)
+                        extracted = page.evaluate(_get_extract_slide_dom_js(), [s_idx, canvas_w, canvas_h])
+                    extracted_slides_cache.append(extracted)
                     stats, prev_morph_ids = _build_slide_from_extracted(
                         prs,
                         blank_layout,
@@ -4544,6 +4773,7 @@ def compile_html_to_pptx(
                         page=page,
                         font_profile=font_profile,
                         wrap_mode=wrap_mode,
+                        using_template=template_path is not None,
                     )
                     per_slide_stats.append(stats)
 
@@ -4552,6 +4782,26 @@ def compile_html_to_pptx(
     finally:
         server.shutdown()
         server.server_close()
+
+    if save_manifest_path is not None:
+        try:
+            save_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            save_manifest_path.write_text(
+                json.dumps(
+                    {
+                        "manifest_version": MANIFEST_VERSION,
+                        "global_fingerprint": global_fp,
+                        "slide_fingerprints": slide_fps,
+                        "title": doc_title,
+                        "canvas": {"width": canvas_w, "height": canvas_h},
+                        "slides": extracted_slides_cache,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
 
     _sanitize_pptx_doc_props(
         prs,
@@ -4636,6 +4886,8 @@ def main() -> int:
         default="reflow",
         help="Text wrapping mode: reflow merges soft-wrapped lines into editable paragraphs; exact keeps 1 paragraph per visual line (default: reflow)",
     )
+    parser.add_argument("--template", type=Path, default=None, help="Optional official .pptx template to inherit master/theme/layout")
+    parser.add_argument("--template-layout", dest="template_layout", type=str, default=None, help="Optional layout name hint when using --template")
     parser.add_argument("--audit", action="store_true", help="Re-open saved PPTX and audit shapes/text boxes")
     parser.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
     args = parser.parse_args()
@@ -4667,6 +4919,8 @@ def main() -> int:
             do_audit=args.audit or True,
             font_profile=args.font_profile,
             wrap_mode=args.wrap_mode,
+            template_path=args.template,
+            template_layout=args.template_layout,
         )
     else:
         res = compile_html_to_pptx(
@@ -4678,6 +4932,8 @@ def main() -> int:
             height=args.height,
             font_profile=args.font_profile,
             wrap_mode=args.wrap_mode,
+            template_path=args.template,
+            template_layout=args.template_layout,
         )
 
     if args.json:

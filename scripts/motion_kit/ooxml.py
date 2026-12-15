@@ -618,6 +618,147 @@ def append_slide_timing_effects(slide: Any, builders: list[Any]) -> int:
     return len(builders)
 
 
+def append_click_step_effects(slide: Any, step_groups: list[tuple[int, list[int]]]) -> int:
+    """将按步序分组的 shape_id 写入标准 OOXML <p:timing> 点击步进揭露链（nodeType='clickEffect'，不冲突自动入场）。
+
+    参数：step_groups 为 [(step_order, [shape_id, ...]), ...]；静态终态与 PDF 导出时全部对象保持完整可见。
+    自动合并重复步序、过滤非正整数与 bool、跨步去重 shape_id，跳过空组并按 ECMA-376 顺序维护 <p:bldLst>。
+    """
+    merged: dict[int, list[int]] = {}
+    seen_spids: set[int] = set()
+    for raw_step, raw_sids in step_groups:
+        if isinstance(raw_step, bool):
+            continue
+        try:
+            step_no = int(raw_step)
+        except (TypeError, ValueError):
+            continue
+        if step_no < 1 or not raw_sids:
+            continue
+        bucket = merged.setdefault(step_no, [])
+        for raw_sid in raw_sids:
+            if isinstance(raw_sid, bool):
+                continue
+            try:
+                sid = int(raw_sid)
+            except (TypeError, ValueError):
+                continue
+            if sid > 0 and sid not in seen_spids:
+                seen_spids.add(sid)
+                bucket.append(sid)
+
+    ordered = [(step_no, sids) for step_no, sids in sorted(merged.items()) if sids]
+    if not ordered:
+        return 0
+    sld = slide._element
+    timing = sld.find(qn("p:timing"))
+    if timing is None:
+        base_xml = (
+            f'<p:timing xmlns:p="{NS_P}"><p:tnLst><p:par>'
+            f'<p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+            f'<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst/>'
+            f'</p:cTn>'
+            f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+            f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+            f'</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'
+        )
+        timing = parse_xml(base_xml)
+        ext = sld.find(qn("p:extLst"))
+        if ext is not None:
+            ext.addprevious(timing)
+        else:
+            sld.append(timing)
+
+    max_id = 2
+    for ctn in timing.iter(qn("p:cTn")):
+        raw = ctn.get("id")
+        if raw and raw.isdigit():
+            max_id = max(max_id, int(raw))
+    id_box = [max_id]
+
+    def _nid() -> int:
+        id_box[0] += 1
+        return id_box[0]
+
+    main_seq = None
+    for ctn in timing.iter(qn("p:cTn")):
+        if ctn.get("nodeType") == "mainSeq":
+            main_seq = ctn
+            break
+    if main_seq is None:
+        return 0
+    seq_children = main_seq.find(qn("p:childTnLst"))
+    if seq_children is None:
+        seq_children = OxmlElement("p:childTnLst")
+        main_seq.append(seq_children)
+
+    added_spids: list[int] = []
+    for _step_no, spids in ordered:
+        id_outer = _nid()
+        id_inner = _nid()
+        inner_pars: list[str] = []
+        for s_pos, spid in enumerate(spids):
+            id_eff = _nid()
+            id_set = _nid()
+            id_fade = _nid()
+            node_type = "clickEffect" if s_pos == 0 else "withEffect"
+            inner_pars.append(
+                f'<p:par xmlns:p="{NS_P}">'
+                f'<p:cTn id="{id_eff}" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="{node_type}">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f'<p:childTnLst>'
+                f'<p:set><p:cBhvr><p:cTn id="{id_set}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+                f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+                f'<p:to><p:strVal val="visible"/></p:to></p:set>'
+                f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{id_fade}" dur="320"/>'
+                f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+                f'</p:childTnLst></p:cTn></p:par>'
+            )
+            added_spids.append(spid)
+        step_xml = (
+            f'<p:par xmlns:p="{NS_P}"><p:cTn id="{id_outer}" fill="hold">'
+            f'<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
+            f'<p:childTnLst><p:par><p:cTn id="{id_inner}" fill="hold">'
+            f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+            f'<p:childTnLst>{"".join(inner_pars)}</p:childTnLst>'
+            f'</p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
+        )
+        seq_children.append(parse_xml(step_xml))
+
+    # Per MS-OI29500：<p:bldP> 仅允许指向含 txBody 的 <p:sp>，并严守 <p:timing> 子序 tnLst -> bldLst -> extLst
+    text_sp_ids: set[int] = set()
+    sp_tree = sld.find(f".//{{{NS_P}}}cSld/{{{NS_P}}}spTree")
+    if sp_tree is not None:
+        for sp_el in sp_tree.findall(f".//{{{NS_P}}}sp"):
+            if sp_el.find(f"{{{NS_P}}}txBody") is None:
+                continue
+            c_nv_pr = sp_el.find(f"{{{NS_P}}}nvSpPr/{{{NS_P}}}cNvPr")
+            if c_nv_pr is not None and (c_nv_pr.get("id") or "").isdigit():
+                text_sp_ids.add(int(c_nv_pr.get("id")))
+
+    bld_targets = [sid for sid in added_spids if sid in text_sp_ids]
+    if bld_targets:
+        bld_lst = timing.find(qn("p:bldLst"))
+        if bld_lst is None:
+            bld_lst = OxmlElement("p:bldLst")
+            t_ext = timing.find(qn("p:extLst"))
+            if t_ext is not None:
+                t_ext.addprevious(bld_lst)
+            else:
+                timing.append(bld_lst)
+        existing_bld = {
+            int(el.get("spid"))
+            for el in bld_lst.findall(qn("p:bldP"))
+            if (el.get("spid") or "").isdigit()
+        }
+        for sid in bld_targets:
+            if sid not in existing_bld:
+                bld_lst.append(parse_xml(f'<p:bldP xmlns:p="{NS_P}" spid="{sid}" grpId="0"/>'))
+                existing_bld.add(sid)
+
+    return len(added_spids)
+
+
 def _petal_mask_custgeom_xml(hole_ratio: float = 0.145, steps: int = 14) -> str:
     """生成单形状反绕 4 瓣双弧尖花瓣镂空遮罩 <a:custGeom>（CW 外框 + CCW 有机四瓣窗孔）。"""
     cx = cy = 50000.0

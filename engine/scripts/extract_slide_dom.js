@@ -263,7 +263,8 @@
 
     const slideCs = getComputedStyle(slide);
     const bodyCs = getComputedStyle(document.body);
-    const slideBgColor = parseAlpha(slideCs.backgroundColor) > 0.01
+    const hasExplicitBg = parseAlpha(slideCs.backgroundColor) > 0.01;
+    const slideBgColor = hasExplicitBg
       ? slideCs.backgroundColor
       : (parseAlpha(bodyCs.backgroundColor) > 0.01 ? bodyCs.backgroundColor : 'rgb(255, 255, 255)');
     const slideBgImageCss = (slideCs.backgroundImage && slideCs.backgroundImage !== 'none') ? slideCs.backgroundImage : '';
@@ -284,6 +285,7 @@
       let animDur = null;
       let animOffset = null;
       let animTrigger = 'auto';
+      let clickStep = null;
       let pptxRot = null;
       let pptxShadow = '';
       let pptxFill = '';
@@ -330,10 +332,14 @@
             if (trig === 'click') animTrigger = 'click';
           }
         }
+        if (clickStep === null && cur.hasAttribute && (cur.hasAttribute('data-yf-step') || cur.hasAttribute('data-step'))) {
+          const rawSt = parseInt(cur.getAttribute('data-yf-step') || cur.getAttribute('data-step') || '', 10);
+          if (Number.isFinite(rawSt) && rawSt >= 1) clickStep = rawSt;
+        }
         cur = cur.parentElement;
       }
-      if (!morphId && !anim && !isHeader && pptxRot === null && !pptxShadow && !pptxFill) return null;
-      return { morphId, morphOwn, counter, anim, animOrder, animDelay, animDur, animOffset, animTrigger, pptxRot, pptxShadow, pptxFill, isHeader };
+      if (!morphId && !anim && clickStep === null && !isHeader && pptxRot === null && !pptxShadow && !pptxFill) return null;
+      return { morphId, morphOwn, counter, anim, animOrder, animDelay, animDur, animOffset, animTrigger, clickStep, pptxRot, pptxShadow, pptxFill, isHeader };
     };
 
     // Assign deterministic capture IDs for elements that need Playwright screenshot capture
@@ -516,7 +522,7 @@
 
     const slots = {};
     const collectSlots = () => {
-      const candidates = slide.querySelectorAll('[data-yf-native-chart], [data-yf-native-diagram], [data-yf-slot], [id]');
+      const candidates = slide.querySelectorAll('[data-yf-native-chart], [data-yf-advanced-chart], [data-yf-native-diagram], [data-yf-math], [data-yf-code], [data-yf-slot], [id]');
       for (const el of candidates) {
         if (isControlOrIgnored(el)) continue;
         const cs = getComputedStyle(el);
@@ -531,8 +537,14 @@
         };
         const chartId = (el.getAttribute('data-yf-native-chart') || '').trim();
         if (chartId) slots[`chart:${chartId}`] = box;
+        const advChartId = (el.getAttribute('data-yf-advanced-chart') || '').trim();
+        if (advChartId) slots[`advchart:${advChartId}`] = box;
         const diagId = (el.getAttribute('data-yf-native-diagram') || '').trim();
         if (diagId) slots[`diagram:${diagId}`] = box;
+        const mathId = (el.getAttribute('data-yf-math') || '').trim();
+        if (mathId) slots[`math:${mathId}`] = box;
+        const codeId = (el.getAttribute('data-yf-code') || '').trim();
+        if (codeId) slots[`code:${codeId}`] = box;
         const slotName = (el.getAttribute('data-yf-slot') || '').trim();
         if (slotName) slots[`slot:${slotName}`] = box;
         const domId = (el.getAttribute('id') || '').trim();
@@ -769,13 +781,14 @@
               const ratioMismatch = Math.abs(natRatio - boxRatio) / Math.max(natRatio, boxRatio) > 0.025;
               const hasFilter = cs.filter && cs.filter !== 'none';
               const hasClip = (cs.clipPath && cs.clipPath !== 'none') || isClippedByAncestor(el, r);
+              const cropMask = (el.getAttribute('data-yf-crop') || '').trim().toLowerCase();
               const needsCapture = Boolean(
                 tf.hasTransform ||
                 hasTransformedAncestor(el) ||
-                radiusPx >= 1.5 ||
+                (!cropMask && radiusPx >= 1.5) ||
                 ratioMismatch ||
                 hasFilter ||
-                hasClip ||
+                (!cropMask && hasClip) ||
                 effOpacity < 0.99 ||
                 (cs.objectFit === 'cover' && ratioMismatch) ||
                 (r.x < -1 || r.y < -1 || r.x + r.w > canvasW + 1 || r.y + r.h > canvasH + 1)
@@ -799,6 +812,7 @@
                 domOrder: ++domOrder,
                 motion,
               };
+              if (cropMask) imgItem.cropMask = cropMask;
               if (hasAnyBorder) {
                 imgItem.borders = {
                   top: [bt, btc],
@@ -1333,6 +1347,8 @@
         fontWeight = pcs.fontWeight === 'bold' ? 700 : 400;
       }
       const lsPx = pcs.letterSpacing === 'normal' ? 0.0 : ((parseFloat(pcs.letterSpacing) || 0.0) * visualScale.sx);
+      const anchorEl = parentEl && parentEl.closest ? parentEl.closest('a[href]') : null;
+      const runHref = anchorEl ? (anchorEl.getAttribute('href') || '').trim() : '';
       const styleKey = JSON.stringify([
         pcs.fontFamily,
         Math.round(fontSize * 10) / 10,
@@ -1341,6 +1357,7 @@
         pcs.color,
         Math.round(getEffectiveOpacity(parentEl) * 100) / 100,
         Math.round(lsPx * 10) / 10,
+        runHref,
       ]);
       const styleObj = {
         fontFamily: pcs.fontFamily,
@@ -1350,6 +1367,7 @@
         color: pcs.color,
         opacity: getEffectiveOpacity(parentEl),
         letterSpacingPx: lsPx,
+        href: runHref,
         styleKey,
       };
 
@@ -1600,6 +1618,7 @@
               opacity: ci.style.opacity,
               letterSpacingPx: ci.style.letterSpacingPx,
             };
+            if (ci.style.href) curRun.href = ci.style.href;
             runs.push(curRun);
           }
         }
@@ -1785,6 +1804,7 @@
     return {
       slideIdx,
       backgroundColor: slideBgColor,
+      hasExplicitBg,
       hasBackgroundImage: slideHasBgImage,
       backgroundImageCss: slideBgImageCss,
       motionPreset,

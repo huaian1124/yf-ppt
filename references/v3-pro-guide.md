@@ -1,0 +1,49 @@
+# yf-PPT v3.0 专业增强指南（按需查阅）
+
+本文档承接 v3.0 进阶能力，保持常规首稿入口极简；仅在需要下列能力时按节查阅。
+
+## 1. 14 套策展色板与单图/单色 OKLCH 设计系统
+
+- `scripts/motion_kit/palette.py` 内置 **14 套**非 Tailwind 策展色板：在原有 10 套基础上新增 `academic-slate`（学术冷灰×普鲁士蓝）、`blueprint-studio`（工科深青×暖铜）、`museum-umber`（博物深棕×羊皮金）、`atelier-silver`（高定暖银×朱红）。
+- 从参考图或单枚品牌主色一键生成色盲友好、零 Tailwind 且双向 WCAG 达标的 `web/theme.json`：
+
+```powershell
+python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polarity light --out "<deck>/web/theme.json" --compact
+```
+
+## 2. 真 OOXML 主题与官方 `.pptx` 模板直注
+
+- **新稿自动写入规范主题**：默认导出自动生成 `ppt/theme/theme1.xml`（`clrScheme` + `<a:ea>`/`<a:latin>` `fontScheme`），在 PowerPoint 中改主题色可联动。
+- **官方母版直注**：将学校/企业 `.pptx` 模板直接传给 `build.py first-draft`（或在 `yf-deck.json` 写 `"template": "assets/official.pptx"`），保留原母版 LOGO、页眉、页脚与主题，并将内容/图表/图解安全写入版心：
+
+```powershell
+& $py -X utf8 "<skill>/scripts/build.py" first-draft "<deck>" --template "<official.pptx>" --template-layout "空白"
+```
+
+- 也可先只读解析模板安全区与母版色板：调用 `scripts/ooxml_theme.py:inspect_template_master(path)` 获取与引擎一致的 144 DPI `safe_box_px`（标准 16:9 为 `1920×1080` 基准）、`reserved_zones` 与可直接复用的 `theme_json`。
+
+## 3. W3C `clreq` 光学微排版与整稿节奏体检
+
+- `scripts/verify_first_draft.py` 在 `quality` 中自动附加两项**非阻断**审阅报告（绝不按固定卡片数/色数机械扣分）：
+  - `quality.typography_notes`：检出中文标题末行孤字（`cjk-widow`）、数字与单位换行撕裂（`num-unit-split`）、行首避头标点（`clreq-line-start-punct`）与中英紧贴。
+  - `quality.deck_rhythm`：统计全稿版型分布与密度曲线，提示连续高密度纯文字堆砌或重心单侧长连漂移。
+- 编译器在 `≥32pt`（`64px`，`-10/-15`）与 `≥48pt`（`96px`，`-20/-25`）大标题未设自定义字距时自动施加克制光学负字距；HTML 端可用 `.yf-nowrap` 或 `scripts/typography.py:apply_cjk_optical_breaks` 保护数字与单位不断行。
+
+## 4. 杂志级图文构图与矢量裁切（`scripts/visual_framing.py`）
+
+- **焦点避让（Quiet Zone）**：调用 `detect_quiet_zone(img)` 自动推荐最佳文字口袋（`left`/`right`/`top`/`bottom`）、推荐字色与非线性缓动渐晕 `scrim_css`。
+- **原生矢量裁切**：在 `<img>` 上添加 `data-yf-crop="rounded|arch|capsule|diagonal-left|diagonal-right|circle"`，导出 PPTX 自动写入原生 OOXML 矢量蒙版（PowerPoint 内可双击调框）。
+- **文本超链接**：HTML `<a href="https://...">` 自动编译为 PPTX 原生可点击超链接（拦截 `javascript:` 等不安全协议）。
+
+## 5. 高阶出版图表、10 类原生图解、原生公式与代码
+
+- **4 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格），均配终点直标防碰撞算法与网页 SVG / PPTX 原生双端同步。
+- **10 类原生图解（`slides[].diagrams[]`）**：在 `flow`/`layers`/`matrix`/`timeline` 外新增 `architecture`（含纵贯总柱）、`funnel`、`cycle`、`tree`、`hub_spoke`、`swimlane`，支持 `check_diagram_overflow` 密度自检。
+- **原生 OMML 公式与多 Run 高亮代码（`slides[].math_blocks[]` / `slides[].code_blocks[]`）**：零 TeXLive 依赖，常见 LaTeX 语法直出可双击编辑 `<m:oMath>`；代码块编译为单文本框多 `<a:r>` 彩色等宽可复制代码，支持 `data-yf-math` / `data-yf-code` DOM 槽位对齐。
+
+## 6. 原生点击步进、双屏演讲台、真机 COM 导图与增量构建
+
+- **原生点击步进**：在 HTML 元素标注 `data-yf-step="1..N"`，网页端与 PPTX 同步生成按序点击揭露（OOXML `<p:timing>` `clickEffect`），静态与打印终态 100% 完整可见。
+- **离线双屏演讲台与审阅快捷键（`dist/deck.html`）**：`S` 键开演讲者视图（`BroadcastChannel` 双屏同步 + 结构化讲稿/Q&A + 配速倒计时），`G` 键灰度审视层级，`R` 键 12 栏/8px 网格标尺，`M` 键透传本页转场/翻页/Morph 锚点。
+- **结构化讲稿与讲义导出**：`slides[].notes` 支持 `{"talk","duration_sec","cue","qa"}`，运行 `scripts/handout.py "<deck>" --render-dir "<shots>"` 生成独立可打印讲义 HTML。
+- **Windows 真机 COM 导图与增量重建**：`verify_deck.py --render-backend auto|powerpoint|wps|libreoffice` 自动探测本机 PowerPoint/WPS COM 无头导图并安全回退 LibreOffice；`build.py first-draft "<deck>" --only-slides 3,7` 增量重抽目标页及相邻 Morph 页；`scripts/defect_crops.py "<shots>" --report dist/deck.first-draft.json` 生成坏页特写拼图。

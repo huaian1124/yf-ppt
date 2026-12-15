@@ -22,6 +22,8 @@ if str(SCRIPT_DIR) not in sys.path:
 from morph_geometry import change, duration
 from native_charts import audit_charts
 from text_review import PERIOD, PUNCT, analyze_morph_pair_semantics, check_region, critical, detect_layout_overlaps, headline_rank, similar
+from deck_rhythm import audit_deck_rhythm
+from typography import audit_cjk_typography
 from motion_kit.palette import AI_PURPLE_BLUE_HEXES, detect_tailwind_hexes, wcag_contrast, hex_to_oklch
 
 NS = {
@@ -88,11 +90,19 @@ def hidden(shape):
     return bool(shape._element.xpath("./*/p:cNvPr[@hidden='1' or @hidden='true']"))
 
 
+_OMATH_TAG = "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath"
+
+
 def editable_items(shapes, *, leaves=None):
     if leaves is None:
         leaves = _iter_leaf_shapes_with_bounds(shapes)
     for shape, *_ in leaves:
-        if shape.has_chart or shape.has_table or (shape.has_text_frame and shape.text.strip()):
+        if (
+            shape.has_chart
+            or shape.has_table
+            or (shape.has_text_frame and shape.text.strip())
+            or (shape.has_text_frame and shape._element.find(f".//{_OMATH_TAG}") is not None)
+        ):
             yield shape
 
 
@@ -497,6 +507,8 @@ def audit(
     blinds_pages: list[int] = []
     fan_pages: list[int] = []
     slide_text_records: list[dict] = []
+    slide_typo_inputs: list[dict] = []
+    slide_rhythm_inputs: list[dict] = []
     text_layouts = []
     layout_overlaps: list[dict] = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
@@ -817,6 +829,33 @@ def audit(
             "valid_defense_anchors": valid_defense_anchors,
             "incomplete_defense_anchor": incomplete_defense_anchor,
         })
+        slide_typo_inputs.append({"page": page, "title": headline, "texts": list(slide_texts)})
+        center_x = (
+            round(sum(x + w / 2.0 for x, _, w, _ in text_origins) / len(text_origins), 3)
+            if text_origins
+            else 0.5
+        )
+        slide_rhythm_inputs.append({
+            "page": page,
+            "char_count": len(joined_txt),
+            "text_box_count": len(text_origins),
+            "object_count": len(native),
+            "max_font_pt": max_title_pt,
+            "has_chart": any(item.has_chart for item in native) or any(
+                str(getattr(s, "name", "")).startswith("advchart-")
+                for s, _, _, _, _ in leaf_shapes
+            ),
+            "has_table": any(item.has_table for item in native),
+            "has_diagram": any(
+                str(getattr(s, "name", "")).startswith(("!!diag-", "diag-"))
+                or "diagram" in str(getattr(s, "name", "")).lower()
+                for s, _, _, _, _ in leaf_shapes
+            ),
+            "has_media": bool(has_content_visual or has_large_bg_pic),
+            "has_decision": has_decision_prim,
+            "has_defense": has_defense_prim,
+            "center_x_ratio": center_x,
+        })
         if dec_nums_on_page:
             for m_step in CN_STEP_RE.finditer(joined_txt):
                 raw_s = m_step.group(1)
@@ -1125,6 +1164,8 @@ def audit(
         "chart_integrity": chart_report,
         "background_risks": background_risks,
         "layout_overlaps": layout_overlaps,
+        "typography_notes": audit_cjk_typography(slide_typo_inputs),
+        "deck_rhythm": audit_deck_rhythm(slide_rhythm_inputs),
         "review_pages": [p["page"] for p in pages if p["review"]],
         "rotated_morph_pairs": rotated_morph_pairs,
         "rhythm_transitions": rhythm_pairs,

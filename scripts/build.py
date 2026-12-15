@@ -467,6 +467,27 @@ def resolve_slot_boxes(meta: dict, compiled_slides: list[dict], canvas: tuple[fl
                     slot_map, diag.get("slot"), f"diagram:{did}" if did else None,
                     canvas, min_w=160.0, min_h=120.0, label=f"第 {page_no} 页图解 {did}",
                 )
+        for adv in entry.get("advanced_charts") or []:
+            if adv.get("box") is None:
+                cid = str(adv.get("id") or "")
+                adv["box"] = _lookup_slot_box(
+                    slot_map, adv.get("slot"), f"advchart:{cid}" if cid else None,
+                    canvas, min_w=160.0, min_h=120.0, label=f"第 {page_no} 页高阶图表 {cid}",
+                )
+        for mb in entry.get("math_blocks") or []:
+            if mb.get("box") is None:
+                mid = str(mb.get("id") or "")
+                mb["box"] = _lookup_slot_box(
+                    slot_map, mb.get("slot"), f"math:{mid}" if mid else None,
+                    canvas, min_w=120.0, min_h=60.0, label=f"第 {page_no} 页公式 {mid}",
+                )
+        for cb in entry.get("code_blocks") or []:
+            if cb.get("box") is None:
+                cid = str(cb.get("id") or "")
+                cb["box"] = _lookup_slot_box(
+                    slot_map, cb.get("slot"), f"code:{cid}" if cid else None,
+                    canvas, min_w=180.0, min_h=100.0, label=f"第 {page_no} 页代码块 {cid}",
+                )
         for layer in entry.get("motion_layers") or []:
             if isinstance(layer, dict) and layer.get("slot") and layer.get("box") is None:
                 kind = str(layer.get("type") or "layer")
@@ -477,50 +498,97 @@ def resolve_slot_boxes(meta: dict, compiled_slides: list[dict], canvas: tuple[fl
     return resolved
 
 
+def _ensure_scripts_path() -> None:
+    scripts_dir = str(SKILL / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+
+
 def add_editable_details(
-    path: Path, meta: dict, deck_dir: Path | None = None, *, bindings=(), review_refs=()
+    path: Path,
+    meta: dict,
+    deck_dir: Path | None = None,
+    *,
+    bindings=(),
+    review_refs=(),
+    template_used: bool = False,
+    font_profile: str | None = None,
 ) -> None:
-    from html_to_pptx import EMU_PER_PX
+    from html_to_pptx import EMU_PER_PX, map_fonts
     from pptx import Presentation
 
     pptx = Presentation(path)
     slides = meta["slides"]
     if len(pptx.slides) != len(slides):
         raise ValueError(f"PPTX 有 {len(pptx.slides)} 页，项目清单有 {len(slides)} 页。")
-    canvas = meta.get("canvas")
+    canvas = None if template_used else meta.get("canvas")
     if canvas is None:
         canvas = (pptx.slide_width / EMU_PER_PX, pptx.slide_height / EMU_PER_PX)
     width, height = canvas
     if width <= 0 or height <= 0:
         raise ValueError("画布宽高必须为正数。")
     px, py = pptx.slide_width / width, pptx.slide_height / height
-    sys.path.insert(0, str(SKILL / "scripts"))
+    _ensure_scripts_path()
     from motion_kit.palette import load_deck_palette
 
     deck_palette = load_deck_palette(deck_dir or path.parent.parent)
+    if not template_used:
+        try:
+            from ooxml_theme import apply_ooxml_theme
+
+            eff_profile = font_profile or (
+                "windows" if sys.platform == "win32" else ("macos" if sys.platform == "darwin" else "cross-platform")
+            )
+            latin_f, ea_f, _ = map_fonts("", 400, font_profile=eff_profile)
+            apply_ooxml_theme(pptx, deck_palette, latin_font=latin_f, ea_font=ea_f)
+        except (ImportError, OSError, ValueError) as exc:
+            print(f"yf-PPT 主题写入提示：{exc}", file=sys.stderr)
     from text_review import set_title
     has_diagrams = any(entry.get("diagrams") for entry in slides)
     if has_diagrams:
         from native_diagrams import add_native_diagram
+    has_adv_charts = any(entry.get("advanced_charts") for entry in slides)
+    if has_adv_charts:
+        from advanced_charts import add_advanced_chart
+    has_math = any(entry.get("math_blocks") for entry in slides)
+    has_code = any(entry.get("code_blocks") for entry in slides)
+    if has_math or has_code:
+        from native_math_code import add_native_code_block, add_native_math_block
+    def _check_box(item: dict, kind_label: str) -> None:
+        item_id = str(item.get("id") or "").strip()
+        if not item_id:
+            raise ValueError(f"{kind_label}缺少 id。")
+        box = item.get("box")
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            raise ValueError(f"{kind_label} {item_id} 缺少合法 box 坐标。")
+        bx, by, bw, bh = [float(v) for v in box]
+        if bw <= 0 or bh <= 0 or bx < -1.0 or by < -1.0 or bx + bw > width + 1.0 or by + bh > height + 1.0:
+            raise ValueError(f"{kind_label}超出画布：{item_id}")
+
     for slide, entry in zip(pptx.slides, slides):
         set_title(slide, entry.get("title"))
         for chart in entry.get("charts", []):
-            x, y, w, h = chart["box"]
-            if x + w > width + 1.0 or y + h > height + 1.0:
-                raise ValueError(f"图表超出画布：{chart['id']}")
+            _check_box(chart, "图表")
             pptx_chart(slide, chart, px, py, palette=deck_palette)
+        for adv in entry.get("advanced_charts", []):
+            _check_box(adv, "高阶图表")
+            add_advanced_chart(slide, adv, px, py, palette=deck_palette)
         for diag in entry.get("diagrams", []):
-            x, y, w, h = diag["box"]
-            if x + w > width + 1.0 or y + h > height + 1.0:
-                raise ValueError(f"图解超出画布：{diag['id']}")
+            _check_box(diag, "图解")
             add_native_diagram(slide, diag, px, py, palette=deck_palette)
-        notes = entry.get("notes", "")
-        if entry.get("sources"):
-            notes = "\n\n".join(filter(None, (notes, "资料来源\n" + "\n".join(entry["sources"]))))
+        for mb in entry.get("math_blocks", []):
+            _check_box(mb, "公式")
+            add_native_math_block(slide, mb, px, py, palette=deck_palette)
+        for cb in entry.get("code_blocks", []):
+            _check_box(cb, "代码块")
+            add_native_code_block(slide, cb, px, py, palette=deck_palette)
+        from handout import format_speaker_notes_text
+
+        notes = format_speaker_notes_text(entry)
         if notes:
             slide.notes_slide.notes_text_frame.text = notes
     if any(entry.get("motion_layers") for entry in slides):
-        sys.path.insert(0, str(SKILL / "scripts"))
+        _ensure_scripts_path()
         from motion_kit import apply_deck_motion_layers
 
         apply_deck_motion_layers(pptx, meta, deck_dir or path.parent.parent)
@@ -578,7 +646,14 @@ def _motion_layer_asset_fingerprints(meta: dict, deck_dir: Path | None) -> list[
     return fingerprints
 
 
-def pptx_input_digest(bundled: bytes, meta: dict, deck_dir: Path | None = None) -> str:
+def pptx_input_digest(
+    bundled: bytes,
+    meta: dict,
+    deck_dir: Path | None = None,
+    *,
+    template_path: Path | None = None,
+    template_layout: str | None = None,
+) -> str:
     digest = hashlib.sha256(bundled)
     # 纳入实际参与尾页智能路由、动效染色与动效图层图片内容的全部输入，避免改标题或同名换图后预览仍提供旧稿
     annotations = [
@@ -593,6 +668,23 @@ def pptx_input_digest(bundled: bytes, meta: dict, deck_dir: Path | None = None) 
             sort_keys=True,
         ).encode("utf-8")
     )
+    tpl_raw = template_path or (
+        ((deck_dir / str(meta["template"])).resolve() if deck_dir is not None else Path(str(meta["template"])))
+        if meta.get("template")
+        else None
+    )
+    if any(row.get(k) for row in meta["slides"] for k in ("advanced_charts", "math_blocks", "code_blocks")):
+        extra_v3 = [
+            {k: row.get(k) for k in ("advanced_charts", "math_blocks", "code_blocks") if row.get(k)}
+            for row in meta["slides"]
+        ]
+        digest.update(b"\0V3:")
+        digest.update(json.dumps(extra_v3, sort_keys=True).encode("utf-8"))
+    if tpl_raw is not None:
+        tpl_fp = _sha256_file(tpl_raw) if tpl_raw.is_file() else "__MISSING_TEMPLATE__"
+        eff_layout = template_layout if template_layout is not None else (meta.get("template_layout") or "")
+        digest.update(b"\0TPL:")
+        digest.update(f"{tpl_fp}|{eff_layout}".encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -917,6 +1009,72 @@ def export_stage(dist: Path):
         _rmtree_safe(stage)
 
 
+def parse_only_slides_spec(raw: str | None, total_slides: int) -> set[int]:
+    """解析 --only-slides 参数（如 '3,7' 或 '2-4'），校验边界并返回 1-based 页码集合。"""
+    if not raw or not str(raw).strip():
+        return set()
+    selected: set[int] = set()
+    for part in str(raw).split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            bounds = tok.split("-", 1)
+            if not (bounds[0].strip().isdigit() and bounds[1].strip().isdigit()):
+                raise ValueError(f"非法 --only-slides 范围：{tok!r}")
+            a, b = int(bounds[0].strip()), int(bounds[1].strip())
+            if a < 1 or b < a or b > total_slides:
+                raise ValueError(f"--only-slides 范围越界：{tok!r}（有效页码 1..{total_slides}）")
+            selected.update(range(a, b + 1))
+        else:
+            if not tok.isdigit():
+                raise ValueError(f"非法 --only-slides 页码：{tok!r}")
+            n = int(tok)
+            if n < 1 or n > total_slides:
+                raise ValueError(f"--only-slides 页码越界：{n}（有效页码 1..{total_slides}）")
+            selected.add(n)
+    return selected
+
+
+_STAGE_META_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bid=["\']yf-stage-meta["\'][^>]*>.*?</script>', re.I | re.S
+)
+
+
+def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
+    """仅向含 deck_shell 演讲台的页面注入防 XSS 的 JSON 元数据，不污染无壳静态 HTML。"""
+    if 'id="deck-stage"' not in html_text and "yf-presenter-drawer" not in html_text:
+        return html_text
+    _ensure_scripts_path()
+    from handout import normalize_slide_notes
+
+    slides_payload: list[dict] = []
+    for row in meta.get("slides") or []:
+        norm = normalize_slide_notes(row)
+        layers = []
+        for lyr in row.get("motion_layers") or []:
+            if isinstance(lyr, dict):
+                ltype = str(lyr.get("type") or "")
+                kind = str(lyr.get("kind") or lyr.get("mode") or "")
+                layers.append(f"{ltype}:{kind}" if kind else ltype)
+        slides_payload.append({
+            "title": str(row.get("title") or ""),
+            "notes": norm["talk"],
+            "duration_sec": norm["duration_sec"],
+            "cue": norm["cue"],
+            "qa": norm["qa"],
+            "motion_summary": [x for x in layers if x],
+        })
+    safe_json = json.dumps({"slides": slides_payload}, ensure_ascii=False).replace("<", "\\u003c")
+    tag = f'<script type="application/json" id="yf-stage-meta">{safe_json}</script>'
+    if _STAGE_META_SCRIPT_RE.search(html_text):
+        return _STAGE_META_SCRIPT_RE.sub(lambda _: tag, html_text, count=1)
+    body_end = re.search(r"</body\s*>", html_text, re.I)
+    if body_end:
+        return html_text[: body_end.start()] + tag + "\n" + html_text[body_end.start() :]
+    return html_text + "\n" + tag
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
     parser.add_argument("action", choices=("preview", "export", "first-draft"))
@@ -924,6 +1082,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     parser.add_argument("--out-name", default=None, help="导出/预览目标 PPTX 文件名（默认 deck.pptx；preview 未指定时自动追踪最近导出文件）")
     parser.add_argument("--no-strict-aesthetic", action="store_true", help="首稿构建时关闭必过反 AI 味与尾页红线阻断（默认开启以与严格验收一致）")
+    parser.add_argument("--template", type=Path, default=None, help="可选：官方 .pptx 模板路径，继承原母版/主题/LOGO 并在安全区原生直注")
+    parser.add_argument("--template-layout", dest="template_layout", default=None, help="配合 --template 指定目标版式名称关键词")
+    parser.add_argument("--only-slides", dest="only_slides", default=None, help="可选：仅增量重抽指定页（如 '3,7' 或 '2-4'，缺缓存时自动安全回退全量）")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
@@ -935,6 +1096,18 @@ def main(argv: list[str] | None = None) -> None:
     if (not isinstance(meta, dict) or not isinstance(meta.get("slides"), list)
             or not meta["slides"] or not all(isinstance(row, dict) for row in meta["slides"])):
         raise ValueError("清单 slides 需要非空的页面对象列表。")
+    template_path: Path | None = None
+    template_layout: str | None = args.template_layout or (str(meta.get("template_layout") or "") or None)
+    raw_tpl = args.template or (meta.get("template") if meta.get("template") else None)
+    if raw_tpl is not None:
+        cand_tpl = Path(raw_tpl)
+        if not cand_tpl.is_absolute():
+            cand_tpl = (deck / cand_tpl).resolve()
+        else:
+            cand_tpl = cand_tpl.resolve()
+        if not cand_tpl.is_file():
+            raise FileNotFoundError(f"指定的官方模板不存在：{cand_tpl}")
+        template_path = cand_tpl
     entry = deck / "web" / "index.html"
     parts = entry.parent / "slides"
     ratio = str(meta.get("ratio", "16:9")).strip().replace("/", ":").replace("×", "x")
@@ -963,11 +1136,31 @@ def main(argv: list[str] | None = None) -> None:
         source, bindings, chart_delivery_report = prepare_charts_with_report(
             source, meta, previous_snapshot=prev_chart_snapshot
         )
+        _ensure_scripts_path()
+        deck_pal_html = None
         if any(row.get("diagrams") for row in meta.get("slides") or []) or "data-yf-native-diagram" in source.lower():
             from motion_kit.palette import load_deck_palette
             from native_diagrams import prepare_diagrams
 
-            source, _ = prepare_diagrams(source, meta, palette=load_deck_palette(deck))
+            deck_pal_html = deck_pal_html or load_deck_palette(deck)
+            source, _ = prepare_diagrams(source, meta, palette=deck_pal_html)
+        if any(row.get("advanced_charts") for row in meta.get("slides") or []) or "data-yf-advanced-chart" in source.lower():
+            from advanced_charts import prepare_advanced_charts
+            from motion_kit.palette import load_deck_palette
+
+            deck_pal_html = deck_pal_html or load_deck_palette(deck)
+            source, _ = prepare_advanced_charts(source, meta, palette=deck_pal_html)
+        if (
+            any(row.get("math_blocks") or row.get("code_blocks") for row in meta.get("slides") or [])
+            or "data-yf-math" in source.lower()
+            or "data-yf-code" in source.lower()
+        ):
+            from motion_kit.palette import load_deck_palette
+            from native_math_code import prepare_math_code_blocks
+
+            deck_pal_html = deck_pal_html or load_deck_palette(deck)
+            source, _ = prepare_math_code_blocks(source, meta, palette=deck_pal_html)
+        source = _inject_stage_meta_json(source, meta)
         bundled = offline_html(deck, entry, source).encode("utf-8")
         canvas = CANVAS_MARKER.search(source)
         if canvas:
@@ -1010,31 +1203,71 @@ def main(argv: list[str] | None = None) -> None:
             if not args.html_only:
                 output = tmp / "deck.pptx"
                 charts = [chart["id"] for row in meta["slides"] for chart in row.get("charts", [])]
+                adv_charts = [c["id"] for row in meta["slides"] for c in row.get("advanced_charts", [])]
                 diagrams = [diag["id"] for row in meta["slides"] for diag in row.get("diagrams", [])]
-                # 临时隐藏网页绘制的图表与结构图解，保留其 DOM 布局盒尺寸供原生对象精确落位。
+                math_blocks = [m["id"] for row in meta["slides"] for m in row.get("math_blocks", [])]
+                code_blocks = [c["id"] for row in meta["slides"] for c in row.get("code_blocks", [])]
+                # 临时隐藏网页绘制的图表、图解、公式与代码，保留其 DOM 布局盒尺寸供原生对象精确落位。
                 native_source = entry
                 try:
-                    if charts or diagrams or bindings:
+                    if charts or adv_charts or diagrams or math_blocks or code_blocks or bindings:
                         with NamedTemporaryFile(mode="w", suffix=".html", prefix=".yf-native-", dir=entry.parent,
                                                 encoding="utf-8", delete=False) as editable:
                             native_source = Path(editable.name)
                             hide = (
                                 "<style>[data-yf-native-chart],[data-yf-native-chart] *,"
-                                "[data-yf-native-diagram],[data-yf-native-diagram] *{visibility:hidden!important}</style>"
+                                "[data-yf-advanced-chart],[data-yf-advanced-chart] *,"
+                                "[data-yf-native-diagram],[data-yf-native-diagram] *,"
+                                "[data-yf-math],[data-yf-math] *,"
+                                "[data-yf-code],[data-yf-code] *{visibility:hidden!important}</style>"
                             )
                             head = re.search(r"</head\s*>", source, re.I)
                             index = head.start() if head else 0
                             editable.write(source[:index] + hide + source[index:])
                     from html_to_pptx import compile_html_to_pptx
+                    from motion_kit.palette import load_deck_palette
 
-                    result = compile_html_to_pptx(
-                        native_source,
-                        output,
-                        reuse_page=assembled,
-                        font_profile="windows" if sys.platform == "win32" else (
+                    deck_pal = load_deck_palette(deck)
+                    only_slides_set = parse_only_slides_spec(args.only_slides, len(meta["slides"]))
+                    cache_path = dist / ".yf-slide-cache.json"
+                    cached_manifest = None
+                    if only_slides_set:
+                        # 自动扩展相邻页保障 Morph 联动一致性；无有效缓存则安全回退全量
+                        expanded = set(only_slides_set)
+                        for pno in list(only_slides_set):
+                            if pno > 1:
+                                expanded.add(pno - 1)
+                            if pno < len(meta["slides"]):
+                                expanded.add(pno + 1)
+                        only_slides_set = expanded
+                        if cache_path.is_file():
+                            try:
+                                raw_c = json.loads(cache_path.read_text(encoding="utf-8"))
+                                if isinstance(raw_c, dict) and raw_c.get("manifest_version") == 1:
+                                    cached_manifest = raw_c
+                            except (OSError, ValueError):
+                                cached_manifest = None
+                        if cached_manifest is None:
+                            print("yf-PPT 增量提示：未找到可用页面缓存，已自动回退全量构建。", file=sys.stderr)
+                            only_slides_set = set()
+
+                    staged_cache = tmp / ".yf-slide-cache.json"
+                    compile_kwargs = {
+                        "reuse_page": assembled,
+                        "font_profile": "windows" if sys.platform == "win32" else (
                             "macos" if sys.platform == "darwin" else "cross-platform"
                         ),
-                    )
+                        "deck_palette": deck_pal,
+                        "save_manifest_path": staged_cache,
+                    }
+                    if only_slides_set and cached_manifest is not None:
+                        compile_kwargs["only_slides"] = only_slides_set
+                        compile_kwargs["cached_manifest"] = cached_manifest
+                    if template_path is not None:
+                        compile_kwargs["template_path"] = template_path
+                        if template_layout:
+                            compile_kwargs["template_layout"] = template_layout
+                    result = compile_html_to_pptx(native_source, output, **compile_kwargs)
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
                         raise ValueError("PPTX 结构检查未通过\n" + "\n".join(map(str, issues)))
@@ -1047,11 +1280,16 @@ def main(argv: list[str] | None = None) -> None:
                     add_editable_details(
                         output, resolved_meta, deck, bindings=bindings,
                         review_refs=chart_delivery_report.get("review_refs") or (),
+                        template_used=template_path is not None,
                     )
                     if args.action == "first-draft":
                         from verify_first_draft import audit
 
-                        outcome = audit(output, strict_aesthetic=not args.no_strict_aesthetic)
+                        outcome = audit(
+                            output,
+                            strict_aesthetic=not args.no_strict_aesthetic,
+                            delivery_mode="template" if template_path is not None else "auto",
+                        )
                         for message in outcome["quality"]["motion_review"].get("advice", ()):
                             print(f"yf-PPT 转场复核：{message}", file=sys.stderr)
                         for field in ("value_diffs", "count_checks", "stale_reviews"):
@@ -1067,7 +1305,11 @@ def main(argv: list[str] | None = None) -> None:
                     out_sha = (outcome.get("sha256") if draft_report is not None else None) or _sha256_file(output)
                     receipt = tmp / "deck.pptx.yf.json"
                     receipt.write_text(json.dumps({"type": "yf-pptx",
-                                                   "input": pptx_input_digest(bundled, meta, deck),
+                                                   "input": pptx_input_digest(
+                                                       bundled, meta, deck,
+                                                       template_path=template_path,
+                                                       template_layout=template_layout,
+                                                   ),
                                                    "output": out_sha}), encoding="utf-8")
                     out_name = _normalize_out_name(args.out_name)
                     final_pptx = dist / out_name
@@ -1104,6 +1346,9 @@ def main(argv: list[str] | None = None) -> None:
                 replacements.append((latest_pointer, dist / LATEST_PPTX_POINTER))
             if staged_chart_snapshot is not None:
                 replacements.append((staged_chart_snapshot, dist / ".yf-chart-snapshot.json"))
+            staged_cache_file = tmp / ".yf-slide-cache.json"
+            if staged_cache_file.is_file():
+                replacements.append((staged_cache_file, dist / ".yf-slide-cache.json"))
             stage_review(tmp, replacements, html_committed=True, pptx_committed=receipt is not None,
                          exported_pptx_name=out_name if receipt is not None else None,
                          pptx_sha256=out_sha, pptx_origin=output if receipt is not None else None)
