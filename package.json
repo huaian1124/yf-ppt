@@ -1,6 +1,6 @@
 {
   "name": "dsh-yf-ppt",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "yf-PPT skill for editable PowerPoint and offline slides in DeepSeek Harness",
   "type": "module",
   "main": "./dsh-plugin.mjs",

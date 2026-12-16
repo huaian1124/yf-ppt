@@ -45,8 +45,8 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v240_2k_antislop_and_palette", "test_v250_apple_and_essay_finale",
     "test_v250_theater_and_archetypes", "test_v260_smart_finale", "test_v270_release_integrity",
     "test_v280_review_fixes", "test_v290_review_fixes", "test_v300_wave1_foundation",
-    "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_verify_summary",
-    "dsh_plugin.test.mjs",
+    "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics",
+    "test_verify_summary", "dsh_plugin.test.mjs",
 )
 
 

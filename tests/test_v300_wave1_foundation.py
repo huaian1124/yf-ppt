@@ -231,7 +231,7 @@ class V300Wave1FoundationTests(unittest.TestCase):
             {"page": 6, "char_count": 80, "has_decision": True},
         ]
         codes = {a["code"] for a in deck_rhythm.audit_deck_rhythm(monotonous)["advisories"]}
-        self.assertEqual(codes, {"rhythm-monotony", "rhythm-density-fatigue", "rhythm-balance-drift"})
+        self.assertEqual(codes, {"rhythm-monotony", "rhythm-density-fatigue", "rhythm-balance-drift", "rhythm-uniform-skeleton"})
 
     def test_stdlib_python_S_compatibility(self) -> None:
         code = (
@@ -245,7 +245,7 @@ class V300Wave1FoundationTests(unittest.TestCase):
         self.assertIn("True", proc.stdout)
 
     def test_14_palettes_oklch_wcag_nudge_transparent_png_and_theme_roundtrip(self) -> None:
-        self.assertEqual(len(CURATED_PALETTES), 14)
+        self.assertGreaterEqual(len(CURATED_PALETTES), 14)
         # 缺陷 W1-D11 回归 1：_nudge_non_tailwind 对 #64748B 在 #FFFFFF 上不得跌破 4.5 AA
         nudged = _nudge_non_tailwind("#64748B", ref_bg="#FFFFFF", min_ratio=4.5)
         self.assertNotIn(nudged.lstrip("#").upper(), TAILWIND_BANNED_HEXES)

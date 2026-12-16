@@ -330,7 +330,7 @@ def _build_font_faces(font_style: str) -> tuple[str, str, str, str, str]:
       font-style: normal;
     }}"""
 
-    if style == "editorial-tech":
+    if style in ("editorial-tech", "editorial-serif"):
         # 高级双字体强对比：人文锐利衬线大标 × 现代无衬线正文 × 工业精密等宽数字
         display_stack = "'Georgia', 'Fraunces', 'Noto Serif SC', 'Source Han Serif SC', 'BrandSerif', 'STSongti-SC-Bold', 'Songti SC', serif"
         body_stack = "'Segoe UI', 'Plus Jakarta Sans', 'Noto Sans SC', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Microsoft YaHei', sans-serif"
@@ -367,9 +367,9 @@ def _build_font_faces(font_style: str) -> tuple[str, str, str, str, str]:
         num_stack = "'Plus Jakarta Sans', 'LXGW WenKai Lite', 'LXGWWenKai', sans-serif"
         mono_stack = "'IBM Plex Mono', 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace"
     else:  # 'sans' (default modern display + body)
-        display_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandDisplay', 'Hiragino Sans GB', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
-        body_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
-        num_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandNumeric', 'Microsoft YaHei', sans-serif"
+        display_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandDisplay', 'Noto Sans SC', 'Hiragino Sans GB', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
+        body_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandSans', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif"
+        num_stack = "'Plus Jakarta Sans', 'MiSans', 'AlibabaPuHuiTi3', 'BrandNumeric', 'Noto Sans SC', 'Microsoft YaHei', sans-serif"
         mono_stack = "'JetBrains Mono', 'IBM Plex Mono', 'SFMono-Regular', Menlo, Consolas, monospace"
 
     return shared_faces, display_stack, body_stack, num_stack, mono_stack
@@ -1182,6 +1182,24 @@ def assemble_deck_html(
     .layout-pocket {{ position: relative; display: flex; flex-direction: column; justify-content: center; width: var(--pocket-w, 46%); max-width: 880px; height: 100%; padding: var(--margin-y) var(--margin-x); }}
     .layout-pocket.is-right {{ margin-left: auto; }}
     .glass-clear-dim {{ background: rgba(12, 14, 18, 0.35); }}
+    /* v3.1.0 无框中式高审美排版与纯 Morph 空间运镜原子类（单层 linear-gradient 直出 <a:gradFill>） */
+    .type-mega {{ font-size: 96px; line-height: 1.06; font-weight: 700; letter-spacing: 0.005em; color: var(--text-primary, var(--ink)); }}
+    .type-micro {{ font-size: 22px; line-height: 1.4; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary, var(--ink-muted)); }}
+    .type-ghost-num {{ font-family: var(--font-num, var(--font-sans)); font-size: 168px; line-height: 0.92; font-weight: 700; opacity: 0.14; font-variant-numeric: tabular-nums; pointer-events: none; }}
+    .rule-hairline {{ display: block; width: 100%; height: 1px; background: var(--hairline, rgba(128,128,128,0.28)); border: 0; margin: 0; }}
+    .seal-mark {{ display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; border: 1.5px solid var(--accent-text, var(--accent)); color: var(--accent-text, var(--accent)); font-size: 20px; font-weight: 700; letter-spacing: 0.12em; border-radius: 3px; }}
+    .scrim-left {{ position: absolute; inset: 0 auto 0 0; width: 62%; pointer-events: none; background: linear-gradient(to left, rgba(14,16,19,0.00) 0%, rgba(14,16,19,0.28) 38%, rgba(14,16,19,0.72) 76%, rgba(14,16,19,0.88) 100%); }}
+    .scrim-right {{ position: absolute; inset: 0 0 0 auto; width: 62%; pointer-events: none; background: linear-gradient(to right, rgba(14,16,19,0.00) 0%, rgba(14,16,19,0.28) 38%, rgba(14,16,19,0.72) 76%, rgba(14,16,19,0.88) 100%); }}
+    .scrim-bottom {{ position: absolute; inset: auto 0 0 0; height: 52%; pointer-events: none; background: linear-gradient(to bottom, rgba(14,16,19,0.00) 0%, rgba(14,16,19,0.34) 42%, rgba(14,16,19,0.82) 100%); }}
+    .morph-rail-track {{ position: absolute; left: 120px; right: 120px; bottom: 56px; height: 2px; background: var(--hairline, rgba(128,128,128,0.28)); }}
+    .morph-rail-thumb {{ position: absolute; left: 120px; bottom: 54px; width: 160px; height: 6px; border-radius: 3px; background: var(--accent-text, var(--accent)); }}
+    .morph-gallery-card {{ position: absolute; border-radius: 16px; overflow: hidden; will-change: transform, opacity; }}
+    .morph-arc-dial {{ position: absolute; border-radius: 50%; border: 1.5px solid var(--hairline, rgba(128,128,128,0.32)); will-change: transform; }}
+    [data-yf-crop="semicircle-right"] {{ border-radius: 9999px 0 0 9999px; }}
+    [data-yf-crop="semicircle-left"] {{ border-radius: 0 9999px 9999px 0; }}
+    [data-yf-crop="diamond"] {{ clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%); }}
+    .cinema-bar-top {{ position: absolute; left: 0; top: 0; width: 1920px; height: 72px; background: #0E1013; z-index: 5; pointer-events: none; }}
+    .cinema-bar-bottom {{ position: absolute; left: 0; bottom: 0; width: 1920px; height: 72px; background: #0E1013; z-index: 5; pointer-events: none; }}
     @media (prefers-reduced-motion: reduce) {{
       [data-anim], [data-yf-glass] {{ transition: opacity 200ms ease !important; animation: none !important; }}
     }}
@@ -1971,6 +1989,18 @@ def assemble_deck_html(
               sy = u;
             }}
             const baseTf = csTo.transform && csTo.transform !== 'none' ? csTo.transform : '';
+            const parseRotDeg = (tf) => {{
+              if (!tf || tf === 'none') return 0;
+              const m = tf.match(/matrix(?:3d)?\\(([^)]+)\\)/);
+              if (!m) return 0;
+              const p = m[1].split(',').map((v) => parseFloat(v.trim()));
+              if (p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return 0;
+              return Math.atan2(p[1], p[0]) * 180 / Math.PI;
+            }};
+            let dRot = parseRotDeg(csFrom.transform) - parseRotDeg(csTo.transform);
+            if (dRot > 180) dRot -= 360;
+            if (dRot < -180) dRot += 360;
+            const rotPart = Math.abs(dRot) > 0.05 ? ` rotate(${{dRot.toFixed(2)}}deg)` : '';
             const fromOp = parseFloat(csFrom.opacity || '1');
             const toOp = parseFloat(csTo.opacity || '1');
 
@@ -1987,7 +2017,7 @@ def assemble_deck_html(
             }});
 
             const startFrame = {{
-              transform: `translate3d(${{dx.toFixed(2)}}px, ${{dy.toFixed(2)}}px, 0) scale(${{sx.toFixed(4)}}, ${{sy.toFixed(4)}})${{baseTf ? ' ' + baseTf : ''}}`,
+              transform: `translate3d(${{dx.toFixed(2)}}px, ${{dy.toFixed(2)}}px, 0) scale(${{sx.toFixed(4)}}, ${{sy.toFixed(4)}})${{rotPart}}${{baseTf ? ' ' + baseTf : ''}}`,
               opacity: dissolve ? 0 : fromOp,
             }};
             const endFrame = {{

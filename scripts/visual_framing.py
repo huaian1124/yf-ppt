@@ -18,6 +18,9 @@ CROP_MASK_KINDS: tuple[str, ...] = (
     "diagonal-left",
     "diagonal-right",
     "circle",
+    "diamond",
+    "semicircle-left",
+    "semicircle-right",
 )
 _CROP_MASK_SET: frozenset[str] = frozenset(CROP_MASK_KINDS)
 _NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -190,6 +193,34 @@ def _build_crop_geom_xml(mask_kind: str) -> str:
         )
     if kind == "circle":
         return f'<a:prstGeom xmlns:a="{_NS_A}" prst="ellipse"><a:avLst/></a:prstGeom>'
+    if kind == "diamond":
+        return f'<a:prstGeom xmlns:a="{_NS_A}" prst="diamond"><a:avLst/></a:prstGeom>'
+    if kind == "semicircle-left":
+        # 贴左边缘直边、向右凸出的满盒半圆弧 ")"（适用于左侧弧盘/轮盘视觉）
+        return (
+            f'<a:custGeom xmlns:a="{_NS_A}">'
+            "<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"
+            '<a:rect l="0" t="0" r="100000" b="100000"/>'
+            '<a:pathLst><a:path w="100000" h="100000">'
+            '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>'
+            '<a:arcTo wR="100000" hR="50000" stAng="16200000" swAng="10800000"/>'
+            "<a:close/>"
+            "</a:path></a:pathLst>"
+            "</a:custGeom>"
+        )
+    if kind == "semicircle-right":
+        # 贴右边缘直边、向左凸出的满盒半圆弧 "("（适用于右侧弧盘/轮盘视觉）
+        return (
+            f'<a:custGeom xmlns:a="{_NS_A}">'
+            "<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"
+            '<a:rect l="0" t="0" r="100000" b="100000"/>'
+            '<a:pathLst><a:path w="100000" h="100000">'
+            '<a:moveTo><a:pt x="100000" y="0"/></a:moveTo>'
+            '<a:arcTo wR="100000" hR="50000" stAng="16200000" swAng="-10800000"/>'
+            "<a:close/>"
+            "</a:path></a:pathLst>"
+            "</a:custGeom>"
+        )
     if kind == "arch":
         return (
             f'<a:prstGeom xmlns:a="{_NS_A}" prst="round2SameRect">'

@@ -27,11 +27,10 @@ def analyze_slide_image(path: Path) -> dict[str, Any]:
 
 
 def _stats(path, rgb):
-    gray = ImageOps.grayscale(rgb)
-    # 缩采样到 480 宽加速且保留全图宏观亮度分布
-    w, h = gray.size
-    if w > 480:
-        gray = gray.resize((480, max(1, round(h * 480 / w))), Image.Resampling.BILINEAR)
+    # 缩采样到 480 宽同时供灰度分布与轻量 HSV 霓虹扫描复用
+    w, h = rgb.size
+    small = rgb.resize((480, max(1, round(h * 480 / w))), Image.Resampling.BILINEAR) if w > 480 else rgb
+    gray = ImageOps.grayscale(small)
     hist = gray.histogram()
     total = max(1, sum(hist))
     p05 = _percentile(hist, total, 0.05)
@@ -42,6 +41,23 @@ def _stats(path, rgb):
     mid_pct = round(sum(hist[72:184]) / total, 3)
     bright_pct = round(sum(hist[184:]) / total, 3)
     polarity = "dark" if p50 < 120 else "light"
+    # 轻量 HSV 扫描检测高饱和电青(175°-210°)或蓝紫(250°-315°) AI 霓虹塑料味
+    sw, sh = small.size
+    hsv_img = (
+        small.resize((160, max(1, round(sh * 160 / sw))), Image.Resampling.BILINEAR).convert("HSV")
+        if sw > 160
+        else small.convert("HSV")
+    )
+    raw_hsv = hsv_img.tobytes()
+    px_cnt = max(1, len(raw_hsv) // 3)
+    neon_cnt = 0
+    for idx in range(0, len(raw_hsv), 3):
+        hv = raw_hsv[idx]
+        sv = raw_hsv[idx + 1]
+        vv = raw_hsv[idx + 2]
+        if sv > 165 and vv > 114 and ((124 <= hv <= 149) or (177 <= hv <= 223)):
+            neon_cnt += 1
+    neon_pct = round(neon_cnt / px_cnt, 3)
     return {
         "file": path.name,
         "polarity": polarity,
@@ -51,6 +67,8 @@ def _stats(path, rgb):
         "gray_span": span,
         "zones": {"dark": dark_pct, "mid": mid_pct, "bright": bright_pct},
         "flat_warning": span < 110,
+        "neon_pct": neon_pct,
+        "ai_neon_warning": neon_pct >= 0.18,
     }
 
 
@@ -80,6 +98,14 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
     warnings = [f"第 {i} 页（{row['file']}）灰度跨度 {row['gray_span']}（P05={row['p05']}, P95={row['p95']}）。"
                 "请看灰度图核对字与底、相邻系列。大面积留白也会使跨度偏小。"
                 for i, row in enumerate(pages, 1) if row["flat_warning"]]
+    neon_pages = [row["file"] for row in pages if row.get("ai_neon_warning")]
+    max_neon_pct = max((row.get("neon_pct", 0.0) for row in pages), default=0.0)
+    for i, row in enumerate(pages, 1):
+        if row.get("ai_neon_warning"):
+            warnings.append(
+                f"第 {i} 页（{row['file']}）高饱和蓝紫/电青霓虹像素占比 {row['neon_pct']:.1%}（>=18%），"
+                "疑似 AI 霓虹塑料味，建议改用低饱和高级氛围色板。"
+            )
 
     polarities = [r["polarity"] for r in pages]
     has_rhythm = len(set(polarities)) >= 2 if len(pages) >= 4 else True
@@ -108,6 +134,9 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
             "low_span_pages": [r["file"] for r in pages if r["flat_warning"]],
             "scope": "全页亮度分布，低跨度仅提示复核。局部文字对比和可读性需另验。",
         },
+        "ai_neon_warning": bool(neon_pages),
+        "neon_pct": max_neon_pct,
+        "neon_pages": neon_pages,
         "outputs": outputs,
         "warnings": warnings,
         "pages": pages,
@@ -124,8 +153,13 @@ def main() -> None:
     if args.compact:
         pages = res.pop("pages", [])
         low = [f"{i}={p['p05']}–{p['p95']}" for i, p in enumerate(pages, 1) if p["flat_warning"]]
+        neon = [f"{i}={p['neon_pct']:.0%}" for i, p in enumerate(pages, 1) if p.get("ai_neon_warning")]
+        compact_warnings = []
         if low:
-            res["warnings"] = ["灰度跨度偏小，请复核文字与相邻系列。页序=P05–P95，" + "，".join(low)]
+            compact_warnings.append("灰度跨度偏小，请复核文字与相邻系列。页序=P05–P95，" + "，".join(low))
+        if neon:
+            compact_warnings.append("疑似高饱和 AI 霓虹塑料味，建议换低饱和氛围色板。页序=占比，" + "，".join(neon))
+        res["warnings"] = compact_warnings
         res.setdefault("grayscale_summary", None)
         res.setdefault("outputs", None)
     print(json.dumps(res, ensure_ascii=False, indent=None if args.compact else 2,

@@ -2,9 +2,9 @@
 
 本文档承接 v3.0 进阶能力，保持常规首稿入口极简；仅在需要下列能力时按节查阅。
 
-## 1. 14 套策展色板与单图/单色 OKLCH 设计系统
+## 1. 18 套策展色板与单图/单色 OKLCH 设计系统
 
-- `scripts/motion_kit/palette.py` 内置 **14 套**非 Tailwind 策展色板：在原有 10 套基础上新增 `academic-slate`（学术冷灰×普鲁士蓝）、`blueprint-studio`（工科深青×暖铜）、`museum-umber`（博物深棕×羊皮金）、`atelier-silver`（高定暖银×朱红）。
+- `scripts/motion_kit/palette.py` 内置 **18 套**非 Tailwind 策展色板：在 v3.0.0 新增 `academic-slate` / `blueprint-studio` / `museum-umber` / `atelier-silver` 基础上，v3.1.0 再增 4 套中式高审美氛围色板（`obsidian-silver` 黑银、`xuan-paper` 宣纸朱砂、`apple-mist` 苹果银雾、`cinema-dusk` 暮色电影感，详见 [空间运镜](spatial-morph.md)）。
 - 从参考图或单枚品牌主色一键生成色盲友好、零 Tailwind 且双向 WCAG 达标的 `web/theme.json`：
 
 ```powershell

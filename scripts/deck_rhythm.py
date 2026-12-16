@@ -207,6 +207,21 @@ def audit_deck_rhythm(slides_info: list[dict[str, Any]] | None) -> dict[str, Any
     _flush_skew()
 
     unique_count = len(set(archetypes))
+    if total >= 5:
+        inner_archs = archetypes[inner_start:inner_end]
+        dom_ratio = 0.0
+        if inner_archs:
+            counts_map: dict[str, int] = {}
+            for a in inner_archs:
+                counts_map[a] = counts_map.get(a, 0) + 1
+            dom_ratio = max(counts_map.values()) / float(len(inner_archs))
+        if unique_count <= 2 or (len(inner_archs) >= 3 and dom_ratio >= 0.8):
+            advisories.append({
+                "code": "rhythm-uniform-skeleton",
+                "pages": list(pages[inner_start:inner_end]),
+                "message": f"全稿 {total} 页仅含 {unique_count} 类版型或内页高度同构（主骨架占比 {dom_ratio:.0%}），建议穿插数据图、原生图解、全幅画面或留白金句页破局变奏。",
+            })
+
     summary = f"共 {total} 页，识别 {unique_count} 类版型，发现 {len(advisories)} 项非阻断节奏建议。"
     return {
         "archetypes": archetypes,

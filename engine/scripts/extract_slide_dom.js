@@ -366,6 +366,15 @@
         const cs = getComputedStyle(cur);
         if (cs.overflow === 'hidden' || cs.overflowX === 'hidden' || cs.overflowY === 'hidden' || cs.overflow === 'clip') {
           const pr = toStageRect(cur.getBoundingClientRect());
+          const isFullSlideCanvas = (
+            pr.x <= 2 && pr.y <= 2 && pr.w >= canvasW - 4 && pr.h >= canvasH - 4 &&
+            parseRadiusPx(cs, pr.w, pr.h) < 2.0
+          );
+          // 带 data-morph-id 的全幅微推实景图（scene-push）超出画布外缘由 PowerPoint 原生裁边，不触发低清截屏
+          if (isFullSlideCanvas && el.tagName === 'IMG' && el.hasAttribute('data-morph-id')) {
+            cur = cur.parentElement;
+            continue;
+          }
           if (r.x < pr.x - 1 || r.y < pr.y - 1 || r.x + r.w > pr.x + pr.w + 1 || r.y + r.h > pr.y + pr.h + 1) {
             return true;
           }
@@ -782,6 +791,10 @@
               const hasFilter = cs.filter && cs.filter !== 'none';
               const hasClip = (cs.clipPath && cs.clipPath !== 'none') || isClippedByAncestor(el, r);
               const cropMask = (el.getAttribute('data-yf-crop') || '').trim().toLowerCase();
+              const hasMorphZoomImg = Boolean(
+                motion && motion.morphId && !tf.hasTransform && !hasTransformedAncestor(el) &&
+                !ratioMismatch && !hasFilter && r.w >= canvasW - 4 && r.h >= canvasH - 4
+              );
               const needsCapture = Boolean(
                 tf.hasTransform ||
                 hasTransformedAncestor(el) ||
@@ -791,7 +804,7 @@
                 (!cropMask && hasClip) ||
                 effOpacity < 0.99 ||
                 (cs.objectFit === 'cover' && ratioMismatch) ||
-                (r.x < -1 || r.y < -1 || r.x + r.w > canvasW + 1 || r.y + r.h > canvasH + 1)
+                (!hasMorphZoomImg && (r.x < -1 || r.y < -1 || r.x + r.w > canvasW + 1 || r.y + r.h > canvasH + 1))
               );
               const isFullBleedImg = (
                 r.x <= 2 && r.y <= 2 && r.w >= canvasW - 4 && r.h >= canvasH - 4

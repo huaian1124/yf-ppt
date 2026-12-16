@@ -47,12 +47,13 @@
 3. **不把网页弹簧曲线或视频时间轴当成 PowerPoint 原生能力承诺**；未采集帧时间前不宣称具体帧率。
 4. **不混淆素材证据价值**：网页交互效果、AI 生成图与真实拍摄分别标注来源与适用边界。
 
-## 内置出版色板与按需版式组件（v2.16.0）
+## 内置出版色板与按需版式组件（v3.1.0）
 
-- **10 套非 Tailwind 策展色板**（在 `web/theme.json` 中设 `palette`，均自动生成 6 支跨色相/明度分层图表色阶 `--chart-1..--chart-6` 与退后灰 `--chart-muted`）：
-  - 浅底：`apple-keynote`（银白×钴蓝）、`swiss-stone`（瑞士暖石×朱砂）、`ft-salmon`（金融时报新闻纸×牛津青）、`warm-editorial`（暖宣纸×赤陶）、`celadon-craft`（影青纸×青瓷碧）、`cobalt-press`（象牙纸×克莱因钴）、`burgundy-folio`（羊皮纸×勃艮第红）；
-  - 深底：`ink-studio`（松烟墨×琥珀铜）、`obsidian-brass`（黑曜石×拉丝黄铜）、`midnight-sage`（博物夜绿×香槟铜）。
-- **4 个零强制出版 CSS 组件**（由 `deck_shell.py` 随 8px 模数 `--sp-1..--sp-8` 与中英分治字距 `.track-latin`/`.track-cjk` 注入，按需选用）：
+- **18 套非 Tailwind 策展色板**（在 `web/theme.json` 中设 `palette`，均自动生成 6 支跨色相/明度分层图表色阶 `--chart-1..--chart-6` 与退后灰 `--chart-muted`）：
+  - 浅底：`xuan-paper`（暖米宣纸×印章朱红）、`apple-mist`（极简银白×冷静钴蓝）、`apple-keynote`（银白×钴蓝）、`swiss-stone`（瑞士暖石×朱砂）、`ft-salmon`（金融时报新闻纸×牛津青）、`warm-editorial`（暖宣纸×赤陶）、`celadon-craft`（影青纸×青瓷碧）、`cobalt-press`（象牙纸×克莱因钴）、`burgundy-folio`（羊皮纸×勃艮第红）、`academic-slate`（学院冷灰×靛蓝）、`atelier-silver`（高定浅银×绯红）；
+  - 深底：`obsidian-silver`（黑银发布会风）、`cinema-dusk`（暗夜电影×暖金）、`ink-studio`（松烟墨×琥珀铜）、`obsidian-brass`（黑曜石×拉丝黄铜）、`midnight-sage`（博物夜绿×香槟铜）、`blueprint-studio`（蓝图深海×琥珀）、`museum-umber`（博物深褐×古铜金）。
+- **去套娃与反 AI 霓虹要点**：拒绝矩形框嵌套矩形框或单页 6+ 卡片堆砌，改用留白、1px 发丝线（`.rule-hairline`）与印章角标（`.seal-mark`）建立呼吸秩序；拒绝高饱和电青/蓝紫 AI 霓虹塑料渐变；内页保持 ≥1.45× 字号阶梯，详见 [空间运镜与氛围排版](spatial-morph.md)。
+- **出版与中式高审美 CSS 组件**（由 `deck_shell.py` 随 8px 模数 `--sp-1..--sp-8` 与中英分治字距 `.track-latin`/`.track-cjk` 注入，按需选用）：
   - `.editorial-table`（零竖线三线表 + `.num-col` 右对齐等宽数字列）
   - `.metric-strip`（顶底发丝线指标横带 + `.metric-unit` 基线小单位）
   - `.editorial-quote`（左主色细竖线社论引语 + `<cite>` 出处行）

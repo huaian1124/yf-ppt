@@ -17,7 +17,7 @@ TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "EA580C", "FB923C", "F97316", "C2410C",
 }) | AI_PURPLE_BLUE_HEXES
 
-# 14 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅与瑞士/金融时报/学术/蓝图/博物/高定等流派）
+# 18 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅、中式宣纸、黑银发布会与暗夜电影等流派）
 CURATED_PALETTES: dict[str, dict[str, str]] = {
     "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
     "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
@@ -33,6 +33,10 @@ CURATED_PALETTES: dict[str, dict[str, str]] = {
     "blueprint-studio": {"polarity": "dark", "bg": "#0E1C26", "ink": "#ECEFEA", "accent": "#D48C46"},
     "museum-umber": {"polarity": "dark", "bg": "#1A1512", "ink": "#F2ECE1", "accent": "#C99A4E"},
     "atelier-silver": {"polarity": "light", "bg": "#ECECE8", "ink": "#191918", "accent": "#A63229"},
+    "obsidian-silver": {"polarity": "dark", "bg": "#0E1013", "ink": "#F2F3F5", "accent": "#C8CDD6"},
+    "xuan-paper": {"polarity": "light", "bg": "#F5F0E6", "ink": "#1E1B18", "accent": "#A82B24"},
+    "apple-mist": {"polarity": "light", "bg": "#F6F7F9", "ink": "#1A1B1E", "accent": "#2C5E9E"},
+    "cinema-dusk": {"polarity": "dark", "bg": "#12151C", "ink": "#ECEAE4", "accent": "#C49A6C"},
 }
 
 

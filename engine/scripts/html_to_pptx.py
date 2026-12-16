@@ -964,6 +964,19 @@ def _installed_font_stems() -> set[str]:
     return stems
 
 
+_LOCAL_FONT_STEM_ALIASES: dict[str, tuple[str, ...]] = {
+    "microsoftyahei": ("msyh", "microsoftyahei"),
+    "microsoftjhenghei": ("msjh", "microsoftjhenghei"),
+    "dengxian": ("deng", "dengxian"),
+    "notosanssc": ("notosanssc",),
+    "notoserifsc": ("notoserifsc",),
+    "notosanscjksc": ("notosanscjksc", "notosanscjk"),
+    "notoserifcjksc": ("notoserifcjksc", "notoserifcjk"),
+    "sourcehansanssc": ("sourcehansanssc", "sourcehansanscn"),
+    "sourcehanserifsc": ("sourcehanserifsc", "sourcehanserifcn"),
+}
+
+
 def _has_local_font_hint(family: str) -> bool:
     key = re.sub(r"[^a-z0-9]", "", family.lower())
     if not key:
@@ -971,7 +984,10 @@ def _has_local_font_hint(family: str) -> bool:
     stems = _installed_font_stems()
     if not stems:
         return True
-    return any(key in s or s.startswith(key[:8]) for s in stems)
+    aliases = _LOCAL_FONT_STEM_ALIASES.get(key)
+    if aliases:
+        return any(any(alias in s for alias in aliases) for s in stems)
+    return any(key in s for s in stems)
 
 
 _EXPLICIT_CJK_PREFIXES: tuple[str, ...] = (
@@ -1072,7 +1088,12 @@ def map_fonts(
     if first_tok == "arial black":
         return "Arial Black", explicit_ea or "Microsoft YaHei", True
     if first_tok in _EXPLICIT_SANS_FONTS:
-        return _EXPLICIT_SANS_FONTS[first_tok], explicit_ea or "Microsoft YaHei", bold
+        default_sans_ea = (
+            "Noto Sans SC"
+            if resolved_profile == "windows" and _has_local_font_hint("Noto Sans SC")
+            else "Microsoft YaHei"
+        )
+        return _EXPLICIT_SANS_FONTS[first_tok], explicit_ea or default_sans_ea, bold
 
     # Check monospace
     if any(tok in ff for tok in ("menlo", "sf mono", "jetbrains mono", "fira code", "consolas", "courier new", "ui-monospace", "monospace")):
@@ -3105,6 +3126,7 @@ def extract_slide_capture_requests(
                 and y <= 2.0
                 and w >= canvas_w - 4.0
                 and h >= canvas_h - 4.0
+                and not (item.get("motion") or {}).get("morphId")
             )
             if is_full_bleed_bottom:
                 img_opacity = float(item.get("opacity", 1.0))
@@ -3577,6 +3599,7 @@ def get_unfulfilled_capture_requests(
                         and y <= 2.0
                         and w >= canvas_w - 4.0
                         and h >= canvas_h - 4.0
+                        and not (item.get("motion") or {}).get("morphId")
                     )
                     if is_full_bleed_bottom:
                         img_opacity = float(item.get("opacity", 1.0))
@@ -3952,6 +3975,7 @@ def _build_slide_from_extracted(
                 and y <= 2.0
                 and w >= canvas_w - 4.0
                 and h >= canvas_h - 4.0
+                and not (item.get("motion") or {}).get("morphId")
             )
             if is_full_bleed_bottom:
                 img_opacity = float(item.get("opacity", 1.0))

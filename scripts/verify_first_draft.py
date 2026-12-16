@@ -414,6 +414,136 @@ def _has_three_equal_cards(slide, slide_w: int, slide_h: int) -> bool:
     return False
 
 
+_MONO_OR_MATH_FONT_RE = re.compile(
+    r"(?i)(?:mono|code|courier|consolas|menlo|monaco|cascadia|math|stix|symbol|wingding|webding)"
+)
+_CJK_FONT_HINT_RE = re.compile(
+    r"[\u4e00-\u9fff]|(?:pingfang|hiragino|songti|heiti|kaiti|fangsong|simhei|simsun|yahei|"
+    r"noto\s*(?:sans|serif)\s*(?:sc|tc|cjk)|source\s*han|alibaba|misans|harmonyos|opposans|"
+    r"dengxian|youyuan|stsong|stheiti|stkaiti|stfangsong|lxgw|fz[a-z])",
+    re.I,
+)
+_FONT_WEIGHT_SUFFIX_RE = re.compile(
+    r"(?i)(?:[\s\-_]+(?:extra\s*|semi\s*|ultra\s*|demi\s*)?"
+    r"(?:thin|hairline|light|regular|normal|book|medium|bold|heavy|black|italic|oblique|"
+    r"condensed|narrow|extended|w[1-9]|pro|std|vf))+$"
+)
+
+
+def _normalize_font_family(raw: str | None) -> str:
+    s = str(raw or "").strip()
+    if not s or s.startswith("+"):
+        return ""
+    cleaned = _FONT_WEIGHT_SUFFIX_RE.sub("", s).strip()
+    return cleaned or s
+
+
+def _cluster_circular_hues(hues: list[float], threshold_deg: float = 30.0) -> int:
+    if not hues:
+        return 0
+    pts = sorted(h % 360.0 for h in hues)
+    groups: list[list[float]] = [[pts[0]]]
+    for h in pts[1:]:
+        if h - groups[-1][-1] < threshold_deg:
+            groups[-1].append(h)
+        else:
+            groups.append([h])
+    if len(groups) >= 2 and (groups[0][0] + 360.0 - groups[-1][-1]) < threshold_deg:
+        groups[0] = groups[-1] + groups[0]
+        groups.pop()
+    return len(groups)
+
+
+def _foreground_union_ratio(
+    boxes: list[tuple[float, float, float, float]],
+    slide_w: float,
+    slide_h: float,
+    gx: int = 48,
+    gy: int = 27,
+) -> float:
+    if not boxes or slide_w <= 0 or slide_h <= 0:
+        return 0.0
+    covered: set[int] = set()
+    for left, top, width, height in boxes:
+        ix1 = max(0.0, left)
+        iy1 = max(0.0, top)
+        ix2 = min(slide_w, left + width)
+        iy2 = min(slide_h, top + height)
+        if ix2 <= ix1 or iy2 <= iy1:
+            continue
+        c0 = max(0, min(gx - 1, int(ix1 * gx / slide_w)))
+        c1 = max(c0 + 1, min(gx, int((ix2 * gx + slide_w - 1e-6) / slide_w)))
+        r0 = max(0, min(gy - 1, int(iy1 * gy / slide_h)))
+        r1 = max(r0 + 1, min(gy, int((iy2 * gy + slide_h - 1e-6) / slide_h)))
+        for rr in range(r0, r1):
+            base = rr * gx
+            for cc in range(c0, c1):
+                covered.add(base + cc)
+    return len(covered) / float(gx * gy)
+
+
+def _detect_nested_or_many_cards(
+    leaf_shapes: list[tuple],
+    slide_w: float,
+    slide_h: float,
+) -> tuple[bool, int]:
+    cards: list[tuple[float, float, float, float]] = []
+    for sh, al, at, aw, ah in leaf_shapes:
+        name = str(getattr(sh, "name", "") or "")
+        if (
+            sh.has_chart
+            or sh.has_table
+            or sh.shape_type == MSO_SHAPE_TYPE.PICTURE
+            or name.startswith(("!!", "diag-", "advchart-"))
+            or "diagram" in name.lower()
+        ):
+            continue
+        if not sh._element.tag.endswith("}sp"):
+            continue
+        wr = aw / max(1.0, slide_w)
+        hr = ah / max(1.0, slide_h)
+        if wr >= 0.92 and hr >= 0.92:
+            continue
+        if wr < 0.06 or hr < 0.04:
+            continue
+        sp_pr = sh._element.find("p:spPr", NS)
+        if sp_pr is None:
+            continue
+        prst_el = sp_pr.find("a:prstGeom", NS)
+        prst = prst_el.get("prst", "") if prst_el is not None else ""
+        if prst and prst not in ("rect", "roundRect", "snip1Rect", "snip2SameRect", "round2SameRect", "round1Rect"):
+            continue
+        has_box = (
+            sp_pr.find("a:solidFill", NS) is not None
+            or sp_pr.find("a:gradFill", NS) is not None
+            or sp_pr.find("a:ln/a:solidFill", NS) is not None
+        )
+        if has_box:
+            cards.append((al, at, aw, ah))
+    tol_x = slide_w * 0.01
+    tol_y = slide_h * 0.01
+    has_nesting = False
+    for i, (ax, ay, aw, ah) in enumerate(cards):
+        area_a = aw * ah
+        for j, (bx, by, bw, bh) in enumerate(cards):
+            if i == j:
+                continue
+            area_b = bw * bh
+            if area_b >= area_a * 0.85:
+                continue
+            if (
+                bx >= ax - tol_x
+                and by >= ay - tol_y
+                and bx + bw <= ax + aw + tol_x
+                and by + bh <= ay + ah + tol_y
+            ):
+                has_nesting = True
+                break
+        if has_nesting:
+            break
+    return has_nesting, len(cards)
+
+
 def _ink_on(fill, background, timed):
     """只合成可确定的字色与纯色底。主题色、颜色变换及动画隐藏态需看成图。"""
     color = fill.find("a:srgbClr", NS)
@@ -511,6 +641,13 @@ def audit(
     slide_rhythm_inputs: list[dict] = []
     text_layouts = []
     layout_overlaps: list[dict] = []
+    craft_advisories: list[dict] = []
+    flat_hierarchy_pages: list[str] = []
+    nested_card_pages: list[str] = []
+    cramped_pages: list[str] = []
+    cjk_families: dict[str, str] = {}
+    latin_families: dict[str, str] = {}
+    accent_fill_hues: list[float] = []
     next_trans_after_first = _detect_transition(visible_list[1]._element) if total_visible >= 2 else "none"
 
     for page, slide in enumerate(deck.slides, 1):
@@ -551,6 +688,10 @@ def audit(
         page_emojis = 0
         page_body_chars = 0
         page_max_box_chars = 0
+        page_body_run_pts: list[float] = []
+        page_all_content_pts: set[float] = set()
+        page_fg_boxes: list[tuple[float, float, float, float]] = []
+        page_has_table = False
         # 采集幻灯片纯底色与是否含全幅照片（仅在明确纯色背景上执行静态 WCAG 实测，避免照片/渐变误报）
         bg = slide._element.find("p:cSld/p:bg", NS)
         bg_el = bg.find("p:bgPr/a:solidFill/a:srgbClr", NS) if bg is not None else None
@@ -646,7 +787,39 @@ def audit(
                         pass
             if shape.has_chart or shape.has_table:
                 has_content_visual = True
+                page_fg_boxes.append((abs_l, abs_t, abs_w, abs_h))
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE and not shape.name.startswith("!!"):
+                pic_vis = _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h, float(deck.slide_width), float(deck.slide_height))
+                if 0.005 < pic_vis < 0.85:
+                    page_fg_boxes.append((abs_l, abs_t, abs_w, abs_h))
+            if (
+                not shape.has_chart
+                and not shape.has_table
+                and shape.shape_type != MSO_SHAPE_TYPE.PICTURE
+                and not shape.name.startswith("!!")
+                and shape._element.tag.endswith("}sp")
+            ):
+                sp_pr = shape._element.find("p:spPr", NS)
+                is_bg_rect = abs_w >= deck.slide_width * 0.92 and abs_h >= deck.slide_height * 0.92
+                if sp_pr is not None and not is_bg_rect:
+                    for fill_clr in (
+                        *sp_pr.findall("a:solidFill/a:srgbClr", NS),
+                        *sp_pr.findall("a:gradFill/a:gsLst/a:gs/a:srgbClr", NS),
+                    ):
+                        hx_val = (fill_clr.get("val") or "").strip().upper()
+                        if len(hx_val) == 6:
+                            _, c_val, h_val = hex_to_oklch(hx_val)
+                            if c_val >= 0.08:
+                                accent_fill_hues.append(h_val)
+                    sh_vis = _visible_canvas_ratio(abs_l, abs_t, abs_w, abs_h, float(deck.slide_width), float(deck.slide_height))
+                    if 0.005 < sh_vis < 0.85 and (
+                        sp_pr.find("a:solidFill", NS) is not None
+                        or sp_pr.find("a:gradFill", NS) is not None
+                        or sp_pr.find("a:ln/a:solidFill", NS) is not None
+                    ):
+                        page_fg_boxes.append((abs_l, abs_t, abs_w, abs_h))
             if shape.has_table:
+                page_has_table = True
                 seen_tcs: set[int] = set()
                 for r_idx, row in enumerate(shape.table.rows, start=1):
                     for c_idx, cell in enumerate(row.cells, start=1):
@@ -711,7 +884,12 @@ def audit(
                     important = critical(txt_clean, is_footer_or_header)
                     if PUNCT.search(txt_clean):
                         pending.add(f"{shape.name} 检查中文标点或数字单位断行")
-                    if not is_footer_or_header:
+                    is_engine_motion_prim = shape.name.startswith((
+                        "!!turn-", "!!acc-card-", "!!rail-", "!!stage-", "!!pframe-",
+                        "!!petal-", "!!fan_", "!!curtain-", "!!capsule-", "!!wheel-",
+                        "!!ring_", "!!rotor-", "!!orbit-", "!!ribbon-", "!!parallax-",
+                    ))
+                    if not is_footer_or_header and not is_engine_motion_prim:
                         page_body_chars += compact_len
                         page_max_box_chars = max(page_max_box_chars, compact_len)
                     is_pure_2d_num = bool(re.fullmatch(r"0?[1-9]", txt_clean))
@@ -734,9 +912,29 @@ def audit(
                             rtxt = (r_obj.text or "").strip()
                             if not rtxt:
                                 continue
+                            r_pr = r_obj._r.find("a:rPr", NS)
+                            font_candidates: list[tuple[str | None, bool]] = [(r_obj.font.name, False)]
+                            if r_pr is not None:
+                                lat_el = r_pr.find("a:latin", NS)
+                                ea_el = r_pr.find("a:ea", NS)
+                                if lat_el is not None:
+                                    font_candidates.append((lat_el.get("typeface"), False))
+                                if ea_el is not None:
+                                    font_candidates.append((ea_el.get("typeface"), True))
+                            if not is_engine_motion_prim:
+                                for raw_fname, is_ea in font_candidates:
+                                    norm_fn = _normalize_font_family(raw_fname)
+                                    if norm_fn and not _MONO_OR_MATH_FONT_RE.search(norm_fn):
+                                        if is_ea or _CJK_FONT_HINT_RE.search(norm_fn):
+                                            cjk_families.setdefault(norm_fn.casefold(), norm_fn)
+                                        else:
+                                            latin_families.setdefault(norm_fn.casefold(), norm_fn)
                             pt_val = _effective_run_font_pt(r_obj, p_obj, shape, slide)
                             if pt_val is None:
                                 continue
+                            if not is_footer_or_header and not is_page_num_only and not is_engine_motion_prim:
+                                page_body_run_pts.append(pt_val)
+                                page_all_content_pts.add(round(pt_val))
                             max_title_pt = max(max_title_pt, pt_val)
                             largest = max(largest, pt_val)
                             if is_page_num_only and pt_val < 10.95:
@@ -769,6 +967,8 @@ def audit(
                     if visible_text and not is_footer_or_header:
                         text_origins.append((abs_l/deck.slide_width, abs_t/deck.slide_height,
                                              abs_w/deck.slide_width, largest))
+                        if not shape.name.startswith("!!"):
+                            page_fg_boxes.append((abs_l, abs_t, abs_w, abs_h))
         if region_issues:
             (errors if strict_aesthetic else warnings).append(f"第 {page} 页 " + "、".join(region_issues[:5]))
         # 2. 顶层 Morph 锚点与 useBgFill 溢出核验
@@ -809,6 +1009,32 @@ def audit(
             emoji_pages.append(f"P{page}({page_emojis}枚)")
         if page_max_box_chars > 180 or page_body_chars > 450:
             wall_text_pages.append(f"P{page}({page_body_chars}字)")
+        is_inner_page = (1 < page < total_visible)
+        if (
+            is_inner_page
+            and page_body_chars >= 40
+            and len(page_all_content_pts) >= 2
+            and page_body_run_pts
+            and not (page_has_table and len(text_origins) == 0)
+        ):
+            sorted_pts = sorted(page_body_run_pts)
+            med_pt = sorted_pts[len(sorted_pts) // 2]
+            hi_pt = sorted_pts[-1]
+            if med_pt > 0 and (hi_pt / med_pt) < 1.45:
+                flat_hierarchy_pages.append(f"P{page}({hi_pt:.0f}/{med_pt:.0f}pt)")
+        has_nest_cards, card_box_cnt = _detect_nested_or_many_cards(
+            leaf_shapes, float(deck.slide_width), float(deck.slide_height)
+        )
+        if has_nest_cards or card_box_cnt >= 6:
+            nested_card_pages.append(f"P{page}({'嵌套容器' if has_nest_cards else f'{card_box_cnt}张卡片'})")
+        fg_union = _foreground_union_ratio(page_fg_boxes, float(deck.slide_width), float(deck.slide_height))
+        n_tb = len(text_origins)
+        left_tb = sum(1 for xr, _, wr, _ in text_origins if (xr + wr / 2.0) < 0.5)
+        half_packed = n_tb >= 4 and (max(left_tb, n_tb - left_tb) / n_tb) > 0.85 and page_body_chars > 220
+        if fg_union > 0.78 or half_packed:
+            cramped_pages.append(
+                f"P{page}(占比{fg_union:.0%})" if fg_union > 0.78 else f"P{page}(半边堆砌{page_body_chars}字)"
+            )
         # 装饰大数字与「第一步/第X章」双编号冲突检查，并逐行核验尾页原语实际非空文本内容（前缀无关）
         joined_txt = " ".join(slide_texts)
         dec_row_keys = dec_acts.keys() | dec_metas.keys() | dec_tags.keys()
@@ -1128,6 +1354,44 @@ def audit(
                     flag("finale-scene-mismatch",
                          f"末页（P{last_page}）缺少决策与行动。请补 1–4 条动作、负责人和时间，可用 smart_finale(mode='decision')。")
 
+    # --- v3.1.0 非阻断高审美工艺建议（零误伤极简高审美页，绝不阻断 --strict-aesthetic） ---
+    def _add_craft(code: str, message: str, detail: list[str] | None = None) -> None:
+        flag(code, message)
+        craft_advisories.append({"code": code, "message": message, "items": detail or []})
+
+    if flat_hierarchy_pages:
+        _add_craft(
+            "flat-type-hierarchy",
+            f"内页字号阶梯偏平（{', '.join(flat_hierarchy_pages[:5])}，最大字号/正文基准 < 1.45×），建议拉开主标题与正文层级。",
+            flat_hierarchy_pages,
+        )
+    if len(cjk_families) > 2 or len(latin_families) > 3:
+        fam_list = (list(cjk_families.values())[:4] + list(latin_families.values())[:4])[:6]
+        _add_craft(
+            "excessive-font-families",
+            f"全稿字体族偏杂（中文 {len(cjk_families)} 族 / 西文 {len(latin_families)} 族：{', '.join(fam_list)}），建议收敛至 ≤2 族中文与 ≤3 族西文。",
+            fam_list,
+        )
+    accent_hue_groups = _cluster_circular_hues(accent_fill_hues, 30.0)
+    if accent_hue_groups > 2:
+        _add_craft(
+            "random-accent-colors",
+            f"非图表图形出现 {accent_hue_groups} 组高饱和彩色填色色相（>2 组），建议收敛为 1 主强调色 + 低饱和中性底。",
+            [f"{accent_hue_groups} hue groups"],
+        )
+    if nested_card_pages:
+        _add_craft(
+            "nested-card-boxes",
+            f"检测到容器套娃或单页卡片过多（{', '.join(nested_card_pages[:5])}），建议去掉多余边框，改用留白与 1px 发丝线分组。",
+            nested_card_pages,
+        )
+    if cramped_pages:
+        _add_craft(
+            "cramped-whitespace",
+            f"画面呼吸留白偏紧（{', '.join(cramped_pages[:5])}），建议精简文本或拆页释放安全边与留白。",
+            cramped_pages,
+        )
+
     hero_ratio = round(hero_morph_count / max(1, morph_pairs), 3) if morph_pairs else 0.0
     if min_fullbleed_w is None:
         res_tier = "vector-only" if raster_images_checked == 0 else "partial-raster"
@@ -1173,6 +1437,7 @@ def audit(
         "transition_types": sorted(transition_kinds),
         "organic_primitives": sorted(organic_primitives),
         "anti_ai_flags": sorted(anti_ai_flags),
+        "craft_advisories": craft_advisories,
         "media_files": media_files,
         "asset_resolution": {
             "raster_images_checked": raster_images_checked,

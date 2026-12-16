@@ -1,4 +1,11 @@
-# yf-PPT v3.0.0
+# yf-PPT v3.1.0
+
+## v3.1.0 中式高审美氛围、纯 Morph 空间运镜与 Windows 实机字体根治
+
+- **5 套纯 Morph 空间运镜手法（零廉价系统预设）**：彻底放弃花哨老土的 PowerPoint 预设翻页，改以 100% 原生 Morph 空间锚点建立 `scene-push`（全幅推镜）、`rail-glide`（顶部进度导轨滑移）、`gallery-focus`（对称展台 C 位聚焦）、`arc-dial`（贴边半圆弧精密表盘）与 `cinema-open`（电影画幅拉幕）5 套高克制空间运镜，并补齐离线网页 FLIP 旋转角插值。见[空间运镜指南](references/spatial-morph.md)与[原生翻页库](references/page-turns.md)。
+- **4 套中式高审美氛围色板与去套娃排版原语**：新增 `obsidian-silver`（黑银发布会）、`xuan-paper`（宣纸朱砂）、`apple-mist`（苹果银雾）与 `cinema-dusk`（暮色电影感），策展零 Tailwind 色板增至 **18 套**（全部 WCAG AA）；`deck_shell` 内置大字阶梯、发丝细线、朱红印章与单向渐隐遮罩原语；`visual_framing` 新增 `diamond` 与满包围盒贴边 `<a:arcTo>` 半圆裁切 `semicircle-left/right`。
+- **7 项非阻断审美工艺自检**：新增字号层级偏平、中/西文分治字体族偏杂、随机高饱和强调色、卡片套娃、拥挤留白（`verify_first_draft.py`）、全篇同骨架（`deck_rhythm.py`）与 AI 霓虹塑料感预警（`aesthetic_audit.py`），零误伤极简高审美页。
+- **3 项 Windows PowerPoint 真机渲染根治**：修复 `_has_local_font_hint` 把 `Noto Sans CJK SC` 误命中 `notosansscvf` 导致 Windows PowerPoint 中文掉回 `SimSun` 的历史暗坑，直出真 `Noto Serif SC` + `Noto Sans SC`；豁免带 `data-morph-id` 的全幅推镜大图免被视口裁缩；修正贴边半圆弧方向与满盒贴边对齐。
 
 ## v3.0.0 出版级视觉、官方母版直注与真机闭环
 
@@ -59,7 +66,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-3.0.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-3.1.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

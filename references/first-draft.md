@@ -9,7 +9,7 @@
 ```text
 <deck>/
 ├── yf-deck.json          # title, ratio:"16:9", canvas:[1920,1080], template(可选), slides[{title,notes,sources,charts,diagrams,motion_layers}]
-├── web/theme.json        # palette(14套预设), font_style, accent, polarity, bg, motion:"refined"|"cinematic"
+├── web/theme.json        # palette(18套预设), font_style, accent, polarity, bg, motion:"refined"|"cinematic"
 ├── web/slides/s01.html …
 └── assets/media/*.jpg    # 同画风本地高清素材（全幅优先 2560×1440，底线 >=1920×1080，禁外链/水印）
 ```
@@ -27,7 +27,7 @@
 
 相邻页仅给同一主体留 `data-morph-id`（勿叠入场，禁以页码/细线充主体），先缩路径与尺度差再调速；省 `transition_dur` 自动按几何调速。按[分镜与对照](native-motion.md#从参考到分镜)核 `quality.motion_review`；常规稿 ≤12 MB。
 
-`theme.json` 设 `"motion":"refined"|"cinematic"` 开网页联动；按需查[动效选型](motion-layers.md)、[翻页库](page-turns.md)与[v3 进阶](v3-pro-guide.md)（模板直注/真主题）。`charts`/`diagrams`/`motion_layers` 可省 `box` 对齐 DOM 槽位（`data-yf-native-chart`/`data-yf-native-diagram`/`data-yf-slot`）；[图表与标注](chart-delivery.md)核 `data-yf-value`/`data-yf-count-source`/`data-yf-review-source` 与快照 diff；单层线性渐变直出 `<a:gradFill>`，内联 `<svg>` 自动双轨嵌入。
+`theme.json` 设 `"motion":"refined"|"cinematic"` 开网页联动；按需查[动效](motion-layers.md)、[翻页](page-turns.md)、[空间运镜](spatial-morph.md)与[v3 进阶](v3-pro-guide.md)。`charts`/`diagrams`/`motion_layers` 可省 `box` 对齐 DOM 槽位（`data-yf-native-chart`/`data-yf-native-diagram`/`data-yf-slot`）；[图表与标注](chart-delivery.md)核 `data-yf-value`/`data-yf-count-source`/`data-yf-review-source` 与快照 diff；单层线性渐变直出 `<a:gradFill>`，内联 `<svg>` 自动双轨嵌入。
 
 ## 3. 构建与验收
 
