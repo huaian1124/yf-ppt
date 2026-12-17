@@ -9,15 +9,13 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
+from _html_slots import BaseLineTrackingHTMLParser
 from build import offline_html
 
 
-class TemplateSlots(HTMLParser):
+class TemplateSlots(BaseLineTrackingHTMLParser):
     def __init__(self, source: str):
-        super().__init__(convert_charrefs=False)
-        self.source = source
-        self.line_starts = [0]
-        self.line_starts.extend(i + 1 for i, char in enumerate(source) if char == "\n")
+        super().__init__(source)
         self.slots: dict[str, tuple[int, int]] = {}
         self.active: tuple[str, str, int] | None = None
         self.feed(source)
@@ -26,10 +24,6 @@ class TemplateSlots(HTMLParser):
             raise ValueError(f"槽位没有结束标签：{self.active[0]}")
         if not self.slots:
             raise ValueError("模板中没有 data-yf-slot 文本槽位。")
-
-    def source_offset(self) -> int:
-        line, column = self.getpos()
-        return self.line_starts[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
         if self.active:
@@ -41,7 +35,7 @@ class TemplateSlots(HTMLParser):
             raise ValueError(f"空槽位或重复槽位：{keys}")
         if tag in {"script", "style", "template", "noscript", "iframe", "input", "img", "br", "hr", "link", "meta", "source"}:
             raise ValueError(f"该元素不能作为文本槽位：{tag}")
-        self.active = keys[0], tag, self.source_offset() + len(self.get_starttag_text())
+        self.active = keys[0], tag, self._source_pos() + len(self.get_starttag_text())
 
     def handle_startendtag(self, tag, attrs):
         if self.active or any(name == "data-yf-slot" for name, _ in attrs):
@@ -53,7 +47,7 @@ class TemplateSlots(HTMLParser):
         key, opened, start = self.active
         if tag != opened:
             raise ValueError(f"槽位标签不匹配：{key}")
-        self.slots[key] = start, self.source_offset()
+        self.slots[key] = start, self._source_pos()
         self.active = None
 
     def handle_comment(self, data):

@@ -1,4 +1,11 @@
-# yf-PPT v3.3.0
+# yf-PPT v4.0.0
+
+## v4.0.0 架构瘦身解耦、共享槽位基座与离线网页 `C` 键交互批注闭环
+
+- **离线 `deck.html` `C` 键交互框选批注 → `--review-notes` 局部增量重编**：在 `dist/deck.html` 按 `C` 键进入批注模式（`Esc` 退出，`capture-mode` 与打印态自动隐藏，底部翻页胶囊自动居中防撞页码），支持鼠标拖拽框选问题区域、录入中文意见、`localStorage` 持久保存与一键导出 `review-notes.json`（归一化 `bbox_pct` + 目标页清单）；新增纯标准库 `scripts/review_notes.py`（兼容 `python -S`）并在 `build.py first-draft --review-notes review-notes.json` 中自动合并目标页至 `--only-slides` 局部重编。
+- **`deck_shell.py` 前后端分离瘦身 50.6%**：将原先内嵌于 Python `f"""` 字符串中的 1,400+ 行 CSS/JS 抽离为独立资产 `engine/assets/deck_shell.css` 与 `engine/assets/deck_shell.js`（构建时仍全量内联为单文件离线 `deck.html`，原生支持 `node --check` 静态检查，彻底告别双反斜杠转义暗坑），`deck_shell.py` 从 2,691 行降至 1,330 行。
+- **核心巨模块外科拆解与零破坏重导出**：`engine/scripts/html_to_pptx.py`（5,017 → 3,807 行）拆出 `_media_emit.py` / `_font_map.py` / `_box_table_emit.py`；`scripts/verify_first_draft.py`（1,515 → 1,120 行）拆出 `_motion_rules.py` / `_craft_rules.py`；全部既有公共与测试符号保持原位重导出，零破坏升级。
+- **统一纯标准库 HTML 槽位基座（`scripts/_html_slots.py`）**：消除 `chart_delivery` / `advanced_charts` / `native_diagrams` / `native_math_code` / `fill_template` 中 5 份重复手写 `HTMLParser` 槽位替换器与 `_source_pos()`，统一兼容 Python 3.14 与自闭合标签展开。
 
 ## v3.3.0 双端极性一致、多母版官方模板直注、旧 PPT 一键翻新与双轴/热力图表
 

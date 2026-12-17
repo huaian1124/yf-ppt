@@ -886,54 +886,7 @@ def add_native_code_block(
 # 离线网页 [data-yf-math] / [data-yf-code] 槽位 HTML 预览注入器（纯标准库）
 # ---------------------------------------------------------------------------
 
-class _MathCodeSlots(HTMLParser):
-    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-
-    def __init__(self, source: str):
-        super().__init__(convert_charrefs=False)
-        self.lines = [0]
-        for line in source.splitlines(keepends=True):
-            self.lines.append(self.lines[-1] + len(line))
-        self.count = 0
-        self.stack: list[list[Any]] = []
-        self.slots: list[tuple[int, str, str, int, int, bool, str]] = []
-
-    def _source_pos(self) -> int:
-        line, col = self.getpos()
-        return self.lines[line - 1] + col
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        info = dict(attrs)
-        for attr, kind in (("data-yf-math", "math"), ("data-yf-code", "code")):
-            if attr in info:
-                pos = self._source_pos()
-                raw = self.get_starttag_text() or ""
-                self.slots.append((self.count, kind, str(info.get(attr) or "").strip(), pos, pos + len(raw), True, tag))
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        info = dict(attrs)
-        classes = (info.get("class") or "").split()
-        is_slide = bool(info.get("data-slide") or "slide" in classes)
-        if is_slide:
-            self.count += 1
-        start = self._source_pos() + len(self.get_starttag_text() or "")
-        tracked = None
-        if "data-yf-math" in info:
-            tracked = (self.count, "math", str(info.get("data-yf-math") or "").strip(), start, tag)
-        elif "data-yf-code" in info:
-            tracked = (self.count, "code", str(info.get("data-yf-code") or "").strip(), start, tag)
-        if tag in self.VOID:
-            return
-        self.stack.append([tag, is_slide, tracked])
-
-    def handle_endtag(self, tag: str) -> None:
-        for idx in range(len(self.stack) - 1, -1, -1):
-            if self.stack[idx][0] == tag:
-                item = self.stack[idx][2]
-                del self.stack[idx:]
-                if item:
-                    self.slots.append((item[0], item[1], item[2], item[3], self._source_pos(), False, item[4]))
-                return
+from _html_slots import apply_replacements, render_slot_replacement, scan_attr_slots
 
 
 def prepare_math_code_blocks(
@@ -960,13 +913,15 @@ def prepare_math_code_blocks(
         return source, set()
 
     pol = str((palette or {}).get("polarity") or "dark")
-    parser = _MathCodeSlots(source)
-    parser.feed(source)
-    parser.close()
+    slots, slide_count = scan_attr_slots(source, ("data-yf-math", "data-yf-code"))
     found: set[str] = set()
     changes: list[tuple[int, int, str]] = []
-    for page, kind, bid, left, right, is_self_closing, tag in sorted(parser.slots, key=lambda s: s[3]):
-        page = page or (1 if not parser.count and len(meta.get("slides") or []) == 1 else 0)
+    for page, attrs, left, right, is_self_closing, tag in slots:
+        page = page or (1 if not slide_count and len(meta.get("slides") or []) == 1 else 0)
+        if "data-yf-math" in attrs:
+            kind, bid = "math", str(attrs.get("data-yf-math") or "").strip()
+        else:
+            kind, bid = "code", str(attrs.get("data-yf-code") or "").strip()
         key = (kind, bid)
         if f"{kind}:{bid}" in found or pages.get(key) != page:
             raise ValueError(f"第 {page} 页 {kind} 块 {bid} 重复、错页或未在清单登记。")
@@ -984,19 +939,7 @@ def prepare_math_code_blocks(
                 polarity=str(sp.get("polarity") or page_pol),
                 highlight_lines=sp.get("highlight_lines"),
             )
-        if is_self_closing:
-            open_tag = re.sub(r"\s*/\s*>$", ">", source[left:right])
-            changes.append((left, right, f"{open_tag}{rendered}</{tag}>"))
-        else:
-            body = source[left:right]
-            if not re.sub(r"<!--.*?-->", "", body, flags=re.S).strip():
-                changes.append((left, right, rendered))
-    if not changes:
-        return source, found
-    chunks: list[str] = []
-    start = 0
-    for a, b, val in changes:
-        chunks.extend((source[start:a], val))
-        start = b
-    chunks.append(source[start:])
-    return "".join(chunks), found
+        rep = render_slot_replacement(source, left, right, is_self_closing, tag, rendered)
+        if rep is not None:
+            changes.append(rep)
+    return apply_replacements(source, changes), found

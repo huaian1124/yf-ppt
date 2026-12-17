@@ -1116,6 +1116,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--template", type=Path, default=None, help="可选：官方 .pptx 模板路径，继承原母版/主题/LOGO 并在安全区原生直注")
     parser.add_argument("--template-layout", dest="template_layout", default=None, help="配合 --template 指定目标版式名称关键词")
     parser.add_argument("--only-slides", dest="only_slides", default=None, help="可选：仅增量重抽指定页（如 '3,7' 或 '2-4'，缺缓存时自动安全回退全量）")
+    parser.add_argument("--review-notes", dest="review_notes", default=None, help="可选：读取 deck.html C 键导出的 review-notes.json，自动合并目标页至 --only-slides 增量重编")
     parser.add_argument("--visual-audit", dest="visual_audit", action="store_true", help="配合 first-draft：构建完成后自动运行本机 COM 导图与压图真像素对比度实测")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
@@ -1275,6 +1276,11 @@ def main(argv: list[str] | None = None) -> None:
 
                     deck_pal = load_deck_palette(deck)
                     only_slides_set = parse_only_slides_spec(args.only_slides, len(meta["slides"]))
+                    if args.review_notes:
+                        from review_notes import format_review_checklist, load_review_notes
+                        rn = load_review_notes(args.review_notes, total_slides=len(meta["slides"]))
+                        only_slides_set |= set(rn["target_slides"])
+                        print(f"review_notes: {format_review_checklist(rn)}")
                     cache_path = dist / ".yf-slide-cache.json"
                     cached_manifest = None
                     if only_slides_set:

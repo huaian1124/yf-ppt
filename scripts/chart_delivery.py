@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from html import escape, unescape
 from html.parser import HTMLParser
+from _html_slots import BaseLineTrackingHTMLParser, HTML_VOID_TAGS
 import math
 import re
 
@@ -391,22 +392,16 @@ def change_summary(changes):
                     for d in changes[:4])
 
 
-class _Slots(HTMLParser):
+class _Slots(BaseLineTrackingHTMLParser):
     """记录标记在源文件中的区间。保留作者的 CSS、SVG、脚本及其他字节。"""
     def __init__(self, source):
-        super().__init__(convert_charrefs=False)
-        self.lines = [0] + [m.end() for m in re.finditer("\n", source)]
+        super().__init__(source)
         self.page = self.count = 0
         self.stack = []
         self.slots = []
 
-    def source_pos(self):
-        line, col = self.getpos()
-        return self.lines[line - 1] + col
-
     def handle_starttag(self, tag, attrs):
-        if tag in ("br", "img", "input", "link", "meta", "hr", "base", "source", "area",
-                   "col", "embed", "param", "track", "wbr"):
+        if tag in HTML_VOID_TAGS:
             return
         a = dict(attrs)
         previous = self.page
@@ -417,7 +412,7 @@ class _Slots(HTMLParser):
         if sum(k in _TRACKED_ATTRS for k, _ in attrs) > 1:
             raise ValueError("一个元素不能同时声明多个图框或数据来源。")
         if any(k in a for k in _TRACKED_ATTRS):
-            slot = (self.page, a, self.source_pos() + len(self.get_starttag_text()))
+            slot = (self.page, a, self._source_pos() + len(self.get_starttag_text()))
         self.stack.append((tag, previous, slot))
 
     def handle_startendtag(self, tag, attrs):
@@ -435,7 +430,7 @@ class _Slots(HTMLParser):
         _, self.page, slot = self.stack[i]
         del self.stack[i:]
         if slot:
-            self.slots.append((*slot, self.source_pos()))
+            self.slots.append((*slot, self._source_pos()))
 
 
 def prepare_charts_with_report(source, meta, *, previous_snapshot: dict | None = None):

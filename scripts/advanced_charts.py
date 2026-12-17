@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 from html import escape
-from html.parser import HTMLParser
 import math
 import re
 from typing import Any
+
+from _html_slots import apply_replacements, render_slot_replacement, scan_attr_slots
 
 from _adv_charts_v33 import (
     EXTRA_ADV_CHART_KINDS,
@@ -424,51 +425,6 @@ def render_advanced_chart_svg(
     )
 
 
-class _AdvChartSlots(HTMLParser):
-    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-
-    def __init__(self, source: str):
-        super().__init__(convert_charrefs=False)
-        self.lines = [0]
-        for line in source.splitlines(keepends=True):
-            self.lines.append(self.lines[-1] + len(line))
-        self.count = 0
-        self.stack: list[list[Any]] = []
-        self.slots: list[tuple[int, dict[str, str | None], int, int, bool, str]] = []
-
-    def _source_pos(self) -> int:
-        line, col = self.getpos()
-        return self.lines[line - 1] + col
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        info = dict(attrs)
-        if "data-yf-advanced-chart" in info:
-            pos = self._source_pos()
-            raw = self.get_starttag_text() or ""
-            self.slots.append((self.count, info, pos, pos + len(raw), True, tag))
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        info = dict(attrs)
-        classes = (info.get("class") or "").split()
-        is_slide = bool(info.get("data-slide") or "slide" in classes)
-        if is_slide:
-            self.count += 1
-        start = self._source_pos() + len(self.get_starttag_text() or "")
-        tracked = "data-yf-advanced-chart" in info
-        if tag in self.VOID:
-            return
-        self.stack.append([tag, is_slide, (self.count, info, start, tag) if tracked else None])
-
-    def handle_endtag(self, tag: str) -> None:
-        for idx in range(len(self.stack) - 1, -1, -1):
-            if self.stack[idx][0] == tag:
-                item = self.stack[idx][2]
-                del self.stack[idx:]
-                if item:
-                    self.slots.append((item[0], item[1], item[2], self._source_pos(), False, item[3]))
-                return
-
-
 def prepare_advanced_charts(
     source: str,
     meta: dict[str, Any],
@@ -490,35 +446,21 @@ def prepare_advanced_charts(
     if not charts and "data-yf-advanced-chart" not in source.lower():
         return source, set()
 
-    parser = _AdvChartSlots(source)
-    parser.feed(source)
-    parser.close()
+    slots, slide_count = scan_attr_slots(source, ("data-yf-advanced-chart",))
     found: set[str] = set()
     changes: list[tuple[int, int, str]] = []
-    for page, attrs, left, right, is_self_closing, tag in sorted(parser.slots, key=lambda s: s[2]):
-        page = page or (1 if not parser.count and len(meta.get("slides") or []) == 1 else 0)
+    for page, attrs, left, right, is_self_closing, tag in slots:
+        page = page or (1 if not slide_count and len(meta.get("slides") or []) == 1 else 0)
         cid = str(attrs.get("data-yf-advanced-chart") or "").strip()
         if cid in found or pages.get(cid) != page:
             raise ValueError(f"第 {page} 页高阶图表 {cid} 重复、错页或未在清单登记。")
         found.add(cid)
         page_pal = (slide_palettes or {}).get(page) or palette
         svg = render_advanced_chart_svg(charts[cid], palette=page_pal)
-        if is_self_closing:
-            open_tag = re.sub(r"\s*/\s*>$", ">", source[left:right])
-            changes.append((left, right, f"{open_tag}{svg}</{tag}>"))
-        else:
-            body = source[left:right]
-            if not re.sub(r"<!--.*?-->", "", body, flags=re.S).strip():
-                changes.append((left, right, svg))
-    if not changes:
-        return source, found
-    chunks: list[str] = []
-    start = 0
-    for a, b, val in changes:
-        chunks.extend((source[start:a], val))
-        start = b
-    chunks.append(source[start:])
-    return "".join(chunks), found
+        rep = render_slot_replacement(source, left, right, is_self_closing, tag, svg)
+        if rep is not None:
+            changes.append(rep)
+    return apply_replacements(source, changes), found
 
 
 def _clear_shadow(shape: Any) -> None:
