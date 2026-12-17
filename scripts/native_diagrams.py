@@ -397,7 +397,13 @@ class _DiagramSlots(HTMLParser):
                 return
 
 
-def prepare_diagrams(source: str, meta: dict[str, Any], *, palette: dict[str, Any] | None = None) -> tuple[str, set[str]]:
+def prepare_diagrams(
+    source: str,
+    meta: dict[str, Any],
+    *,
+    palette: dict[str, Any] | None = None,
+    slide_palettes: dict[int, dict[str, Any]] | None = None,
+) -> tuple[str, set[str]]:
     """为离线网页中空的 [data-yf-native-diagram] 容器注入矢量 SVG 预览，安全展开自闭合槽位并校验页码归属。"""
     diagrams: dict[str, dict[str, Any]] = {}
     pages: dict[str, int] = {}
@@ -423,7 +429,8 @@ def prepare_diagrams(source: str, meta: dict[str, Any], *, palette: dict[str, An
         if did in found or pages.get(did) != page:
             raise ValueError(f"第 {page} 页图解 {did} 重复、错页或未在清单登记。")
         found.add(did)
-        svg = render_diagram_svg(diagrams[did], palette=palette)
+        page_pal = (slide_palettes or {}).get(page) or palette
+        svg = render_diagram_svg(diagrams[did], palette=page_pal)
         if is_self_closing:
             open_tag = re.sub(r"\s*/\s*>$", ">", source[left:right])
             changes.append((left, right, f"{open_tag}{svg}</{tag}>"))

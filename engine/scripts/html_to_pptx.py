@@ -3691,6 +3691,15 @@ def _build_slide_from_extracted(
     using_template: bool = False,
 ) -> tuple[dict[str, Any], set[str]]:
     slide = prs.slides.add_slide(blank_layout)
+    if using_template:
+        # 清理官方多母版新建页自带的空正文/标题占位框（保留 dt/ftr/sldNum 页眉页脚与全部母版静态 LOGO/底纹）
+        for ph_sh in list(slide.placeholders):
+            ph_el = ph_sh._element.find(f".//{qn('p:nvPr')}/{qn('p:ph')}")
+            ph_type = str(ph_el.get("type") or "body") if ph_el is not None else "body"
+            if ph_type not in ("dt", "ftr", "sldNum"):
+                parent = ph_sh._element.getparent()
+                if parent is not None:
+                    parent.remove(ph_sh._element)
 
     # 1. Slide background (solid fallback or locked native OOXML <p:bg><p:bgPr><a:blipFill>)
     # 模板直注模式下若页面未声明不透明背景，则保留母版背景继承，避免纯黑/纯白覆写官方母版。
@@ -4295,6 +4304,8 @@ def build_pptx_from_manifest(
     wrap_mode: str = "reflow",
     template_path: Path | str | None = None,
     template_layout: str | None = None,
+    slide_layout_hints: dict[int, str] | None = None,
+    slide_roles: dict[int, str] | None = None,
     deck_palette: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a native editable PPTX directly from a versioned slide manifest with zero Playwright/Chromium."""
@@ -4328,11 +4339,26 @@ def build_pptx_from_manifest(
             port=port,
             allowed_root=allowed_root,
         )
+        total_slides = len(manifest["slides"])
         for idx, slide_data in enumerate(manifest["slides"], start=1):
             s_idx = int(slide_data.get("slideIdx") or idx)
+            page_layout = blank_layout
+            if template_path is not None and template_info is not None:
+                from ooxml_theme import resolve_slide_layout
+
+                page_layout = resolve_slide_layout(
+                    prs,
+                    template_info,
+                    page=s_idx,
+                    total=total_slides,
+                    slide_layout_hint=(slide_layout_hints or {}).get(s_idx),
+                    slide_role=(slide_roles or {}).get(s_idx),
+                    default_layout=blank_layout,
+                    explicit_global_layout=bool(template_layout),
+                )
             stats, prev_morph_ids = _build_slide_from_extracted(
                 prs,
-                blank_layout,
+                page_layout,
                 s_idx,
                 slide_data,
                 canvas_w=canvas_w,
@@ -4602,6 +4628,8 @@ def compile_html_to_pptx(
     capture_dpr: float = 1.5,
     template_path: Path | str | None = None,
     template_layout: str | None = None,
+    slide_layout_hints: dict[int, str] | None = None,
+    slide_roles: dict[int, str] | None = None,
     deck_palette: dict[str, Any] | None = None,
     only_slides: set[int] | None = None,
     cached_manifest: dict[str, Any] | None = None,
@@ -4784,9 +4812,23 @@ def compile_html_to_pptx(
                         _select_slide(page, base_url, s_idx, reuse_page)
                         extracted = page.evaluate(_get_extract_slide_dom_js(), [s_idx, canvas_w, canvas_h])
                     extracted_slides_cache.append(extracted)
+                    page_layout = blank_layout
+                    if template_path is not None and template_info is not None:
+                        from ooxml_theme import resolve_slide_layout
+
+                        page_layout = resolve_slide_layout(
+                            prs,
+                            template_info,
+                            page=s_idx,
+                            total=slide_count,
+                            slide_layout_hint=(slide_layout_hints or {}).get(s_idx),
+                            slide_role=(slide_roles or {}).get(s_idx),
+                            default_layout=blank_layout,
+                            explicit_global_layout=bool(template_layout),
+                        )
                     stats, prev_morph_ids = _build_slide_from_extracted(
                         prs,
-                        blank_layout,
+                        page_layout,
                         s_idx,
                         extracted,
                         canvas_w=canvas_w,

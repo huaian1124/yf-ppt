@@ -14,13 +14,14 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 ## 2. 真 OOXML 主题与官方 `.pptx` 模板直注
 
 - **新稿自动写入规范主题**：默认导出自动生成 `ppt/theme/theme1.xml`（`clrScheme` + `<a:ea>`/`<a:latin>` `fontScheme`），在 PowerPoint 中改主题色可联动。
-- **官方母版直注**：将学校/企业 `.pptx` 模板直接传给 `build.py first-draft`（或在 `yf-deck.json` 写 `"template": "assets/official.pptx"`），保留原母版 LOGO、页眉、页脚与主题，并将内容/图表/图解安全写入版心：
+- **官方多母版直注与智能路由（v3.3.0）**：将学校/企业多版式 `.pptx` 模板直接传给 `build.py first-draft`（或在 `yf-deck.json` 写 `"template": "assets/official.pptx"`），按每页 `role`（`cover`/`section`/`content`/`finale`/`blank`）或显式 `layout` 自动路由对应母版，保留原母版 LOGO、页眉、页脚与主题并清理未填充占位框：
 
 ```powershell
-& $py -X utf8 "<skill>/scripts/build.py" first-draft "<deck>" --template "<official.pptx>" --template-layout "空白"
+& $py -X utf8 "<skill>/scripts/build.py" first-draft "<deck>" --template "<official.pptx>"
 ```
 
-- 也可先只读解析模板安全区与母版色板：调用 `scripts/ooxml_theme.py:inspect_template_master(path)` 获取与引擎一致的 144 DPI `safe_box_px`（标准 16:9 为 `1920×1080` 基准）、`reserved_zones` 与可直接复用的 `theme_json`。
+- 也可先只读解析模板各版式的安全区与角色映射：调用 `scripts/ooxml_theme.py:inspect_template_master(path)` 获取与引擎一致的 144 DPI 逐布局 `safe_box_px`、`layout_roles`、`reserved_zones` 与可直接复用的 `theme_json`。
+- **旧丑 PPT 一键中式高审美翻新（v3.3.0）**：运行 `python -X utf8 "<skill>/scripts/redesign_pptx.py" "<old.pptx>" --out "<new_deck>" --atmosphere auto --compact`，只读抽取原稿标题、要点、备注、表格与原生图表数值，自动映射至 8 套无框配方与纯 Morph 工程（绝不修改源稿）。
 
 ## 3. W3C `clreq` 光学微排版与整稿节奏体检
 
@@ -37,7 +38,7 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 
 ## 5. 高阶出版图表、10 类原生图解、原生公式与代码
 
-- **4 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格），均配终点直标防碰撞算法与网页 SVG / PPTX 原生双端同步。
+- **6 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格）、`combo`（原生柱状+折线双轴组合图，v3.3.0）与 `heatmap`（原生低饱和热力评分矩阵，v3.3.0），均配网页 SVG / PPTX 原生双端同步与逐页极性自适应色板。
 - **10 类原生图解（`slides[].diagrams[]`）**：在 `flow`/`layers`/`matrix`/`timeline` 外新增 `architecture`（含纵贯总柱）、`funnel`、`cycle`、`tree`、`hub_spoke`、`swimlane`，支持 `check_diagram_overflow` 密度自检。
 - **原生 OMML 公式与多 Run 高亮代码（`slides[].math_blocks[]` / `slides[].code_blocks[]`）**：零 TeXLive 依赖，常见 LaTeX 语法直出可双击编辑 `<m:oMath>`；代码块编译为单文本框多 `<a:r>` 彩色等宽可复制代码，支持 `data-yf-math` / `data-yf-code` DOM 槽位对齐。
 
@@ -46,4 +47,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 - **原生点击步进**：在 HTML 元素标注 `data-yf-step="1..N"`，网页端与 PPTX 同步生成按序点击揭露（OOXML `<p:timing>` `clickEffect`），静态与打印终态 100% 完整可见。
 - **离线双屏演讲台与审阅快捷键（`dist/deck.html`）**：`S` 键开演讲者视图（`BroadcastChannel` 双屏同步 + 结构化讲稿/Q&A + 配速倒计时），`G` 键灰度审视层级，`R` 键 12 栏/8px 网格标尺，`M` 键透传本页转场/翻页/Morph 锚点。
 - **结构化讲稿与讲义导出**：`slides[].notes` 支持 `{"talk","duration_sec","cue","qa"}`，运行 `scripts/handout.py "<deck>" --render-dir "<shots>"` 生成独立可打印讲义 HTML。
-- **Windows 真机 COM 导图与增量重建**：`verify_deck.py --render-backend auto|powerpoint|wps|libreoffice` 自动探测本机 PowerPoint/WPS COM 无头导图并安全回退 LibreOffice；`build.py first-draft "<deck>" --only-slides 3,7` 增量重抽目标页及相邻 Morph 页；`scripts/defect_crops.py "<shots>" --report dist/deck.first-draft.json` 生成坏页特写拼图；维护者日常开发可用 `tests/run_all.py --changed` / `--fast` 极速回归，发版前跑一次 `--release-gate`。
+- **Windows 真机 COM 导图与增量重建**：`scripts/com_renderer.py` 支持独立命令行导图，`build.py first-draft --visual-audit` 可一键串联 COM 导图与压图真像素对比度实测；`verify_deck.py --render-backend auto|powerpoint|wps|libreoffice` 自动探测本机 PowerPoint/WPS COM 无头导图并安全回退 LibreOffice；`build.py first-draft "<deck>" --only-slides 3,7` 增量重抽目标页及相邻 Morph 页；`scripts/defect_crops.py "<shots>" --report dist/deck.first-draft.json` 生成坏页特写拼图；维护者日常开发可用 `tests/run_all.py --changed` / `--fast` 极速回归，发版前跑一次 `--release-gate`。

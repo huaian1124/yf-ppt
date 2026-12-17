@@ -565,16 +565,21 @@ def _render_editorial_push(
                 "meta": "",
             },
         ],
-        limit=2,
+        limit=3,
     )
 
+    bg_style = (
+        "position:absolute;left:-115px;top:-65px;width:2150px;height:1210px;"
+        if image_src
+        else "position:absolute;left:0px;top:0px;width:1920px;height:1080px;"
+    )
     bg_media = _render_media_layer(
         image_src,
         morph_id="scene-bg",
-        style="position:absolute;left:-115px;top:-65px;width:2150px;height:1210px;",
+        style=bg_style,
         palette=palette,
         alt=str(title),
-        fallback_variant=0,
+        fallback_variant=1 if not image_src else 0,
     )
     stage_mask = (
         f'<div data-morph-id="stage-canvas" style="position:absolute;left:0px;top:0px;'
@@ -587,29 +592,33 @@ def _render_editorial_push(
         f'font-family:{FONT_NUM};font-size:24px;line-height:1.2;letter-spacing:0.14em;'
         f'color:{palette["accent"]};white-space:nowrap;">{_esc(eyebrow)}</div>'
     )
+    title_lines = _estimate_title_lines(title, 64.0, 1180.0)
+    rule_top = 172 + int(round(title_lines * 64.0 * 1.24)) + 22
     title_el = (
-        f'<h2 style="position:absolute;left:104px;top:172px;width:980px;'
+        f'<h2 style="position:absolute;left:104px;top:172px;width:1180px;'
         f'font-family:{FONT_DISPLAY};font-size:64px;line-height:1.24;font-weight:600;'
         f'color:{palette["text"]};">{_esc(title)}</h2>'
     )
     rule_el = (
-        f'<div data-morph-id="accent-rule" style="position:absolute;left:104px;top:376px;'
+        f'<div data-morph-id="accent-rule" style="position:absolute;left:104px;top:{rule_top}px;'
         f'width:120px;height:2px;background:{palette["accent"]};"></div>'
     )
 
     item_blocks: list[str] = []
-    base_y = 432
-    step_y = 228
+    is_three = len(items) >= 3
+    base_y = rule_top + (34 if is_three else 52)
+    step_y = 186 if is_three else 228
+    item_w = 1140 if is_three else 980
     for idx, item in enumerate(items):
         y = base_y + idx * step_y
         item_blocks.append(
-            f'<div style="position:absolute;left:104px;top:{y}px;width:920px;'
-            f'border-top:1px solid {palette["hairline"]};padding-top:24px;">'
-            f'<div style="font-family:{FONT_NUM};font-size:28px;font-weight:600;letter-spacing:0.1em;'
-            f'color:{palette["accent"]};margin-bottom:8px;">{_esc(item["index"])}</div>'
-            f'<div style="font-family:{FONT_DISPLAY};font-size:34px;line-height:1.3;'
-            f'font-weight:600;color:{palette["text"]};margin-bottom:12px;">{_esc(item["heading"])}</div>'
-            f'<p style="font-family:{FONT_SANS};font-size:29px;line-height:1.55;'
+            f'<div style="position:absolute;left:104px;top:{y}px;width:{item_w}px;'
+            f'border-top:1px solid {palette["hairline"]};padding-top:{16 if is_three else 24}px;">'
+            f'<div style="font-family:{FONT_DISPLAY};font-size:{32 if is_three else 34}px;line-height:1.3;'
+            f'font-weight:600;color:{palette["text"]};margin-bottom:{8 if is_three else 12}px;">'
+            f'<span style="font-family:{FONT_NUM};color:{palette["accent"]};letter-spacing:0.08em;">'
+            f'{_esc(item["index"])}&#8194;·&#8194;</span>{_esc(item["heading"])}</div>'
+            f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:{1.44 if is_three else 1.55};'
             f'color:{palette["text_secondary"]};">{_esc(item["body"])}</p>'
             f'</div>'
         )
@@ -734,8 +743,8 @@ def _render_mist_gallery_focus(
         palette=palette, tabs=tabs, active_index=active_tab, eyebrow=str(eyebrow)
     )
     title_el = (
-        f'<h2 style="position:absolute;left:104px;top:126px;width:1712px;'
-        f'font-family:{FONT_DISPLAY};font-size:56px;line-height:1.2;font-weight:600;'
+        f'<h2 style="position:absolute;left:104px;top:122px;width:1712px;'
+        f'font-family:{FONT_DISPLAY};font-size:60px;line-height:1.18;font-weight:600;'
         f'text-align:center;color:{palette["text"]};">{_esc(title)}</h2>'
     )
 
@@ -857,6 +866,19 @@ def _render_obsidian_arc_kpi(
         fallback_variant=0,
     )
     dial_ring = _build_dial_ring_svg(palette)
+    dial_readout: list[str] = []
+    if not image_src and metrics:
+        hero_m = metrics[0]
+        short_lbl = str(hero_m.get("label") or "核心基准").split("（")[0].split("(")[0].strip()[:12] or "核心基准"
+        dial_readout.append(
+            f'<div style="position:absolute;left:1586px;top:430px;width:292px;text-align:center;">'
+            f'<div style="font-family:{FONT_NUM};font-size:66px;line-height:1.05;font-weight:700;'
+            f'color:{palette["text"]};letter-spacing:0.01em;white-space:nowrap;">{_esc(hero_m["value"])}</div>'
+            f'<div style="width:64px;height:2px;background:{palette["accent"]};margin:16px auto 14px auto;"></div>'
+            f'<div style="font-family:{FONT_SANS};font-size:28px;line-height:1.35;'
+            f'color:{palette["text_secondary"]};">{_esc(short_lbl)}</div>'
+            f'</div>'
+        )
     stage_plate = (
         f'<div data-morph-id="stage-canvas" style="position:absolute;left:0px;top:112px;'
         f'width:1360px;height:968px;background:{palette["bg"]};"></div>'
@@ -865,7 +887,7 @@ def _render_obsidian_arc_kpi(
         palette=palette, footer_text=str(footer_text), page=page, total=total, high_contrast_page_num=True
     )
 
-    body = "\n  ".join([stage_plate, rail_html, title_el] + metric_rows + [dial_photo, dial_ring, footer_el])
+    body = "\n  ".join([stage_plate, rail_html, title_el] + metric_rows + [dial_photo, dial_ring] + dial_readout + [footer_el])
     return body, ["stage-canvas", "rail-track", "rail-thumb", "dial-photo", "dial-ring"]
 
 
@@ -1178,11 +1200,25 @@ def _render_finale_fade(
         f'<div data-morph-id="stage-canvas" style="position:absolute;left:0px;top:0px;'
         f'width:1080px;height:1080px;background:{palette["bg"]};"></div>'
     )
+    right_accent: list[str] = []
+    if not image_src:
+        count_label = f"01 — {len(items):02d}"
+        right_accent.append(
+            f'<div style="position:absolute;left:1224px;top:310px;width:540px;'
+            f'border-left:2px solid {palette["accent"]};padding-left:36px;">'
+            f'<div style="font-family:{FONT_NUM};font-size:28px;letter-spacing:0.14em;'
+            f'color:{palette["accent"]};margin-bottom:18px;">ACTION CADENCE · {_esc(count_label)}</div>'
+            f'<div style="font-family:{FONT_DISPLAY};font-size:44px;line-height:1.32;font-weight:600;'
+            f'color:{palette["text"]};margin-bottom:20px;">{_esc(deck_meta.get("title") or title)}</div>'
+            f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:1.5;color:{palette["text_secondary"]};">'
+            f'共锁定 {len(items)} 项核心落地里程碑，按责任人闭环追踪交付结果。</p>'
+            f'</div>'
+        )
     footer_el = _render_footer(
         palette=palette, footer_text=str(footer_text), page=page, total=total, high_contrast_page_num=True
     )
     body = "\n  ".join(
-        [stage_panel, right_photo, fade_mask, eyebrow_el, title_el, rule_el] + action_blocks + [footer_el]
+        [stage_panel, right_photo, fade_mask, eyebrow_el, title_el, rule_el] + action_blocks + right_accent + [footer_el]
     )
     return body, ["stage-canvas", "dial-photo", "accent-rule"]
 

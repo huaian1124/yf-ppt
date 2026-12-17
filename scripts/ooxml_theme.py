@@ -274,6 +274,20 @@ def _parse_theme_xml(t_root: ET.Element | None) -> tuple[str, dict[str, str], di
     return scheme_name, clr_scheme, font_scheme
 
 
+def _infer_layout_role(lname: str, ph_types: list[str], is_blank_like: bool) -> str:
+    """按版式名称与占位符类型推断语义角色（cover / section / finale / blank / content）。"""
+    low = str(lname or "").strip().lower()
+    if any(k in low for k in ("封底", "尾页", "致谢", "结束", "ending", "closing", "finale", "thank", "back cover")):
+        return "finale"
+    if any(k in low for k in ("封面", "主标题", "title slide", "cover")) or ("ctrTitle" in ph_types):
+        return "cover"
+    if any(k in low for k in ("章节", "过渡", "目录", "节标题", "section", "divider", "chapter", "agenda")):
+        return "section"
+    if is_blank_like or any(k in low for k in ("空白", "blank")):
+        return "blank"
+    return "content"
+
+
 def inspect_template_master(template_path: Path | str) -> dict[str, Any]:
     """只读解析任意官方 .pptx 的主题色、字体、版式顺序、禁区与 144 DPI 内容安全区（纯标准库）。"""
     path = Path(template_path).resolve()
@@ -378,6 +392,7 @@ def inspect_template_master(template_path: Path | str) -> dict[str, Any]:
             )
 
         layouts: list[dict[str, Any]] = []
+        layout_roles: dict[str, int] = {}
         for idx, lm in enumerate(ordered_layout_parts):
             l_root = budget.read_xml(zf, lm)
             if l_root is None:
@@ -387,14 +402,29 @@ def inspect_template_master(template_path: Path | str) -> dict[str, Any]:
             phs = l_root.findall(f".//{{{_NS_P}}}nvPr/{{{_NS_P}}}ph")
             ph_types = [str(p.get("type") or "body") for p in phs]
             non_meta_phs = [t for t in ph_types if t not in ("dt", "ftr", "sldNum")]
+            is_blank_like = len(non_meta_phs) == 0 or ("blank" in lname.lower()) or ("空白" in lname)
+            role = _infer_layout_role(lname, ph_types, is_blank_like)
+            lay_static_zones = _extract_static_boxes(l_root, canvas_w, canvas_h)
+            combined_zones = list(reserved_zones) + lay_static_zones
+            lay_safe_box = _compute_safe_box(canvas_w, canvas_h, combined_zones)
             layouts.append({
                 "index": idx,
                 "part": lm,
                 "name": lname,
+                "role": role,
                 "placeholder_count": len(phs),
                 "content_placeholder_count": len(non_meta_phs),
-                "is_blank_like": len(non_meta_phs) == 0 or ("blank" in lname.lower()) or ("空白" in lname),
+                "is_blank_like": is_blank_like,
+                "reserved_zones": combined_zones,
+                "safe_box_px": lay_safe_box,
             })
+            # 每个语义角色优先记录最干净（非元数据占位符最少）的版式索引
+            if role not in layout_roles:
+                layout_roles[role] = idx
+            else:
+                prev_meta = layouts[layout_roles[role]]
+                if len(non_meta_phs) < int(prev_meta["content_placeholder_count"]):
+                    layout_roles[role] = idx
 
     bg1_slot = clr_map.get("bg1", "lt1")
     tx1_slot = clr_map.get("tx1", "dk1")
@@ -429,6 +459,7 @@ def inspect_template_master(template_path: Path | str) -> dict[str, Any]:
         "clr_scheme": clr_scheme,
         "font_scheme": font_scheme,
         "layouts": layouts,
+        "layout_roles": layout_roles,
         "reserved_zones": reserved_zones,
         "safe_box_px": safe_box_px,
         "theme_json": theme_json,
@@ -676,3 +707,64 @@ def open_template_presentation(
 
     info["selected_layout"] = str(getattr(chosen_layout, "name", "") or "")
     return prs, chosen_layout, info
+
+
+def resolve_slide_layout(
+    prs: Any,
+    template_info: dict[str, Any] | None,
+    *,
+    page: int,
+    total: int,
+    slide_layout_hint: str | None = None,
+    slide_role: str | None = None,
+    default_layout: Any = None,
+    explicit_global_layout: bool = False,
+) -> Any:
+    """为官方模板中的单页智能路由对应版式（显式页级 layout > 页级 role > 首末页启发 > 默认空白版式）。"""
+    layouts = list(getattr(prs, "slide_layouts", []) or [])
+    if not layouts:
+        return default_layout
+    fallback = default_layout if default_layout is not None else layouts[0]
+
+    # 1. 页级显式 layout 名称关键词优先
+    hint = str(slide_layout_hint or "").strip().lower()
+    if hint:
+        for lay in layouts:
+            if hint in str(getattr(lay, "name", "") or "").lower():
+                return lay
+
+    # 2. 若调用方显式指定了全局 --template-layout 且本页未单独覆盖，则严格尊重全局设定
+    if explicit_global_layout and not slide_role:
+        return fallback
+
+    roles_map = (template_info or {}).get("layout_roles") or {}
+    if not isinstance(roles_map, dict) or not roles_map:
+        return fallback
+
+    # 3. 按语义角色路由（显式 slide_role 精确路由任意对应母版；无显式角色时仅自动匹配干净无占位符的对应母版，避免露出空占位虚线框）
+    role = str(slide_role or "").strip().lower()
+    explicit_role = bool(role)
+    if role in ("divider", "chapter"):
+        role = "section"
+    elif role in ("ending", "closing"):
+        role = "finale"
+    if not role:
+        if page == 1 and "cover" in roles_map:
+            role = "cover"
+        elif total >= 3 and page == total and "finale" in roles_map:
+            role = "finale"
+        elif "blank" in roles_map:
+            role = "blank"
+        elif "content" in roles_map:
+            role = "content"
+
+    if role in roles_map:
+        idx = int(roles_map[role])
+        if 0 <= idx < len(layouts):
+            if explicit_role:
+                return layouts[idx]
+            layouts_meta = (template_info or {}).get("layouts") or []
+            lay_meta = layouts_meta[idx] if idx < len(layouts_meta) else {}
+            if lay_meta.get("is_blank_like") or int(lay_meta.get("content_placeholder_count", 1)) == 0:
+                return layouts[idx]
+    return fallback

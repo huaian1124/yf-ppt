@@ -1,4 +1,11 @@
-# yf-PPT v3.2.0
+# yf-PPT v3.3.0
+
+## v3.3.0 双端极性一致、多母版官方模板直注、旧 PPT 一键翻新与双轴/热力图表
+
+- **官方 `.pptx` 多版式母版智能路由**：`scripts/ooxml_theme.py` 自动识别外部模板中 `cover` / `section` / `content` / `blank` / `finale` 全部母版版式并为每个版式独立计算 `safe_box_px` 禁区；`html_to_pptx.py` 与 `build.py` 按每页 `role` 或显式 `layout` 精准绑定母版，同时自动清理未填充的空占位框、完整保留校徽/企业 LOGO 与页码占位。
+- **旧丑 PPT → 中式高审美纯 Morph 一键翻新（`scripts/redesign_pptx.py`）**：只读解析源 `.pptx`（自动跳过隐藏页，无损保留标题、要点、量化指标、原生图表数值、原生表格与演讲备注），智能映射 `scene_recipes.py` 的 8 套中式高审美配方与 4 大氛围色板，生成可直接交付 `build.py first-draft` 编译的纯 Morph 工程目录。
+- **2 类汇报高频高阶原生图表（共 6 类）**：新增 `scripts/_adv_charts_v33.py`（纯标准库 SVG 预览兼容 `python -S` + 原生可编辑 PPTX 发射），支持 `combo`（冷蓝柱+暖金线双轴组合图，带表面色胶囊衬底防碰撞标签）与 `heatmap`（低饱和连续单色阶原生可编辑表格热力矩阵，自动禁用 PowerPoint 默认条纹并按真实相对亮度切换黑/白字）。
+- **HTML/PPTX 双端逐页色板同步与 `--visual-audit` 一键闭环**：`build.py` 统一将逐页深浅极性色板透传至 HTML 预览端（图解/高阶图表/公式代码）与 PPTX 端，彻底消除深浅混排对比度撕裂；`com_renderer.py` 补齐独立 CLI，`build.py first-draft --visual-audit` 一键串联 COM 实机导图与真像素 WCAG 对比度审计。
 
 ## v3.2.0 8 套中式高审美配方引擎、压图真像素对比度与极速门禁
 

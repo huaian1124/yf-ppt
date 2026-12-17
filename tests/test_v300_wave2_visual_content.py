@@ -335,7 +335,7 @@ class V300Wave2VisualContentTests(unittest.TestCase):
         )
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("10 4 True", proc.stdout)
+        self.assertIn("10 6 True", proc.stdout)
 
 
 if __name__ == "__main__":

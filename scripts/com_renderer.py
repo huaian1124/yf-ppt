@@ -352,3 +352,41 @@ def render_pptx_via_com(
     if len(errors) > 1:
         last_res["error"] = " | ".join(errors)
     return last_res
+
+
+def main(argv: list[str] | None = None) -> int:
+    """独立命令行入口：通过本机 PowerPoint / WPS COM 批量导出等比高清单页 PNG。"""
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="通过 Windows 本机 PowerPoint / WPS COM 导出 PPTX 单页高清 PNG。")
+    parser.add_argument("pptx", type=Path, help="源 PPTX 文件路径")
+    parser.add_argument("--out-dir", type=Path, required=True, help="导出 PNG 目录")
+    parser.add_argument("--backend", choices=("auto", "powerpoint", "wps"), default="auto", help="COM 后端（默认 auto）")
+    parser.add_argument("--width", type=int, default=None, help="可选导出宽度（像素，高度自动等比推算）")
+    parser.add_argument("--height", type=int, default=None, help="可选导出高度（像素）")
+    parser.add_argument("--include-hidden", action="store_true", help="是否包含隐藏页")
+    parser.add_argument("--timeout", type=int, default=90, help="导出超时秒数（默认 90）")
+    parser.add_argument("--compact", action="store_true", help="输出单行紧凑 JSON 摘要")
+    args = parser.parse_args(argv)
+
+    res = render_pptx_via_com(
+        args.pptx,
+        args.out_dir,
+        backend=args.backend,
+        width=args.width,
+        height=args.height,
+        include_hidden=args.include_hidden,
+        timeout_sec=args.timeout,
+    )
+    if args.compact:
+        slim = {k: v for k, v in res.items() if k != "images"}
+        slim["image_count"] = len(res.get("images") or [])
+        print(json.dumps(slim, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res.get("ok") else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

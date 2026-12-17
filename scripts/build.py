@@ -504,6 +504,34 @@ def _ensure_scripts_path() -> None:
         sys.path.insert(0, scripts_dir)
 
 
+def resolve_slide_palette(entry: dict, deck_palette: dict) -> dict:
+    """按单页氛围色板或单页底色明暗自适应解析当页色板（HTML 预览与 PPTX 端共用，消除深浅混排撕裂）。"""
+    _ensure_scripts_path()
+    from motion_kit.palette import CURATED_PALETTES, build_aesthetic_palette, wcag_luminance
+
+    if not isinstance(entry, dict):
+        return deck_palette
+    pal_name = str(entry.get("palette") or "").strip().lower()
+    if pal_name and pal_name in CURATED_PALETTES:
+        cfg = CURATED_PALETTES[pal_name]
+        return build_aesthetic_palette(cfg["accent"], cfg["polarity"], cfg["bg"])
+    slide_bg = str(entry.get("bg") or "").strip()
+    if re.fullmatch(r"#?[0-9A-Fa-f]{6}", slide_bg):
+        bg_hex = slide_bg if slide_bg.startswith("#") else f"#{slide_bg}"
+        slide_pol = "light" if wcag_luminance(bg_hex) >= 0.40 else "dark"
+        if slide_pol != str(deck_palette.get("polarity") or "light"):
+            accent_hex = str(deck_palette.get("accent") or "#B84A27")
+            return build_aesthetic_palette(accent_hex, slide_pol, bg_hex)
+    return deck_palette
+
+
+def _build_slide_palettes_map(meta: dict, deck_palette: dict) -> dict[int, dict]:
+    return {
+        page: resolve_slide_palette(row, deck_palette)
+        for page, row in enumerate(meta.get("slides") or [], 1)
+    }
+
+
 def add_editable_details(
     path: Path,
     meta: dict,
@@ -565,26 +593,9 @@ def add_editable_details(
         if bw <= 0 or bh <= 0 or bx < -1.0 or by < -1.0 or bx + bw > width + 1.0 or by + bh > height + 1.0:
             raise ValueError(f"{kind_label}超出画布：{item_id}")
 
-    def _resolve_slide_palette(entry: dict) -> dict:
-        """按单页氛围色板或单页底色明暗自适应解析当页图表/图解/公式色板，避免深色稿中浅底页出现白字隐身。"""
-        from motion_kit.palette import CURATED_PALETTES, build_aesthetic_palette, wcag_luminance
-
-        pal_name = str(entry.get("palette") or "").strip().lower()
-        if pal_name and pal_name in CURATED_PALETTES:
-            cfg = CURATED_PALETTES[pal_name]
-            return build_aesthetic_palette(cfg["accent"], cfg["polarity"], cfg["bg"])
-        slide_bg = str(entry.get("bg") or "").strip()
-        if re.fullmatch(r"#?[0-9A-Fa-f]{6}", slide_bg):
-            bg_hex = slide_bg if slide_bg.startswith("#") else f"#{slide_bg}"
-            slide_pol = "light" if wcag_luminance(bg_hex) >= 0.40 else "dark"
-            if slide_pol != str(deck_palette.get("polarity") or "light"):
-                accent_hex = str(deck_palette.get("accent") or "#B84A27")
-                return build_aesthetic_palette(accent_hex, slide_pol, bg_hex)
-        return deck_palette
-
     for slide, entry in zip(pptx.slides, slides):
         set_title(slide, entry.get("title"))
-        slide_pal = _resolve_slide_palette(entry)
+        slide_pal = resolve_slide_palette(entry, deck_palette)
         for chart in entry.get("charts", []):
             _check_box(chart, "图表")
             pptx_chart(slide, chart, px, py, palette=slide_pal)
@@ -1105,6 +1116,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--template", type=Path, default=None, help="可选：官方 .pptx 模板路径，继承原母版/主题/LOGO 并在安全区原生直注")
     parser.add_argument("--template-layout", dest="template_layout", default=None, help="配合 --template 指定目标版式名称关键词")
     parser.add_argument("--only-slides", dest="only_slides", default=None, help="可选：仅增量重抽指定页（如 '3,7' 或 '2-4'，缺缓存时自动安全回退全量）")
+    parser.add_argument("--visual-audit", dest="visual_audit", action="store_true", help="配合 first-draft：构建完成后自动运行本机 COM 导图与压图真像素对比度实测")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
@@ -1168,28 +1180,32 @@ def main(argv: list[str] | None = None) -> None:
         )
         _ensure_scripts_path()
         deck_pal_html = None
-        if any(row.get("diagrams") for row in meta.get("slides") or []) or "data-yf-native-diagram" in source.lower():
+        slide_pals_html: dict[int, dict] | None = None
+        need_html_pal = (
+            any(row.get("diagrams") or row.get("advanced_charts") or row.get("math_blocks") or row.get("code_blocks") for row in meta.get("slides") or [])
+            or any(tok in source.lower() for tok in ("data-yf-native-diagram", "data-yf-advanced-chart", "data-yf-math", "data-yf-code"))
+        )
+        if need_html_pal:
             from motion_kit.palette import load_deck_palette
+
+            deck_pal_html = load_deck_palette(deck)
+            slide_pals_html = _build_slide_palettes_map(meta, deck_pal_html)
+        if any(row.get("diagrams") for row in meta.get("slides") or []) or "data-yf-native-diagram" in source.lower():
             from native_diagrams import prepare_diagrams
 
-            deck_pal_html = deck_pal_html or load_deck_palette(deck)
-            source, _ = prepare_diagrams(source, meta, palette=deck_pal_html)
+            source, _ = prepare_diagrams(source, meta, palette=deck_pal_html, slide_palettes=slide_pals_html)
         if any(row.get("advanced_charts") for row in meta.get("slides") or []) or "data-yf-advanced-chart" in source.lower():
             from advanced_charts import prepare_advanced_charts
-            from motion_kit.palette import load_deck_palette
 
-            deck_pal_html = deck_pal_html or load_deck_palette(deck)
-            source, _ = prepare_advanced_charts(source, meta, palette=deck_pal_html)
+            source, _ = prepare_advanced_charts(source, meta, palette=deck_pal_html, slide_palettes=slide_pals_html)
         if (
             any(row.get("math_blocks") or row.get("code_blocks") for row in meta.get("slides") or [])
             or "data-yf-math" in source.lower()
             or "data-yf-code" in source.lower()
         ):
-            from motion_kit.palette import load_deck_palette
             from native_math_code import prepare_math_code_blocks
 
-            deck_pal_html = deck_pal_html or load_deck_palette(deck)
-            source, _ = prepare_math_code_blocks(source, meta, palette=deck_pal_html)
+            source, _ = prepare_math_code_blocks(source, meta, palette=deck_pal_html, slide_palettes=slide_pals_html)
         source = _inject_stage_meta_json(source, meta)
         bundled = offline_html(deck, entry, source).encode("utf-8")
         canvas = CANVAS_MARKER.search(source)
@@ -1297,6 +1313,17 @@ def main(argv: list[str] | None = None) -> None:
                         compile_kwargs["template_path"] = template_path
                         if template_layout:
                             compile_kwargs["template_layout"] = template_layout
+                        s_hints: dict[int, str] = {}
+                        s_roles: dict[int, str] = {}
+                        for pno, row in enumerate(meta.get("slides") or [], 1):
+                            if row.get("layout"):
+                                s_hints[pno] = str(row["layout"])
+                            if row.get("role"):
+                                s_roles[pno] = str(row["role"])
+                        if s_hints:
+                            compile_kwargs["slide_layout_hints"] = s_hints
+                        if s_roles:
+                            compile_kwargs["slide_roles"] = s_roles
                     result = compile_html_to_pptx(native_source, output, **compile_kwargs)
                     if not result["ok"]:
                         issues = (result.get("audit") or {}).get("issues", [])
@@ -1383,6 +1410,26 @@ def main(argv: list[str] | None = None) -> None:
                          exported_pptx_name=out_name if receipt is not None else None,
                          pptx_sha256=out_sha, pptx_origin=output if receipt is not None else None)
             _atomic_commit_files(dist, replacements, removals)
+            if args.action == "first-draft" and args.visual_audit and final_pptx is not None and final_pptx.is_file():
+                _ensure_scripts_path()
+                from aesthetic_audit import audit_render_dir
+                from com_renderer import render_pptx_via_com
+
+                va_dir = dist / "visual-audit"
+                com_res = render_pptx_via_com(final_pptx, va_dir, backend="auto")
+                va_payload: dict = {"com_render": com_res}
+                if com_res.get("ok"):
+                    va_payload["aesthetic_audit"] = audit_render_dir(
+                        va_dir,
+                        write_overviews=True,
+                        report_path=final_pptx.with_suffix(".first-draft.json"),
+                        pptx_path=final_pptx,
+                    )
+                    va_payload["aesthetic_audit"].pop("pages", None)
+                (va_dir / "visual-audit.json").write_text(
+                    json.dumps(va_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
+                print(f"visual_audit: {va_dir / 'visual-audit.json'}")
     else:
         work_root = deck / "dist" if (deck / "dist").is_dir() else deck
         with export_stage(work_root) as stage:

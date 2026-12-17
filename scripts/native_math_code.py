@@ -941,6 +941,7 @@ def prepare_math_code_blocks(
     meta: dict[str, Any],
     *,
     palette: dict[str, Any] | None = None,
+    slide_palettes: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[str, set[str]]:
     """向离线网页中空的 [data-yf-math] / [data-yf-code] 容器注入安全 HTML 预览。"""
     specs: dict[tuple[str, str], dict[str, Any]] = {}
@@ -971,6 +972,8 @@ def prepare_math_code_blocks(
             raise ValueError(f"第 {page} 页 {kind} 块 {bid} 重复、错页或未在清单登记。")
         found.add(f"{kind}:{bid}")
         sp = specs[key]
+        page_pal = (slide_palettes or {}).get(page) or palette
+        page_pol = str((page_pal or {}).get("polarity") or pol)
         if kind == "math":
             rendered = render_math_html(str(sp.get("latex") or ""), caption=str(sp.get("caption") or ""))
         else:
@@ -978,7 +981,7 @@ def prepare_math_code_blocks(
                 str(sp.get("code") or ""),
                 language=str(sp.get("language") or "python"),
                 title=str(sp.get("title") or ""),
-                polarity=str(sp.get("polarity") or pol),
+                polarity=str(sp.get("polarity") or page_pol),
                 highlight_lines=sp.get("highlight_lines"),
             )
         if is_self_closing:

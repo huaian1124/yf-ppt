@@ -13,11 +13,19 @@ import math
 import re
 from typing import Any
 
+from _adv_charts_v33 import (
+    EXTRA_ADV_CHART_KINDS,
+    add_v33_native_chart,
+    render_v33_chart_svg,
+    validate_v33_chart_spec,
+)
+
 ADVANCED_CHART_KINDS: tuple[str, ...] = (
     "slope",
     "dumbbell",
     "waterfall",
     "small_multiples",
+    *EXTRA_ADV_CHART_KINDS,
 )
 _ADV_KIND_SET: frozenset[str] = frozenset(ADVANCED_CHART_KINDS)
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -77,13 +85,16 @@ def _finite_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
-def _resolve_tokens(palette: dict[str, Any] | None, spec: dict[str, Any]) -> dict[str, str]:
+def _resolve_tokens(palette: dict[str, Any] | None, spec: dict[str, Any]) -> dict[str, Any]:
     pol = str((palette or {}).get("polarity") or spec.get("polarity") or "light").strip().lower()
-    tok = dict(_DARK_TOK if pol == "dark" else _LIGHT_TOK)
+    tok: dict[str, Any] = dict(_DARK_TOK if pol == "dark" else _LIGHT_TOK)
+    tok["bg"] = "151311" if pol == "dark" else "F6F2EA"
+    tok["series"] = [tok["total"], tok["accent"], tok["pos"], tok["neg"]]
     if isinstance(palette, dict):
         surf = palette.get("surfaces") or {}
         sem = palette.get("semantic") or {}
         series = list(palette.get("chart_series") or ())
+        tok["bg"] = _hex(palette.get("bg") or surf.get("canvas"), tok["bg"])
         tok["surface"] = _hex(surf.get("surface_2") or surf.get("surface_1"), tok["surface"])
         tok["surface_alt"] = _hex(surf.get("surface_3") or surf.get("surface_1"), tok["surface_alt"])
         tok["ink"] = _hex(sem.get("text_primary"), tok["ink"])
@@ -93,6 +104,7 @@ def _resolve_tokens(palette: dict[str, Any] | None, spec: dict[str, Any]) -> dic
         tok["hairline"] = _hex(sem.get("gridline") or sem.get("border_subtle"), tok["hairline"])
         if len(series) >= 3:
             tok["total"] = _hex(series[2], tok["total"])
+            tok["series"] = [_hex(s, tok["total"]) for s in series[:6]]
     return tok
 
 
@@ -202,6 +214,8 @@ def validate_advanced_chart_spec(spec: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"小多图 {cid} 第 {idx+1} 个 panel 须包含 >=2 个数值。")
             for j, v in enumerate(p["values"]):
                 _require_finite_num(v, f"小多图 {cid} panels[{idx}].values[{j}]")
+    elif kind in EXTRA_ADV_CHART_KINDS:
+        validate_v33_chart_spec(spec)
     return spec
 
 
@@ -256,6 +270,8 @@ def render_advanced_chart_svg(
     validate_advanced_chart_spec(spec)
     tok = _resolve_tokens(palette, spec)
     kind = str(spec.get("type") or spec.get("kind")).strip().lower()
+    if kind in EXTRA_ADV_CHART_KINDS:
+        return render_v33_chart_svg(spec, tok, width=max(320.0, float(width)), height=max(220.0, float(height)))
     unit = _clean_text(spec.get("unit") or "")
     title = _clean_text(spec.get("title") or "").strip()
     w, h = max(320.0, float(width)), max(220.0, float(height))
@@ -453,7 +469,13 @@ class _AdvChartSlots(HTMLParser):
                 return
 
 
-def prepare_advanced_charts(source: str, meta: dict[str, Any], *, palette: dict[str, Any] | None = None) -> tuple[str, set[str]]:
+def prepare_advanced_charts(
+    source: str,
+    meta: dict[str, Any],
+    *,
+    palette: dict[str, Any] | None = None,
+    slide_palettes: dict[int, dict[str, Any]] | None = None,
+) -> tuple[str, set[str]]:
     """向离线网页中空的 [data-yf-advanced-chart] 容器注入矢量 SVG 预览（安全展开自闭合标签）。"""
     charts: dict[str, dict[str, Any]] = {}
     pages: dict[str, int] = {}
@@ -479,7 +501,8 @@ def prepare_advanced_charts(source: str, meta: dict[str, Any], *, palette: dict[
         if cid in found or pages.get(cid) != page:
             raise ValueError(f"第 {page} 页高阶图表 {cid} 重复、错页或未在清单登记。")
         found.add(cid)
-        svg = render_advanced_chart_svg(charts[cid], palette=palette)
+        page_pal = (slide_palettes or {}).get(page) or palette
+        svg = render_advanced_chart_svg(charts[cid], palette=page_pal)
         if is_self_closing:
             open_tag = re.sub(r"\s*/\s*>$", ">", source[left:right])
             changes.append((left, right, f"{open_tag}{svg}</{tag}>"))
@@ -604,6 +627,22 @@ def add_advanced_chart(
     font_name = _clean_text(spec.get("font") or "Noto Sans SC")
     cid = _clean_text(spec["id"])
     prefix = f"advchart-{cid}-"
+    if kind in EXTRA_ADV_CHART_KINDS:
+        # _adv_charts_v33 内部以英寸为坐标系并自带标题与图例，此处将 144 DPI 像素精确转为英寸
+        return add_v33_native_chart(
+            kind,
+            slide,
+            spec,
+            tok,
+            x * px / 914400.0,
+            y * py / 914400.0,
+            w * px / 914400.0,
+            h * py / 914400.0,
+            px,
+            py,
+            font_name,
+            helpers={"clear_shadow": _clear_shadow, "set_run_style": _set_run_style},
+        )
     created: list[Any] = []
 
     top_y = y
