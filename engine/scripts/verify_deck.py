@@ -8,6 +8,7 @@ programmatic python-pptx structural audit, renders PPTX slides via LibreOffice
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import html
@@ -848,6 +849,7 @@ def capture_html_slides(
     height: int = 1080,
     spec_path: Path | None = None,
     target_slides: list[int] | None = None,
+    browser: Any | None = None,
 ) -> dict[str, Any]:
     if width == 1920 and height == 1080:
         width, height = _detect_verify_canvas_size(spec_path=spec_path, html_path=html_path)
@@ -874,21 +876,24 @@ def capture_html_slides(
 
     server, port = _start_static_server(serve_root)
     results: list[dict[str, Any]] = []
+    owns_browser = browser is None
+    pw_ctx = sync_playwright() if owns_browser else contextlib.nullcontext(None)
     try:
-        with sync_playwright() as p:
-            browser = _launch_chromium(
-                p,
-                headless=True,
-                args=[
-                    "--no-sandbox",
-                    "--disable-gpu-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--headless=new",
-                    "--hide-scrollbars",
-                ],
-                executable_path=chrome_bin,
-                discover_system=False,
-            )
+        with pw_ctx as p:
+            if owns_browser:
+                browser = _launch_chromium(
+                    p,
+                    headless=True,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-gpu-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--headless=new",
+                        "--hide-scrollbars",
+                    ],
+                    executable_path=chrome_bin,
+                    discover_system=False,
+                )
             context = browser.new_context(
                 viewport={"width": width, "height": height},
                 device_scale_factor=1,
@@ -1939,7 +1944,8 @@ def capture_html_slides(
             interactive_check["console_errors"] = vp_console_errors
             interactive_check["page_errors"] = vp_page_errors
             vp_context.close()
-            browser.close()
+            if owns_browser:
+                browser.close()
     finally:
         server.shutdown()
         server.server_close()

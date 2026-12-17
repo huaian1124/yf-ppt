@@ -1,4 +1,4 @@
-"""纯 Python 原生可编辑 OMML 数学公式（<m:oMath>）与多 Run 语法高亮代码块引擎。
+r"""纯 Python 原生可编辑 OMML 数学公式（<m:oMath>）与多 Run 语法高亮代码块引擎。
 
 设计原则：
 1. 零 TeXLive / 零 Pandoc / 零 Pygments 外部依赖，解析、OMML 生成、网页槽位注入与渲染 100% 纯标准库（兼容 python -S）；
@@ -542,16 +542,20 @@ def add_native_math_block(
                 ctrl = etree.SubElement(pr_el, f"{{{_NS_M}}}ctrlPr")
                 ctrl.append(_make_math_rpr(etree, font_sz, ink_hex))
 
-    mc_ns = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-    alt = etree.Element(f"{{{mc_ns}}}AlternateContent", nsmap={"mc": mc_ns, "a14": _NS_A14, "m": _NS_M})
-    choice = etree.SubElement(alt, f"{{{mc_ns}}}Choice", Requires="a14")
-    choice.append(omml_el)
-    fb = etree.SubElement(alt, f"{{{mc_ns}}}Fallback")
-    fb_r = etree.SubElement(fb, f"{{{_NS_A}}}r")
-    fb_r.append(_make_math_rpr(etree, font_sz, ink_hex))
-    fb_t = etree.SubElement(fb_r, f"{{{_NS_A}}}t")
-    fb_t.text = parsed["latex"]
-    p._p.append(alt)
+    # 桌面 Microsoft PowerPoint 2016–365 实测：<a:p> 内若外包 <mc:AlternateContent> 会导致整段公式渲染为空白，
+    # 直接在 <a:p> 内挂载 <a14:m><m:oMathPara>...</m:oMathPara></a14:m> 并补 <a:endParaRPr> 可 100% 原生清晰渲染与双击编辑。
+    math_para = omml_el.find(f"{{{_NS_M}}}oMathPara")
+    if math_para is not None and math_para.find(f"{{{_NS_M}}}oMathParaPr") is None:
+        m_pr = etree.Element(f"{{{_NS_M}}}oMathParaPr")
+        jc = etree.SubElement(m_pr, f"{{{_NS_M}}}jc")
+        jc.set(f"{{{_NS_M}}}val", "centerGroup")
+        math_para.insert(0, m_pr)
+    for rpr in omml_el.findall(f".//{{{_NS_A}}}rPr"):
+        if not rpr.get("lang"):
+            rpr.set("lang", "en-US")
+    p._p.append(omml_el)
+    end_rpr = etree.Element(f"{{{_NS_A}}}endParaRPr", lang="en-US", sz=str(font_sz))
+    p._p.append(end_rpr)
 
     caption = _clean_xml_text(spec.get("caption") or "").strip()
     if caption:

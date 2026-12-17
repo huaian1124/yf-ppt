@@ -41,10 +41,9 @@ class CinematicTests(unittest.TestCase):
         self.root = Path(temp.name)
 
     def cli(self, script, *args):
-        run = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", str(SCRIPTS / script), *map(str, args)],
-            capture_output=True, encoding="utf-8", timeout=70,
-        )
+        from tests._inproc import call_script_argv
+
+        run = call_script_argv(SCRIPTS / script, [*map(str, args)])
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
         return json.loads(run.stdout)
 

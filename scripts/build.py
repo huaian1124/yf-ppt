@@ -565,23 +565,41 @@ def add_editable_details(
         if bw <= 0 or bh <= 0 or bx < -1.0 or by < -1.0 or bx + bw > width + 1.0 or by + bh > height + 1.0:
             raise ValueError(f"{kind_label}超出画布：{item_id}")
 
+    def _resolve_slide_palette(entry: dict) -> dict:
+        """按单页氛围色板或单页底色明暗自适应解析当页图表/图解/公式色板，避免深色稿中浅底页出现白字隐身。"""
+        from motion_kit.palette import CURATED_PALETTES, build_aesthetic_palette, wcag_luminance
+
+        pal_name = str(entry.get("palette") or "").strip().lower()
+        if pal_name and pal_name in CURATED_PALETTES:
+            cfg = CURATED_PALETTES[pal_name]
+            return build_aesthetic_palette(cfg["accent"], cfg["polarity"], cfg["bg"])
+        slide_bg = str(entry.get("bg") or "").strip()
+        if re.fullmatch(r"#?[0-9A-Fa-f]{6}", slide_bg):
+            bg_hex = slide_bg if slide_bg.startswith("#") else f"#{slide_bg}"
+            slide_pol = "light" if wcag_luminance(bg_hex) >= 0.40 else "dark"
+            if slide_pol != str(deck_palette.get("polarity") or "light"):
+                accent_hex = str(deck_palette.get("accent") or "#B84A27")
+                return build_aesthetic_palette(accent_hex, slide_pol, bg_hex)
+        return deck_palette
+
     for slide, entry in zip(pptx.slides, slides):
         set_title(slide, entry.get("title"))
+        slide_pal = _resolve_slide_palette(entry)
         for chart in entry.get("charts", []):
             _check_box(chart, "图表")
-            pptx_chart(slide, chart, px, py, palette=deck_palette)
+            pptx_chart(slide, chart, px, py, palette=slide_pal)
         for adv in entry.get("advanced_charts", []):
             _check_box(adv, "高阶图表")
-            add_advanced_chart(slide, adv, px, py, palette=deck_palette)
+            add_advanced_chart(slide, adv, px, py, palette=slide_pal)
         for diag in entry.get("diagrams", []):
             _check_box(diag, "图解")
-            add_native_diagram(slide, diag, px, py, palette=deck_palette)
+            add_native_diagram(slide, diag, px, py, palette=slide_pal)
         for mb in entry.get("math_blocks", []):
             _check_box(mb, "公式")
-            add_native_math_block(slide, mb, px, py, palette=deck_palette)
+            add_native_math_block(slide, mb, px, py, palette=slide_pal)
         for cb in entry.get("code_blocks", []):
             _check_box(cb, "代码块")
-            add_native_code_block(slide, cb, px, py, palette=deck_palette)
+            add_native_code_block(slide, cb, px, py, palette=slide_pal)
         from handout import format_speaker_notes_text
 
         notes = format_speaker_notes_text(entry)
@@ -1076,9 +1094,11 @@ def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="组装、预览或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft"))
+    parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold"))
     parser.add_argument("deck", type=Path)
+    parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
+    parser.add_argument("--overwrite", action="store_true", help="配合 scaffold：允许覆盖已有项目目录的 yf-deck.json")
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     parser.add_argument("--out-name", default=None, help="导出/预览目标 PPTX 文件名（默认 deck.pptx；preview 未指定时自动追踪最近导出文件）")
     parser.add_argument("--no-strict-aesthetic", action="store_true", help="首稿构建时关闭必过反 AI 味与尾页红线阻断（默认开启以与严格验收一致）")
@@ -1092,6 +1112,16 @@ def main(argv: list[str] | None = None) -> None:
 
     configure_utf8_stdio()
     deck = args.deck.resolve()
+    if args.action == "scaffold":
+        if args.plan is None:
+            parser.error("scaffold 需要提供 --plan <plan.json>。")
+        _ensure_scripts_path()
+        from scene_recipes import scaffold_deck
+
+        plan_data = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+        summary = scaffold_deck(deck, plan_data, overwrite=args.overwrite)
+        print(json.dumps(summary, ensure_ascii=False))
+        return
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
     if (not isinstance(meta, dict) or not isinstance(meta.get("slides"), list)
             or not meta["slides"] or not all(isinstance(row, dict) for row in meta["slides"])):

@@ -614,11 +614,11 @@ def add_native_diagram(
     top_y = y
     title = str(spec.get("title") or "").strip()
     if title:
-        tb = slide.shapes.add_textbox(round(x * px), round(y * py), max(1, round(w * px)), max(1, round(42 * py)))
+        tb = slide.shapes.add_textbox(round(x * px), round(y * py), max(1, round(w * px)), max(1, round(46 * py)))
         tb.name = f"{prefix}title"
         _write_card_lines(tb, [(title, 18.0, tok["ink"], True)], font_name=font_name, margin_pt=2.0)
         created.append(tb)
-        top_y = y + 46.0
+        top_y = y + 60.0
     area_h = max(100.0, (y + h) - top_y)
 
     if kind == "flow":
@@ -690,11 +690,11 @@ def add_native_diagram(
 
     elif kind == "layers":
         n = len(items)
-        gap = 14.0
+        gap = 16.0
         row_h = (area_h - gap * (n - 1)) / n
-        label_w = max(150.0, w * 0.22)
-        mod_x0 = x + label_w + 14.0
-        mod_w_total = max(160.0, w - label_w - 14.0)
+        label_w = max(190.0, w * 0.28)
+        mod_x0 = x + label_w + 16.0
+        mod_w_total = max(160.0, w - label_w - 16.0)
         for i, layer in enumerate(items):
             ry = top_y + i * (row_h + gap)
             active = i == hl
@@ -705,10 +705,17 @@ def add_native_diagram(
                 border_pt=1.2,
                 name=f"{prefix}layer-{i}",
             )
+            tag_txt = str(layer.get("tag") or "").strip()
+            lbl_txt = str(layer.get("label") or layer.get("title") or "").strip()
+            rail_lines = []
+            if tag_txt:
+                rail_lines.append((tag_txt, 14.0, tok["on_accent"] if active else tok["accent_text"], True))
+            if lbl_txt:
+                rail_lines.append((lbl_txt, 15.0, tok["on_accent"] if active else tok["ink"], True))
             _write_card_lines(
                 rail,
-                [(str(layer.get("label") or layer.get("title") or ""), 15.0, tok["on_accent"] if active else tok["ink"], True)],
-                font_name=font_name, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, margin_pt=6.0,
+                rail_lines or [("", 15.0, tok["ink"], True)],
+                font_name=font_name, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, margin_pt=8.0,
             )
             created.append(rail)
             mods = [str(m) for m in (layer.get("modules") or [layer.get("body") or ""]) if str(m).strip()] or [""]

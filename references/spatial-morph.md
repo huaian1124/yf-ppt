@@ -40,3 +40,8 @@
 - `cramped-whitespace`：前景内容并集占比 >78% 或半边堆砌 >85% 文本框且超 220 字时提示释放留白（45–65% 刻意不对称留白绝不误报）。
 - `rhythm-uniform-skeleton`：5 页及以上且全稿版型 ≤2 类或内页 ≥80% 同构时提示破局变奏。
 - `ai_neon_warning`：渲染 PNG 中高饱和电青/蓝紫霓虹像素占比 ≥18% 时提示摒弃 AI 霓虹塑料风。
+
+## 五、8 套高审美版式配方脚手架与压图真像素对比度实测（v3.2.0）
+
+- **一键生成 9 分起跑线骨架**：使用 `python -X utf8 "<skill>/scripts/build.py" scaffold "<deck>" --plan plan.json`（或纯标准库 `scripts/scene_recipes.py --list` 查看全部 8 套配方），按需组合 `cover-dusk-push` / `editorial-push` / `xuan-rail-editorial` / `mist-gallery-focus` / `obsidian-arc-kpi` / `asym-compare` / `data-focus` / `finale-fade`，自动配置纯 Morph 跨页锚点、防折行眉题、统一右下角页码与无外图纯 CSS 光影降级，并透传原生图表、10 类图解与 OMML 公式。
+- **压图/渐晕局部真像素对比度实测**：桌面 COM 或 Playwright 渲染出单页 PNG 后，运行 `python -X utf8 "<skill>/scripts/aesthetic_audit.py" "<render_dir>" --report "<deck>/dist/deck.first-draft.json" --pptx "<deck>/dist/deck.pptx" --compact`（或独立运行 `scripts/pixel_contrast.py`），自动对 `background_risks` 的 `manual_review` 区域做局部像素采样与 WCAG 2.x 实测，升级为 `pixel_pass` / `pixel_fail` 证据。

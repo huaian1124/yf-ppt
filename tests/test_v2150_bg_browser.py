@@ -57,6 +57,46 @@ def _build_control_html(*, noisy: bool) -> str:
 
 
 class V2150BrowserBackgroundTests(unittest.TestCase):
+    """共享单次 Chromium 启动，按调用复用浏览器（独立 context 100% 隔离，免 2 次重复冷启）。"""
+
+    _pw = None
+    _browser = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise unittest.SkipTest("浏览器背景采样测试需要 Playwright。")
+        cls._pw = sync_playwright().start()
+        try:
+            cls._browser = verify_deck._launch_chromium(
+                cls._pw,
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-gpu-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--headless=new",
+                    "--hide-scrollbars",
+                ],
+                executable_path=verify_deck.find_chrome_binary(),
+                discover_system=False,
+            )
+        except Exception as exc:
+            cls._pw.stop()
+            cls._pw = None
+            raise unittest.SkipTest(str(exc))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._browser is not None:
+            cls._browser.close()
+            cls._browser = None
+        if cls._pw is not None:
+            cls._pw.stop()
+            cls._pw = None
+
     def test_pseudo_background_and_translucent_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -70,7 +110,9 @@ class V2150BrowserBackgroundTests(unittest.TestCase):
             html = _build_control_html(noisy=False).replace("</style>", css + "</style>")
             nested = '<div class="muted"><span>淡色图注</span><span style="opacity:0">隐藏内容</span></div>'
             path.write_text(html.replace("</section>", nested + "</section>"), encoding="utf8")
-            report = verify_deck.capture_html_slides(path, 1, root / "out", width=1280, height=720)
+            report = verify_deck.capture_html_slides(
+                path, 1, root / "out", width=1280, height=720, browser=self._browser
+            )
             hits = {item["text"] for item in report["background_risks"]}
             self.assertIn("24 人", hits)
             self.assertIn("淡色图注", hits)
@@ -85,8 +127,12 @@ class V2150BrowserBackgroundTests(unittest.TestCase):
             solid_html.write_text(_build_control_html(noisy=False), encoding="utf-8")
             noisy_html.write_text(_build_control_html(noisy=True), encoding="utf-8")
 
-            res_solid = verify_deck.capture_html_slides(solid_html, 1, root / "out_solid", width=1280, height=720)
-            res_noisy = verify_deck.capture_html_slides(noisy_html, 1, root / "out_noisy", width=1280, height=720)
+            res_solid = verify_deck.capture_html_slides(
+                solid_html, 1, root / "out_solid", width=1280, height=720, browser=self._browser
+            )
+            res_noisy = verify_deck.capture_html_slides(
+                noisy_html, 1, root / "out_noisy", width=1280, height=720, browser=self._browser
+            )
 
             # 1. 纯色页零额外背景渲染，不无条件双倍截图
             self.assertEqual(res_solid["background_audit_stats"]["extra_renders"], 0)

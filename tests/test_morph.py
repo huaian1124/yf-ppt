@@ -39,10 +39,31 @@ class MorphTests(unittest.TestCase):
         self.root = Path(temporary.name)
 
     def run_tool(self, script, *args, success=True):
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", str(SCRIPTS / script), *map(str, args)],
-            capture_output=True, encoding="utf-8",
-        )
+        from tests._inproc import call_script_argv
+        if script == "tight.py":
+            # tight.py 顶层直接调 clean_bg.main(tight=True)
+            from tests._inproc import load_script_module
+            clean_mod = load_script_module(SCRIPTS / "clean_bg.py")
+            old_argv = sys.argv
+            sys.argv = [str(SCRIPTS / script), *map(str, args)]
+            import io
+            from contextlib import redirect_stderr, redirect_stdout
+            out, err = io.StringIO(), io.StringIO()
+            code = 0
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    try:
+                        clean_mod.main(tight=True)
+                    except SystemExit as exc:
+                        code = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+                        if not isinstance(exc.code, (type(None), int)):
+                            err.write(str(exc.code))
+            finally:
+                sys.argv = old_argv
+            from types import SimpleNamespace
+            result = SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
+        else:
+            result = call_script_argv(SCRIPTS / script, [*map(str, args)])
         if success:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             return json.loads(result.stdout)

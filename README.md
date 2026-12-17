@@ -1,4 +1,11 @@
-# yf-PPT v3.1.0
+# yf-PPT v3.2.0
+
+## v3.2.0 8 套中式高审美配方引擎、压图真像素对比度与极速门禁
+
+- **8 套中式高审美配方与一键脚手架（`build.py scaffold`）**：新增 100% 纯标准库模块 `scripts/scene_recipes.py`（兼容 `python -S`），将经实机验证的 8 套零套娃版式配方（`cover-dusk-push` / `editorial-push` / `xuan-rail-editorial` / `mist-gallery-focus` / `obsidian-arc-kpi` / `asym-compare` / `data-focus` / `finale-fade`）与纯 Morph 跨页锚点自动编排封装为声明式 `plan.json` 脚手架，支持动态标题线距、防折行眉题、统一页码、无外图纯 CSS 光影降级，并透传原生图表、10 类图解与 OMML 公式。
+- **压图/渐晕局部真像素 WCAG 对比度实测**：新增 `scripts/pixel_contrast.py` 并集成至 `scripts/aesthetic_audit.py --report --pptx`，直接对 COM/Playwright 渲染 PNG 采样文本框局部真实背景像素并计算 WCAG 2.x 对比度，自动把静态 `manual_review` 升级为 `pixel_pass` / `pixel_fail` 实测证据。
+- **微软 PowerPoint 桌面真机 OMML 与深浅混排根治**：修复 `<a:p>` 内外包 `<mc:AlternateContent>` 导致桌面 PowerPoint 将原生 OMML 数学公式渲染成空白的历史暗坑（改为直挂 `<a14:m>` + `<m:oMathParaPr>` + `<a:endParaRPr>`）；`build.py` 新增单页氛围/极性自适应色板解析，彻底解决深色主稿穿插浅色页时原生图表/图解文字隐身问题；优化 `layers` 图解标题间距、胶囊宽度与 `tag` 展示。
+- **门禁提速 2.5 倍与日常极速分级**：`verify_deck.py:capture_html_slides` 支持复传 Chromium 实例，`test_morph` / `test_cinematic` 迁移至进程内调用，全量 `--release-gate`（41 组 239 项）从 `14.8s` 压至 **`~6s`**；`tests/run_all.py` 新增 `--fast` 与 `--changed` 增量路由（与 `--release-gate` 互斥保护）。
 
 ## v3.1.0 中式高审美氛围、纯 Morph 空间运镜与 Windows 实机字体根治
 
@@ -66,7 +73,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-3.1.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-3.2.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

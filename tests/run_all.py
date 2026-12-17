@@ -46,7 +46,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v250_theater_and_archetypes", "test_v260_smart_finale", "test_v270_release_integrity",
     "test_v280_review_fixes", "test_v290_review_fixes", "test_v300_wave1_foundation",
     "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics",
-    "test_verify_summary", "dsh_plugin.test.mjs",
+    "test_v320_recipes_and_fast_gate", "test_verify_summary", "dsh_plugin.test.mjs",
 )
 
 
@@ -161,17 +161,104 @@ def _probe_binary(env_var: str, binary: str) -> str | None:
     return shutil.which(binary)
 
 
+def _discover_changed_files(repo: Path) -> list[str]:
+    """探测工作区相对 HEAD 的改动与未跟踪路径（用于 --changed 增量单测路由）。"""
+    git_bin = shutil.which("git")
+    if not git_bin:
+        for cand in (
+            Path.home() / "AppData/Local/GitHubDesktop/app-3.6.6/resources/app/git/cmd/git.exe",
+            Path("C:/Program Files/Git/cmd/git.exe"),
+        ):
+            if cand.is_file():
+                git_bin = str(cand)
+                break
+    if not git_bin:
+        return []
+    try:
+        proc = subprocess.run(
+            [git_bin, "-C", str(repo), "status", "--porcelain"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=8,
+        )
+        if proc.returncode != 0:
+            return []
+        files: list[str] = []
+        for raw in proc.stdout.splitlines():
+            line = raw.rstrip()
+            if len(line) < 4:
+                continue
+            path_part = line[3:].strip()
+            if " -> " in path_part:
+                path_part = path_part.split(" -> ", 1)[1].strip()
+            files.append(path_part.strip('"').replace("\\", "/"))
+        return files
+    except Exception:
+        return []
+
+
+def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) -> set[str]:
+    """按改动路径映射到高相关单测组，确保日常开发 < 2s 极速反馈。"""
+    if not changed_files:
+        return set()
+    selected: set[str] = set()
+    for rel in changed_files:
+        p = Path(rel)
+        if p.parts and p.parts[0] == "tests":
+            if p.name == "dsh_plugin.test.mjs":
+                selected.add("dsh_plugin.test.mjs")
+            elif p.suffix == ".py" and p.stem in all_stems:
+                selected.add(p.stem)
+            continue
+        stem = p.stem
+        if rel in ("SKILL.md", "package.json", "dsh-plugin.mjs") or rel.startswith("references/"):
+            selected.update({"dsh_plugin.test.mjs", "test_v2120_optimization", "test_v300_wave1_foundation"})
+        if "verify_first_draft" in stem:
+            selected.update({"test_first_draft", "test_v270_release_integrity", "test_v310_chinese_aesthetics"})
+        if "aesthetic_audit" in stem or "pixel_contrast" in stem:
+            selected.update({"test_v2130_editorial", "test_v310_chinese_aesthetics", "test_v320_recipes_and_fast_gate"})
+        if "scene_recipes" in stem:
+            selected.update({"test_v320_recipes_and_fast_gate"})
+        if "palette" in stem or "extract_palette" in stem or "ooxml_theme" in stem:
+            selected.update({"test_v240_2k_antislop_and_palette", "test_v300_wave1_foundation", "test_v310_chinese_aesthetics"})
+        if "deck_rhythm" in stem or "typography" in stem:
+            selected.update({"test_v300_wave1_foundation", "test_v310_chinese_aesthetics"})
+        if "visual_framing" in stem or "advanced_charts" in stem or "native_diagrams" in stem or "native_math_code" in stem:
+            selected.update({"test_v300_wave2_visual_content", "test_v310_chinese_aesthetics"})
+        if "deck_shell" in stem or "html_to_pptx" in stem or "extract_slide_dom" in stem:
+            selected.update({"test_build", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics"})
+        if "build" == stem:
+            selected.update({"test_build", "test_v270_release_integrity", "test_v320_recipes_and_fast_gate"})
+        if "verify_deck" in stem:
+            selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify"})
+        if "morph" in rel:
+            selected.add("test_morph")
+        if "cinematic" in rel:
+            selected.add("test_cinematic")
+        if "run_all" in stem:
+            selected.update({"test_v270_release_integrity", "test_v320_recipes_and_fast_gate"})
+        # 兜底：若存在同名 test_<stem> 则自动纳入
+        cand = f"test_{stem}"
+        if cand in all_stems:
+            selected.add(cand)
+    return {s for s in selected if s in all_stems or s == "dsh_plugin.test.mjs"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-python", help="可选：安装了 Playwright 的 .yf-ppt-runtime Python 路径")
-    parser.add_argument("--workers", type=int, default=min(12, max(2, (os.cpu_count() or 4))),
-                        help="并发工作进程数（默认 min(12, CPU核心数)）")
+    parser.add_argument("--workers", type=int, default=min(16, max(2, (os.cpu_count() or 4))),
+                        help="并发工作进程数（默认 min(16, CPU核心数)）")
     parser.add_argument("--serial", action="store_true", help="串行模式（用于测速对比）")
     parser.add_argument("--no-node", action="store_true", help="跳过 Node 插件契约测试")
+    parser.add_argument("--fast", action="store_true",
+                        help="开发极速模式：跳过重型 Playwright 浏览器单测，仅跑纯逻辑与 OOXML 回归（通常 < 2.5s）")
+    parser.add_argument("--changed", action="store_true",
+                        help="增量模式：按 git 工作区改动自动只跑关联单测组（无改动时自动回退 --fast）")
     parser.add_argument("--release-gate", "--strict", dest="release_gate", action="store_true",
                         help="发布前强门禁：要求零缺失依赖、零未调度作业、零跳过且全部测试通过")
     parser.add_argument("--json", dest="as_json", action="store_true", help="以紧凑 JSON 输出结果")
     args = parser.parse_args(argv)
+    if args.release_gate and (args.fast or args.changed):
+        parser.error("--release-gate 必须执行全量测试，不可与 --fast 或 --changed 同时使用。")
 
     main_py = sys.executable
     main_mods = _probe_modules(main_py, ("playwright", "cv2", "scipy", "pymupdf"))
@@ -195,25 +282,49 @@ def main(argv: list[str] | None = None) -> int:
         if mod not in main_mods:
             missing_dependencies.append(mod)
 
+    all_py_tests = sorted(TESTS_DIR.glob("test_*.py"))
+    all_stems = {p.stem for p in all_py_tests}
+    selected_stems: set[str] | None = None
+    mode_tag = " [RELEASE-GATE]" if args.release_gate else ""
+    if args.changed:
+        changed_files = _discover_changed_files(REPO)
+        selected_stems = _select_changed_test_stems(changed_files, all_stems)
+        if selected_stems:
+            mode_tag = " [CHANGED]"
+        else:
+            args.fast = True
+            selected_stems = None
+    if args.fast and not mode_tag:
+        mode_tag = " [FAST]"
+
     jobs: list[tuple[str, list[str]]] = []
     omitted_jobs: list[dict[str, str]] = []
-    for path in sorted(TESTS_DIR.glob("test_*.py")):
+    for path in all_py_tests:
+        if selected_stems is not None and path.stem not in selected_stems:
+            continue
         if path.name in PLAYWRIGHT_TEST_FILES:
+            if args.fast:
+                omitted_jobs.append({"label": path.stem, "reason": "skipped via --fast"})
+                continue
             if pw_py:
                 jobs.append((path.stem, [pw_py, "-X", "utf8", "-B", "-m", "unittest", f"tests.{path.stem}"]))
             else:
                 omitted_jobs.append({"label": path.stem, "reason": "missing playwright"})
             continue
         # 若主 Python 缺 Playwright 而独立 runtime 具备 Playwright，将 test_build 拆分为核心测(主Py) + 浏览器测(PW Py)
-        if path.name == "test_build.py" and pw_py and pw_py != main_py:
+        if path.name == "test_build.py" and (args.fast or (pw_py and pw_py != main_py)):
             jobs.append(("test_build.BuildTests", [main_py, "-X", "utf8", "-B", "-m", "unittest", "tests.test_build.BuildTests"]))
-            for lbl, target in PLAYWRIGHT_EXTRA_TARGETS:
-                jobs.append((lbl, [pw_py, "-X", "utf8", "-B", "-m", "unittest", target]))
+            if args.fast:
+                for lbl, _ in PLAYWRIGHT_EXTRA_TARGETS:
+                    omitted_jobs.append({"label": lbl, "reason": "skipped via --fast"})
+            else:
+                for lbl, target in PLAYWRIGHT_EXTRA_TARGETS:
+                    jobs.append((lbl, [pw_py, "-X", "utf8", "-B", "-m", "unittest", target]))
         else:
             jobs.append((path.stem, [main_py, "-X", "utf8", "-B", "-m", "unittest", f"tests.{path.stem}"]))
 
     node_test = TESTS_DIR / "dsh_plugin.test.mjs"
-    if node_test.is_file():
+    if node_test.is_file() and (selected_stems is None or "dsh_plugin.test.mjs" in selected_stems):
         if args.no_node:
             omitted_jobs.append({"label": "dsh_plugin.test.mjs", "reason": "disabled via --no-node"})
         elif node_exe:
@@ -303,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, ensure_ascii=False))
     else:
         status = "PASS" if overall_ok else "FAIL"
-        gate_tag = " [RELEASE-GATE]" if args.release_gate else ""
+        gate_tag = mode_tag
         print(
             f"[yf-ppt tests{gate_tag}] {status} | {summary['total_tests']} tests ({total_skipped} skipped) | "
             f"{summary['jobs']} jobs x {max_workers}w | wall={wall:.2f}s | playwright={'ON' if pw_py else 'OFF'}"

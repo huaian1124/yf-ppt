@@ -46,4 +46,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 - **原生点击步进**：在 HTML 元素标注 `data-yf-step="1..N"`，网页端与 PPTX 同步生成按序点击揭露（OOXML `<p:timing>` `clickEffect`），静态与打印终态 100% 完整可见。
 - **离线双屏演讲台与审阅快捷键（`dist/deck.html`）**：`S` 键开演讲者视图（`BroadcastChannel` 双屏同步 + 结构化讲稿/Q&A + 配速倒计时），`G` 键灰度审视层级，`R` 键 12 栏/8px 网格标尺，`M` 键透传本页转场/翻页/Morph 锚点。
 - **结构化讲稿与讲义导出**：`slides[].notes` 支持 `{"talk","duration_sec","cue","qa"}`，运行 `scripts/handout.py "<deck>" --render-dir "<shots>"` 生成独立可打印讲义 HTML。
-- **Windows 真机 COM 导图与增量重建**：`verify_deck.py --render-backend auto|powerpoint|wps|libreoffice` 自动探测本机 PowerPoint/WPS COM 无头导图并安全回退 LibreOffice；`build.py first-draft "<deck>" --only-slides 3,7` 增量重抽目标页及相邻 Morph 页；`scripts/defect_crops.py "<shots>" --report dist/deck.first-draft.json` 生成坏页特写拼图。
+- **Windows 真机 COM 导图与增量重建**：`verify_deck.py --render-backend auto|powerpoint|wps|libreoffice` 自动探测本机 PowerPoint/WPS COM 无头导图并安全回退 LibreOffice；`build.py first-draft "<deck>" --only-slides 3,7` 增量重抽目标页及相邻 Morph 页；`scripts/defect_crops.py "<shots>" --report dist/deck.first-draft.json` 生成坏页特写拼图；维护者日常开发可用 `tests/run_all.py --changed` / `--fast` 极速回归，发版前跑一次 `--release-gate`。

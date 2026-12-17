@@ -48,3 +48,38 @@ def call_main(main_fn: Callable[[list[str]], object], argv: list[str]) -> Simple
                 err.write(str(exc.code))
                 code = 1
     return SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
+
+
+def call_script_argv(script_path: Path, argv: list[str]) -> SimpleNamespace:
+    """进程内模拟 `python <script> *argv`，免除子进程冷启同时完整保留 sys.argv/stdout/stderr/退出码。"""
+    import inspect
+    import sys
+
+    mod = load_script_module(script_path)
+    old_argv = sys.argv
+    sys.argv = [str(script_path), *[str(a) for a in argv]]
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    try:
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                sig = inspect.signature(mod.main)
+                if len(sig.parameters) == 0:
+                    ret = mod.main()
+                else:
+                    # 兼容 clean_bg.main(tight=False) 这类带默认布尔参数的入口
+                    first_p = next(iter(sig.parameters.values()))
+                    ret = mod.main() if first_p.default is not inspect.Parameter.empty else mod.main([str(a) for a in argv])
+                if isinstance(ret, int):
+                    code = ret
+            except SystemExit as exc:
+                if exc.code is None:
+                    code = 0
+                elif isinstance(exc.code, int):
+                    code = exc.code
+                else:
+                    err.write(str(exc.code))
+                    code = 1
+    finally:
+        sys.argv = old_argv
+    return SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())

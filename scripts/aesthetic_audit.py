@@ -72,7 +72,13 @@ def _stats(path, rgb):
     }
 
 
-def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[str, Any]:
+def audit_render_dir(
+    render_dir: Path,
+    *,
+    write_overviews: bool = True,
+    report_path: Path | None = None,
+    pptx_path: Path | None = None,
+) -> dict[str, Any]:
     pngs = [p for p in render_dir.glob("*.png")
             if not any(tok in p.name.lower() for tok in ("overview", "grayscale", "grid"))
             and not re.fullmatch(r"(?:interactive-\d+x\d+|html-s\d+-bg)\.png", p.name, re.I)]
@@ -120,7 +126,41 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
         ImageOps.grayscale(grid).save(gray_out)
         outputs = {"color_overview": str(color_out), "grayscale_overview": str(gray_out)}
 
-    return {
+    pixel_contrast_summary: dict[str, Any] | None = None
+    if report_path is not None and report_path.is_file():
+        import sys
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from pixel_contrast import _load_risks_from_report, audit_background_risks_pixels
+
+        risks = _load_risks_from_report(report_path)
+        pc_res = audit_background_risks_pixels(render_dir, risks, pptx_path=pptx_path)
+        pixel_contrast_summary = {
+            "total_risks": pc_res["total_risks"],
+            "checked": pc_res["checked"],
+            "passed": pc_res["passed"],
+            "failed": pc_res["failed"],
+            "unmeasured": pc_res["unmeasured"],
+            "failed_items": [
+                {
+                    "page": it.get("page"),
+                    "shape": it.get("shape"),
+                    "text": str(it.get("text") or "")[:36],
+                    "min_contrast": it.get("min_contrast"),
+                    "threshold": it.get("threshold"),
+                }
+                for it in pc_res["failed_items"][:10]
+            ],
+        }
+        if pc_res["failed"] > 0:
+            bad_refs = ", ".join(
+                f"P{it.get('page')}({it.get('shape')}={it.get('min_contrast')}:1)"
+                for it in pc_res["failed_items"][:5]
+            )
+            warnings.append(f"压图/渐晕局部真像素对比度不足（{pc_res['failed']} 处）：{bad_refs}，请加深遮罩或调整字色。")
+
+    result: dict[str, Any] = {
         "ok": True,
         "slides": len(pages),
         "grayscale_summary": {
@@ -141,15 +181,25 @@ def audit_render_dir(render_dir: Path, *, write_overviews: bool = True) -> dict[
         "warnings": warnings,
         "pages": pages,
     }
+    if pixel_contrast_summary is not None:
+        result["pixel_contrast"] = pixel_contrast_summary
+    return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("render_dir", type=Path, help="包含单页 PNG 渲染图的目录")
     parser.add_argument("--no-overviews", action="store_true", help="仅做灰度分层量化分析，不写出拼图")
+    parser.add_argument("--report", type=Path, default=None, help="可选：deck.first-draft.json，联动实测压图文字真像素对比度")
+    parser.add_argument("--pptx", type=Path, default=None, help="可选：配合 --report 提取精确文本 sRGB 前景色与字号")
     parser.add_argument("--compact", action="store_true", help="输出单行精简摘要，降低上下文 Token 消耗")
     args = parser.parse_args()
-    res = audit_render_dir(args.render_dir, write_overviews=not args.no_overviews)
+    res = audit_render_dir(
+        args.render_dir,
+        write_overviews=not args.no_overviews,
+        report_path=args.report,
+        pptx_path=args.pptx,
+    )
     if args.compact:
         pages = res.pop("pages", [])
         low = [f"{i}={p['p05']}–{p['p95']}" for i, p in enumerate(pages, 1) if p["flat_warning"]]
@@ -159,6 +209,9 @@ def main() -> None:
             compact_warnings.append("灰度跨度偏小，请复核文字与相邻系列。页序=P05–P95，" + "，".join(low))
         if neon:
             compact_warnings.append("疑似高饱和 AI 霓虹塑料味，建议换低饱和氛围色板。页序=占比，" + "，".join(neon))
+        pc = res.get("pixel_contrast")
+        if isinstance(pc, dict) and pc.get("failed", 0) > 0:
+            compact_warnings.append(f"压图/渐晕真像素对比度不达标 {pc['failed']}/{pc['checked']} 处。")
         res["warnings"] = compact_warnings
         res.setdefault("grayscale_summary", None)
         res.setdefault("outputs", None)
