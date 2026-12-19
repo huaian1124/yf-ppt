@@ -26,6 +26,7 @@ PLAYWRIGHT_TEST_FILES = {
     "test_v2200_browser_e2e.py",
     "test_v400_architecture_and_annotations.py",
     "test_v410_style_preview_framing_stage.py",
+    "test_v420_pdf_ingest_swiss_placeholders.py",
 }
 PLAYWRIGHT_EXTRA_TARGETS = [
     ("test_build.BuildBrowserTests", "tests.test_build.BuildBrowserTests"),
@@ -54,6 +55,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics",
     "test_v320_recipes_and_fast_gate", "test_v330_templates_redesign_charts",
     "test_v400_architecture_and_annotations", "test_v410_style_preview_framing_stage",
+    "test_v420_pdf_ingest_swiss_placeholders",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )

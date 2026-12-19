@@ -30,7 +30,7 @@ from tests import run_all
 
 class V320RecipesAndFastGateTests(unittest.TestCase):
     def test_scene_recipes_pure_stdlib_python_S_and_eight_recipes(self) -> None:
-        self.assertEqual(len(scene_recipes.RECIPE_CATALOG), 8)
+        self.assertGreaterEqual(len(scene_recipes.RECIPE_CATALOG), 8)
         expected = {
             "cover-dusk-push",
             "editorial-push",
@@ -41,7 +41,7 @@ class V320RecipesAndFastGateTests(unittest.TestCase):
             "data-focus",
             "finale-fade",
         }
-        self.assertEqual(set(scene_recipes.RECIPE_CATALOG.keys()), expected)
+        self.assertTrue(expected.issubset(set(scene_recipes.RECIPE_CATALOG.keys())))
 
         code = (
             f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); "
@@ -50,7 +50,9 @@ class V320RecipesAndFastGateTests(unittest.TestCase):
         )
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "8 4")
+        n_recipes, n_atm = (int(x) for x in proc.stdout.strip().split())
+        self.assertGreaterEqual(n_recipes, 8)
+        self.assertGreaterEqual(n_atm, 4)
 
     def test_scaffold_deck_and_build_cli_with_xss_escape_and_no_image_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

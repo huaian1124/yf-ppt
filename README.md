@@ -1,4 +1,11 @@
-# yf-PPT v4.1.0
+# yf-PPT v4.2.0
+
+## v4.2.0 三格式原子交付、多源长文档直入、瑞士网格双配方与 JSON 无损模板直填
+
+- **三格式原子交付（`build.py first-draft --pdf` / `export --pdf`）**：零额外依赖复用现有无头 Chromium，同步原子产出可编辑 `deck.pptx`、单文件离线 `deck.html` 与印刷级 `deck.pdf`（精确画布尺寸、零尾空白页、打印态自动隐藏控场与批注浮层）。
+- **多源长文档直入大纲引擎（`build.py ingest` / `scripts/ingest_doc.py`）**：`.md` / `.txt` / `.docx` 100% 纯标准库（内置 DOCX 8MB/32MB ZIP 炸弹与 XXE 硬防护，`.pdf` 延迟导入 `pymupdf`），自动提取标题、清洗量化指标标签、解析 Markdown/DOCX 表格反哺对比要点与原生流程图解，一键生成兼容 `scene_recipes.scaffold_deck` 的可编译工程。
+- **瑞士国际主义高对比氛围与双配方（`palette.py` + `scene_recipes.py`）**：新增第 19 套非 Tailwind 策展色板 `swiss-grid`（`#F7F7F5` 纸白 + `#111111` 墨黑 + `#002FA7` 克莱因蓝），版式配方扩至 **10 套 / 5 氛围**（新增 `swiss-data-poster` 瑞士大字报数据页与 `swiss-split-grid` 42/58 非对称分栏页），并同步优化 `editorial-push` 无图导读栏与 `finale-fade` 浅色氛围对比度。
+- **JSON 原位无损占位符模板直填器（`scripts/fill_pptx_placeholders.py`）**：顶部纯标准库兼容 `python -S`，`inspect` 自动跳过隐藏页与空文本装饰图形，`fill` 仅修改 `<a:t>` 并深拷贝 `<a:pPr>`/`<a:rPr>`/`<a:ea>`，完整保留原母版字体、配色与 `<p:timing>` 动画且严禁覆盖源文件。
 
 ## v4.1.0 封面风格盲选台、CleanShot X 式截图保真装裱与舞台控场终极版
 

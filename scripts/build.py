@@ -1105,16 +1105,62 @@ def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
     return html_text + "\n" + tag
 
 
+def export_html_to_pdf(
+    html_path: Path,
+    pdf_path: Path,
+    *,
+    width: int = 1920,
+    height: int = 1080,
+) -> Path:
+    """零额外依赖：复用现有无头 Chromium 将单文件 deck.html 按精确画布尺寸打印为印刷级 PDF。"""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError("导出 PDF 需要 Playwright Chromium 运行时，请先安装 playwright。") from exc
+    from _runtime_utils import launch_chromium
+
+    w = max(320, int(width))
+    h = max(240, int(height))
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = launch_chromium(pw, headless=True)
+        try:
+            page = browser.new_page(viewport={"width": w, "height": h})
+            page.goto(html_path.resolve().as_uri(), wait_until="load", timeout=30000)
+            page.evaluate(
+                "() => Promise.resolve(document.fonts && document.fonts.ready)"
+                ".then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))"
+            )
+            page.emulate_media(media="print")
+            page.pdf(
+                path=str(pdf_path),
+                width=f"{w}px",
+                height=f"{h}px",
+                margin={"top": "0px", "right": "0px", "bottom": "0px", "left": "0px"},
+                print_background=True,
+                prefer_css_page_size=False,
+            )
+        finally:
+            browser.close()
+    if not pdf_path.is_file() or pdf_path.stat().st_size < 100:
+        raise RuntimeError(f"PDF 导出失败或文件为空：{pdf_path}")
+    return pdf_path
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
+    parser.add_argument("--doc", type=Path, default=None, help="配合 ingest：输入源文档路径（.md/.txt/.docx/.pdf）")
+    parser.add_argument("--atmosphere", default="auto", choices=("auto", "swiss-grid"), help="配合 ingest：视觉氛围模式")
+    parser.add_argument("--max-slides", dest="max_slides", type=int, default=12, help="配合 ingest：最大输出页数（默认 12）")
     parser.add_argument("--title", default=None, help="配合 style-preview：覆盖封面盲选标题")
     parser.add_argument("--subtitle", default=None, help="配合 style-preview：覆盖封面盲选副标题")
     parser.add_argument("--points", default=None, help="配合 style-preview：用竖线分隔的 3 条要点微预览（如 '要点一|要点二|要点三'）")
-    parser.add_argument("--overwrite", action="store_true", help="配合 scaffold：允许覆盖已有项目目录的 yf-deck.json")
+    parser.add_argument("--overwrite", action="store_true", help="配合 scaffold/ingest：允许覆盖已有项目目录的 yf-deck.json")
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
+    parser.add_argument("--pdf", action="store_true", help="配合 export/first-draft：同步输出印刷级 PDF（三格式交付 PPTX+HTML+PDF）")
     parser.add_argument("--out-name", default=None, help="导出/预览目标 PPTX 文件名（默认 deck.pptx；preview 未指定时自动追踪最近导出文件）")
     parser.add_argument("--no-strict-aesthetic", action="store_true", help="首稿构建时关闭必过反 AI 味与尾页红线阻断（默认开启以与严格验收一致）")
     parser.add_argument("--template", type=Path, default=None, help="可选：官方 .pptx 模板路径，继承原母版/主题/LOGO 并在安全区原生直注")
@@ -1150,6 +1196,21 @@ def main(argv: list[str] | None = None) -> None:
             subtitle=args.subtitle,
             points=pts,
             out_name=args.out_name or "style-preview.html",
+        )
+        print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "ingest":
+        if args.doc is None:
+            parser.error("ingest 需要提供 --doc <document_path>。")
+        _ensure_scripts_path()
+        from ingest_doc import ingest_document_to_deck
+
+        summary = ingest_document_to_deck(
+            args.doc,
+            deck,
+            max_slides=args.max_slides,
+            atmosphere=args.atmosphere,
+            overwrite=args.overwrite,
         )
         print(json.dumps(summary, ensure_ascii=False))
         return
@@ -1430,10 +1491,27 @@ def main(argv: list[str] | None = None) -> None:
             staged_cache_file = tmp / ".yf-slide-cache.json"
             if staged_cache_file.is_file():
                 replacements.append((staged_cache_file, dist / ".yf-slide-cache.json"))
+            staged_pdf: Path | None = None
+            final_pdf: Path | None = None
+            if args.pdf:
+                pdf_canvas = meta.get("canvas") if isinstance(meta.get("canvas"), (list, tuple)) and len(meta.get("canvas")) == 2 else (1920, 1080)
+                if isinstance(ratio, str) and "x" in ratio:
+                    try:
+                        rw, rh = ratio.lower().split("x", 1)
+                        pdf_canvas = (int(rw), int(rh))
+                    except ValueError:
+                        pass
+                pdf_name = (Path(_normalize_out_name(args.out_name)).with_suffix(".pdf").name if args.out_name else "deck.pdf")
+                staged_pdf = tmp / pdf_name
+                export_html_to_pdf(offline, staged_pdf, width=int(pdf_canvas[0]), height=int(pdf_canvas[1]))
+                final_pdf = dist / pdf_name
+                replacements.append((staged_pdf, final_pdf))
             stage_review(tmp, replacements, html_committed=True, pptx_committed=receipt is not None,
                          exported_pptx_name=out_name if receipt is not None else None,
                          pptx_sha256=out_sha, pptx_origin=output if receipt is not None else None)
             _atomic_commit_files(dist, replacements, removals)
+            if final_pdf is not None and final_pdf.is_file():
+                print(f"pdf: {final_pdf}")
             if args.action == "first-draft" and args.visual_audit and final_pptx is not None and final_pptx.is_file():
                 _ensure_scripts_path()
                 from aesthetic_audit import audit_render_dir
