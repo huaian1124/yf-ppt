@@ -1012,8 +1012,10 @@ def assemble_deck_html(
             bg_style = slide_bg
         bg_style_attr = _escape_double_quoted_attr(bg_style)
 
+        slide_id_raw = str(slide.get("slide_id") or slide.get("id") or f"slide-{pos:02d}").strip()
+        slide_id_attr = html_lib.escape(slide_id_raw, quote=True)
         section = (
-            f'      <section class="slide{active_cls}" data-slide="{pos}" '
+            f'      <section class="slide{active_cls}" data-slide="{pos}" data-slide-id="{slide_id_attr}" '
             f'data-bg="{data_bg_attr}" data-polarity="{pol_attr}"{tier_attr}{trans_attr}{trans_dur_attr} '
             f'style="background: {bg_style_attr};">\n'
             f"{header_snippet}"

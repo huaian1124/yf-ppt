@@ -14,9 +14,47 @@ from typing import Any
 
 
 def parse_review_notes_payload(data: Any, *, total_slides: int | None = None) -> dict[str, Any]:
-    """校验并规范化 `yf-review-notes/v1` 字典，返回目标页码与规整后的批注列表。"""
+    """校验并规范化 `yf-review-notes/v1`（C 键批注）或 `yf-text-edits/v1`（E 键直改）字典。"""
     if not isinstance(data, dict):
         raise ValueError("review-notes.json 根节点必须为 JSON 对象。")
+
+    # 兼容 v4.1 E 键浏览器直改导出的 yf-text-edits/v1
+    if isinstance(data.get("edits"), list) and "notes" not in data:
+        notes: list[dict[str, Any]] = []
+        pages: set[int] = set()
+        for idx, item in enumerate(data["edits"], 1):
+            if not isinstance(item, dict):
+                raise ValueError(f"第 {idx} 条直改记录必须为对象。")
+            raw_page = item.get("page")
+            if isinstance(raw_page, bool) or not isinstance(raw_page, (int, float)) or int(raw_page) < 1:
+                raise ValueError(f"第 {idx} 条直改页码无效：{raw_page!r}")
+            page = int(raw_page)
+            if total_slides is not None and page > total_slides:
+                raise ValueError(f"第 {idx} 条直改页码越界：{page}（全稿共 {total_slides} 页）")
+            orig = str(item.get("original") or "").strip()
+            upd = str(item.get("updated") or "").strip()
+            if not upd:
+                raise ValueError(f"第 {idx} 条直改（P{page}）缺少修改后文本。")
+            pages.add(page)
+            notes.append({
+                "id": str(item.get("id") or f"e-{idx}"),
+                "slide_id": str(item.get("slide_id") or f"slide-{page:02d}"),
+                "page": page,
+                "bbox_pct": [0.0, 0.0, 100.0, 100.0],
+                "comment": f"直改文案：「{orig[:24]}」→「{upd[:48]}」",
+                "original": orig,
+                "updated": upd,
+                "created_at": str(item.get("created_at") or ""),
+            })
+        sorted_pages = sorted(pages)
+        return {
+            "schema": str(data.get("schema") or "yf-text-edits/v1"),
+            "title": str(data.get("title") or ""),
+            "target_slides": sorted_pages,
+            "only_slides_arg": ",".join(str(p) for p in sorted_pages),
+            "notes": notes,
+        }
+
     raw_notes = data.get("notes")
     if not isinstance(raw_notes, list):
         raise ValueError("review-notes.json 缺少合法的 notes 列表。")

@@ -775,8 +775,24 @@
           if (typeof updateStageOverlays === 'function') updateStageOverlays(false);
         } else if (e.key === 'c' || e.key === 'C') {
           if (typeof toggleAnnotateMode === 'function') toggleAnnotateMode();
-        } else if (e.key === 'Escape' && document.body.classList.contains('yf-annot-open')) {
-          if (typeof toggleAnnotateMode === 'function') toggleAnnotateMode(false);
+        } else if (e.key === 'e' || e.key === 'E') {
+          if (typeof toggleEditMode === 'function') toggleEditMode();
+        } else if (e.key === 'b' || e.key === 'B') {
+          if (typeof toggleScreenBlank === 'function') toggleScreenBlank('black');
+        } else if (e.key === 'w' || e.key === 'W') {
+          if (typeof toggleScreenBlank === 'function') toggleScreenBlank('white');
+        } else if (e.key === 'l' || e.key === 'L') {
+          if (typeof toggleLaserMode === 'function') toggleLaserMode();
+        } else if (e.key === 'Escape') {
+          if (document.body.classList.contains('yf-blank-black') || document.body.classList.contains('yf-blank-white')) {
+            if (typeof toggleScreenBlank === 'function') toggleScreenBlank(null);
+          } else if (document.body.classList.contains('yf-annot-open')) {
+            if (typeof toggleAnnotateMode === 'function') toggleAnnotateMode(false);
+          } else if (document.body.classList.contains('yf-edit-open')) {
+            if (typeof toggleEditMode === 'function') toggleEditMode(false);
+          } else if (typeof toggleOverviewModal === 'function') {
+            toggleOverviewModal();
+          }
         } else if (/^[1-9]$/.test(e.key)) {
           const n = parseInt(e.key, 10) - 1;
           if (n < total) goTo(n);
@@ -864,11 +880,22 @@
         });
       }
 
+      function getSlideId(index) {
+        const el = slides[index];
+        return (el && el.getAttribute('data-slide-id')) || `slide-${String(index + 1).padStart(2, '0')}`;
+      }
+
+      function getStageMetaForIndex(index) {
+        const sid = getSlideId(index);
+        const byId = stageMetaSlides.find((item) => item && item.slide_id === sid);
+        return byId || stageMetaSlides[index] || {};
+      }
+
       let slideEnteredAt = Date.now();
       function updateStageOverlays(shouldBroadcast) {
         const curSlide = slides[currentIndex];
-        const info = stageMetaSlides[currentIndex] || {};
-        const nextInfo = stageMetaSlides[currentIndex + 1] || null;
+        const info = getStageMetaForIndex(currentIndex);
+        const nextInfo = currentIndex + 1 < total ? getStageMetaForIndex(currentIndex + 1) : null;
         const trans = (curSlide && curSlide.getAttribute('data-transition')) || 'auto';
         const morphs = curSlide ? Array.from(curSlide.querySelectorAll('[data-morph-id]')).map((n) => n.getAttribute('data-morph-id')).filter(Boolean) : [];
         const layers = Array.isArray(info.motion_summary) ? info.motion_summary.join(', ') : '';
@@ -880,8 +907,9 @@
         if (info.notes) parts.push(String(info.notes));
         if (info.cue) parts.push(`【提示】${info.cue}`);
         if (Array.isArray(info.qa) && info.qa.length) parts.push('【Q&A】\n' + info.qa.map((q) => '- ' + q).join('\n'));
-        pNotes.textContent = parts.length ? parts.join('\n\n') : '（本页暂无结构化讲稿，快捷键 S 演讲台 / G 灰度 / R 网格 / M 动效 / C 批注）';
+        pNotes.textContent = parts.length ? parts.join('\n\n') : '（本页暂无结构化讲稿，快捷键 S 演讲台 / G 灰度 / R 网格 / M 动效 / C 批注 / E 直改 / Esc 宫格 / B黑 W白 / L激光笔）';
         if (typeof renderReviewNotes === 'function') renderReviewNotes();
+        if (typeof syncEditableSlide === 'function') syncEditableSlide();
 
         if (shouldBroadcast && !isSyncTransition && !isIsolatedStageMode()) {
           const payload = { type: 'go', index: currentIndex, sender: stageInstanceId, deck: stageDeckScope, ts: Date.now() };
@@ -997,6 +1025,7 @@
           only_slides_arg: pageSet.join(','),
           notes: reviewNotes.map((n) => ({
             id: String(n.id),
+            slide_id: String(n.slide_id || getSlideId(Math.max(0, Number(n.page || 1) - 1))),
             page: Number(n.page),
             bbox_pct: Array.isArray(n.bbox_pct) ? n.bbox_pct.slice(0, 4) : [0, 0, 0, 0],
             comment: String(n.comment || ''),
@@ -1014,8 +1043,9 @@
 
       function renderReviewNotes() {
         const curPage = currentIndex + 1;
+        const curSid = getSlideId(currentIndex);
         annotLayer.querySelectorAll('.yf-annot-box').forEach((n) => n.remove());
-        const pageNotes = reviewNotes.filter((n) => Number(n.page) === curPage);
+        const pageNotes = reviewNotes.filter((n) => (n.slide_id ? n.slide_id === curSid : Number(n.page) === curPage));
         pageNotes.forEach((note, idx) => {
           const [bx, by, bw, bh] = note.bbox_pct || [0, 0, 10, 10];
           const box = document.createElement('div');
@@ -1125,6 +1155,7 @@
         }
         reviewNotes.push({
           id: 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+          slide_id: getSlideId(currentIndex),
           page: currentIndex + 1,
           bbox_pct: pendingBboxPct.slice(),
           comment: text,
@@ -1175,14 +1206,237 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       });
+      // v4.1 E 键浏览器原地直改文案 + Esc 宫格总览 + B/W 黑白屏 + L 激光笔
+      const textEditMap = new Map();
+      const editBar = document.createElement('div');
+      editBar.id = 'yf-edit-bar';
+      editBar.className = 'yf-edit-bar';
+      const editStatus = document.createElement('span');
+      editStatus.id = 'yf-edit-status';
+      editStatus.textContent = '直改模式(E) · 双击页内文字原地修改 · 0 处变更';
+      const btnEditCopy = document.createElement('button');
+      btnEditCopy.id = 'yf-edit-copy';
+      btnEditCopy.type = 'button';
+      btnEditCopy.textContent = '复制修改清单';
+      const btnEditExport = document.createElement('button');
+      btnEditExport.id = 'yf-edit-export';
+      btnEditExport.type = 'button';
+      btnEditExport.textContent = '导出 text-edits.json';
+      const btnEditClose = document.createElement('button');
+      btnEditClose.id = 'yf-edit-close';
+      btnEditClose.type = 'button';
+      btnEditClose.textContent = '退出';
+      editBar.append(editStatus, btnEditCopy, btnEditExport, btnEditClose);
+      document.body.appendChild(editBar);
+
+      function buildTextEditsPayload() {
+        const edits = Array.from(textEditMap.values()).filter((e) => e.original !== e.updated);
+        const pages = Array.from(new Set(edits.map((e) => e.page))).sort((a, b) => a - b);
+        return {
+          schema: 'yf-text-edits/v1',
+          title: String(document.title || ''),
+          target_slides: pages,
+          only_slides_arg: pages.join(','),
+          edits,
+        };
+      }
+
+      function updateEditStatusBar() {
+        const p = buildTextEditsPayload();
+        const suffix = p.only_slides_arg ? ` · 目标页 ${p.only_slides_arg}` : '';
+        editStatus.textContent = `直改模式(E) · 已改 ${p.edits.length} 处${suffix}`;
+      }
+
+      function collectLeafTextNodes(slideEl) {
+        if (!slideEl) return [];
+        const nodes = [];
+        const candidates = slideEl.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,div,span');
+        candidates.forEach((el) => {
+          if (el.closest('svg, .yf-annot-layer, .yf-grid-overlay, [data-yf-native-chart], [data-yf-advanced-chart], [data-yf-native-diagram]')) return;
+          const hasChildBlock = Array.from(el.children).some((ch) => !['BR', 'SPAN', 'STRONG', 'EM', 'B', 'I'].includes(ch.tagName));
+          if (hasChildBlock) return;
+          const txt = (el.textContent || '').trim();
+          if (!txt || txt.length > 260) return;
+          if (el.parentElement && el.parentElement.getAttribute('data-yf-editable') === '1') return;
+          nodes.push(el);
+        });
+        return nodes;
+      }
+
+      function syncEditableSlide() {
+        const isOpen = document.body.classList.contains('yf-edit-open');
+        slides.forEach((sl, idx) => {
+          const leaves = collectLeafTextNodes(sl);
+          const sid = getSlideId(idx);
+          leaves.forEach((el, leafIdx) => {
+            const key = `${sid}#${leafIdx}`;
+            if (isOpen && idx === currentIndex) {
+              if (!el.hasAttribute('data-yf-orig-text')) {
+                el.setAttribute('data-yf-orig-text', (el.textContent || '').trim());
+              }
+              el.setAttribute('data-yf-editable', '1');
+              el.setAttribute('data-yf-edit-key', key);
+              el.setAttribute('contenteditable', 'true');
+              if (!el._yfEditBound) {
+                el._yfEditBound = true;
+                el.addEventListener('input', () => {
+                  const orig = el.getAttribute('data-yf-orig-text') || '';
+                  const upd = (el.textContent || '').trim();
+                  if (upd === orig) {
+                    textEditMap.delete(key);
+                  } else {
+                    textEditMap.set(key, {
+                      id: key,
+                      slide_id: sid,
+                      page: idx + 1,
+                      original: orig,
+                      updated: upd,
+                      created_at: new Date().toISOString(),
+                    });
+                  }
+                  updateEditStatusBar();
+                });
+              }
+            } else {
+              el.removeAttribute('contenteditable');
+              el.removeAttribute('data-yf-editable');
+            }
+          });
+        });
+        updateEditStatusBar();
+      }
+
+      function toggleEditMode(force) {
+        if (isIsolatedStageMode()) return false;
+        const nextOpen = typeof force === 'boolean' ? force : !document.body.classList.contains('yf-edit-open');
+        if (nextOpen && document.body.classList.contains('yf-annot-open')) toggleAnnotateMode(false);
+        document.body.classList.toggle('yf-edit-open', nextOpen);
+        syncEditableSlide();
+        return nextOpen;
+      }
+
+      btnEditClose.addEventListener('click', () => toggleEditMode(false));
+      btnEditCopy.addEventListener('click', () => {
+        const raw = JSON.stringify(buildTextEditsPayload(), null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(raw).then(() => {
+            btnEditCopy.textContent = '已复制';
+            setTimeout(() => { btnEditCopy.textContent = '复制修改清单'; }, 1400);
+          }).catch(() => {});
+        }
+      });
+      btnEditExport.addEventListener('click', () => {
+        const raw = JSON.stringify(buildTextEditsPayload(), null, 2) + '\n';
+        const blob = new Blob([raw], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'text-edits.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+
+      // Esc 宫格总览跳页
+      const overviewModal = document.createElement('div');
+      overviewModal.id = 'yf-overview-modal';
+      overviewModal.className = 'yf-overview-modal';
+      const ovHead = document.createElement('div');
+      ovHead.className = 'yf-overview-head';
+      const ovLabel = document.createElement('span');
+      ovLabel.textContent = '全稿宫格总览（点击跳页 · Esc 退出）';
+      const ovClose = document.createElement('button');
+      ovClose.type = 'button';
+      ovClose.textContent = '关闭';
+      ovClose.style.cssText = 'border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#F4EFE6;padding:6px 14px;border-radius:8px;cursor:pointer;';
+      ovClose.addEventListener('click', () => toggleOverviewModal(false));
+      ovHead.append(ovLabel, ovClose);
+      const ovGrid = document.createElement('div');
+      ovGrid.className = 'yf-overview-grid';
+      overviewModal.append(ovHead, ovGrid);
+      document.body.appendChild(overviewModal);
+
+      function renderOverviewGrid() {
+        ovGrid.textContent = '';
+        slides.forEach((sl, idx) => {
+          const info = getStageMetaForIndex(idx);
+          const heading = sl.querySelector('h1,h2,h3');
+          const titleTxt = info.title || (heading && heading.textContent ? heading.textContent.trim() : `第 ${idx + 1} 页`);
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'yf-overview-card' + (idx === currentIndex ? ' is-current' : '');
+          const num = document.createElement('span');
+          num.className = 'yf-overview-num';
+          num.textContent = `P${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')} · ${getSlideId(idx)}`;
+          const tit = document.createElement('span');
+          tit.className = 'yf-overview-title';
+          tit.textContent = titleTxt.slice(0, 60);
+          card.append(num, tit);
+          card.addEventListener('click', () => {
+            toggleOverviewModal(false);
+            goTo(idx, { instant: false });
+          });
+          ovGrid.appendChild(card);
+        });
+      }
+
+      function toggleOverviewModal(force) {
+        if (isIsolatedStageMode()) return false;
+        const nextOpen = typeof force === 'boolean' ? force : !document.body.classList.contains('yf-overview-open');
+        if (nextOpen) renderOverviewGrid();
+        document.body.classList.toggle('yf-overview-open', nextOpen);
+        return nextOpen;
+      }
+
+      // B / W 黑白屏遮幕
+      const blankCurtain = document.createElement('div');
+      blankCurtain.id = 'yf-screen-blank';
+      blankCurtain.className = 'yf-screen-blank';
+      blankCurtain.textContent = '暂停放映（按 B / W / Esc 恢复）';
+      blankCurtain.addEventListener('click', () => toggleScreenBlank(null));
+      document.body.appendChild(blankCurtain);
+
+      function toggleScreenBlank(mode) {
+        if (isIsolatedStageMode()) return null;
+        if (!mode) {
+          document.body.classList.remove('yf-blank-black', 'yf-blank-white');
+          return null;
+        }
+        const cls = mode === 'white' ? 'yf-blank-white' : 'yf-blank-black';
+        const other = mode === 'white' ? 'yf-blank-black' : 'yf-blank-white';
+        document.body.classList.remove(other);
+        const nowOn = document.body.classList.toggle(cls);
+        return nowOn ? mode : null;
+      }
+
+      // L 键红点激光笔
+      const laserDot = document.createElement('div');
+      laserDot.id = 'yf-laser-dot';
+      laserDot.className = 'yf-laser-dot';
+      document.body.appendChild(laserDot);
+
+      window.addEventListener('pointermove', (e) => {
+        if (!document.body.classList.contains('yf-laser-open')) return;
+        laserDot.style.left = `${e.clientX}px`;
+        laserDot.style.top = `${e.clientY}px`;
+      });
+
+      function toggleLaserMode(force) {
+        if (isIsolatedStageMode()) return false;
+        const nextOpen = typeof force === 'boolean' ? force : !document.body.classList.contains('yf-laser-open');
+        document.body.classList.toggle('yf-laser-open', nextOpen);
+        return nextOpen;
+      }
+
       updateStageOverlays(false);
       renderReviewNotes();
 
       document.addEventListener('click', (e) => {
         if (Date.now() - lastSwipeAt < 350) return;
         if (document.body.classList.contains('capture-mode') || document.body.classList.contains('studio-embed')) return;
-        if (document.body.classList.contains('yf-annot-open')) return;
-        if (e.target && e.target.closest && e.target.closest('button, a, input, textarea, [contenteditable="true"], .deck-controls, .deck-tapzones, .yf-annot-bar, .yf-annot-popover')) return;
+        if (document.body.classList.contains('yf-annot-open') || document.body.classList.contains('yf-edit-open') || document.body.classList.contains('yf-overview-open')) return;
+        if (e.target && e.target.closest && e.target.closest('button, a, input, textarea, [contenteditable="true"], .deck-controls, .deck-tapzones, .yf-annot-bar, .yf-annot-popover, .yf-edit-bar, .yf-overview-modal, .yf-screen-blank')) return;
         const ratio = e.clientX / Math.max(1, window.innerWidth);
         if (ratio < 0.25) prev();
         else next();
@@ -1215,7 +1469,7 @@
       });
 
       window.deckApi = {
-        version: 3,
+        version: 4,
         goTo: (n, opts) => goTo((n || 1) - 1, opts),
         next,
         prev,
@@ -1233,6 +1487,12 @@
           persistReviewNotes();
           renderReviewNotes();
         },
+        toggleEdit: toggleEditMode,
+        getTextEdits: buildTextEditsPayload,
+        toggleOverview: toggleOverviewModal,
+        toggleScreenBlank,
+        toggleLaser: toggleLaserMode,
+        currentSlideId: () => getSlideId(currentIndex),
         current: () => currentIndex + 1,
         count: () => total,
       };

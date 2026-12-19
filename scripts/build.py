@@ -1078,7 +1078,7 @@ def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
     from handout import normalize_slide_notes
 
     slides_payload: list[dict] = []
-    for row in meta.get("slides") or []:
+    for idx, row in enumerate(meta.get("slides") or [], 1):
         norm = normalize_slide_notes(row)
         layers = []
         for lyr in row.get("motion_layers") or []:
@@ -1087,6 +1087,7 @@ def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
                 kind = str(lyr.get("kind") or lyr.get("mode") or "")
                 layers.append(f"{ltype}:{kind}" if kind else ltype)
         slides_payload.append({
+            "slide_id": str(row.get("slide_id") or row.get("id") or f"slide-{idx:02d}"),
             "title": str(row.get("title") or ""),
             "notes": norm["talk"],
             "duration_sec": norm["duration_sec"],
@@ -1106,9 +1107,12 @@ def _inject_stage_meta_json(html_text: str, meta: dict) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
+    parser.add_argument("--title", default=None, help="配合 style-preview：覆盖封面盲选标题")
+    parser.add_argument("--subtitle", default=None, help="配合 style-preview：覆盖封面盲选副标题")
+    parser.add_argument("--points", default=None, help="配合 style-preview：用竖线分隔的 3 条要点微预览（如 '要点一|要点二|要点三'）")
     parser.add_argument("--overwrite", action="store_true", help="配合 scaffold：允许覆盖已有项目目录的 yf-deck.json")
     parser.add_argument("--html-only", action="store_true", help="只导出网页，或在预览台隐藏 PPTX 相关选项")
     parser.add_argument("--out-name", default=None, help="导出/预览目标 PPTX 文件名（默认 deck.pptx；preview 未指定时自动追踪最近导出文件）")
@@ -1133,6 +1137,20 @@ def main(argv: list[str] | None = None) -> None:
 
         plan_data = json.loads(args.plan.read_text(encoding="utf-8-sig"))
         summary = scaffold_deck(deck, plan_data, overwrite=args.overwrite)
+        print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "style-preview":
+        _ensure_scripts_path()
+        from style_preview import build_style_preview
+
+        pts = [x.strip() for x in args.points.split("|") if x.strip()] if args.points else None
+        summary = build_style_preview(
+            deck,
+            title=args.title,
+            subtitle=args.subtitle,
+            points=pts,
+            out_name=args.out_name or "style-preview.html",
+        )
         print(json.dumps(summary, ensure_ascii=False))
         return
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))

@@ -1,4 +1,10 @@
-# yf-PPT v4.0.0
+# yf-PPT v4.1.0
+
+## v4.1.0 封面风格盲选台、CleanShot X 式截图保真装裱与舞台控场终极版
+
+- **封面风格盲选台（`build.py style-preview` / `scripts/style_preview.py`）**：100% 纯标准库（兼容 `python -S`），动笔出全稿前 1 秒生成单文件 2×2 风格对照板（`暮色映画` / `暖宣墨韵` / `银雾澄光` / `瑞士网格`），支持鼠标点选或数字键 `1`–`4` 切换，底部决策栏一键复制或导出 `style-choice.json`，定调后再出全稿避免返工。
+- **CleanShot X 式程序化截图保真装裱器（`scripts/frame_screenshot.py`）**：零 AI 幻觉重画，支持 5 种画幅（`16:9`/`16:10`/`4:3`/`1:1`/`21:9`）、5 套程序化托底画布（`paper`/`mist`/`dusk`/`obsidian`/`swiss-grid`）、严格等比无裁切装裱、2× 超采样圆角、出版级多层接触柔影、极简三点窗口顶栏（`--browser-bar`）及归一化局部高斯模糊脱敏（`--redact x,y,w,h`）。
+- **离线 `deck.html` `E` 键原地直改 + 舞台控场四件套 + `data-slide-id` 稳定绑定**：`deck_shell.py` 与 `build.py` 为每页写入稳定 `data-slide-id` 彻底防止调页序串页；`deck.html` 新增 `E` 键原地直改文案（导出 `text-edits.json`，`review_notes.py` 与 `build.py --review-notes` 原生兼容增量重编）、`Esc` 九宫格总览跳页、`B`/`W` 观众屏黑白屏与 `L` 键红点激光笔。
 
 ## v4.0.0 架构瘦身解耦、共享槽位基座与离线网页 `C` 键交互批注闭环
 
