@@ -27,6 +27,7 @@ PLAYWRIGHT_TEST_FILES = {
     "test_v400_architecture_and_annotations.py",
     "test_v410_style_preview_framing_stage.py",
     "test_v420_pdf_ingest_swiss_placeholders.py",
+    "test_v430_edits_data_charts_recipes.py",
 }
 PLAYWRIGHT_EXTRA_TARGETS = [
     ("test_build.BuildBrowserTests", "tests.test_build.BuildBrowserTests"),
@@ -55,7 +56,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v300_wave2_visual_content", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics",
     "test_v320_recipes_and_fast_gate", "test_v330_templates_redesign_charts",
     "test_v400_architecture_and_annotations", "test_v410_style_preview_framing_stage",
-    "test_v420_pdf_ingest_swiss_placeholders",
+    "test_v420_pdf_ingest_swiss_placeholders", "test_v430_edits_data_charts_recipes",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -226,8 +227,10 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.update({"test_first_draft", "test_v270_release_integrity", "test_v310_chinese_aesthetics"})
         if "aesthetic_audit" in stem or "pixel_contrast" in stem:
             selected.update({"test_v2130_editorial", "test_v310_chinese_aesthetics", "test_v320_recipes_and_fast_gate"})
-        if "scene_recipes" in stem:
-            selected.update({"test_v320_recipes_and_fast_gate"})
+        if "scene_recipes" in stem or "_recipes_extended" in stem:
+            selected.update({"test_v320_recipes_and_fast_gate", "test_v430_edits_data_charts_recipes"})
+        if "apply_text_edits" in stem or "data_to_chart" in stem or "_adv_charts_v43" in stem:
+            selected.add("test_v430_edits_data_charts_recipes")
         if "palette" in stem or "extract_palette" in stem or "ooxml_theme" in stem:
             selected.update({"test_v240_2k_antislop_and_palette", "test_v300_wave1_foundation", "test_v310_chinese_aesthetics"})
         if "deck_rhythm" in stem or "typography" in stem:
@@ -345,11 +348,17 @@ def main(argv: list[str] | None = None) -> int:
 
     # LPT（最长作业优先）排序：重型浏览器与图像处理任务先入池，消除多核末尾长尾等待
     heavy_priority = {
-        "test_v2150_bg_browser": 0, "test_morph": 1, "test_v2100_review_fixes": 2,
-        "test_cinematic": 3, "test_build": 4, "test_build.BuildBrowserTests": 4,
-        "test_v2200_browser_e2e": 5, "test_v2130_editorial": 6, "test_v280_review_fixes": 7,
-        "test_verify_summary": 8, "test_v116_motion_kit": 9, "test_group_report": 10,
-        "test_native_motion": 11, "test_high_motion": 12,
+        "test_v420_pdf_ingest_swiss_placeholders": 0,
+        "test_v430_edits_data_charts_recipes": 0,
+        "test_v2150_bg_browser": 1,
+        "test_build": 1, "test_build.BuildBrowserTests": 1,
+        "test_v410_style_preview_framing_stage": 2,
+        "test_v400_architecture_and_annotations": 2,
+        "test_v2100_review_fixes": 3, "test_cinematic": 3,
+        "test_v2200_browser_e2e": 4, "test_verify_summary": 4,
+        "test_morph": 5, "test_v2130_editorial": 6, "test_v280_review_fixes": 7,
+        "test_v116_motion_kit": 8, "test_group_report": 9,
+        "test_native_motion": 10, "test_high_motion": 11,
     }
     if not args.serial:
         jobs.sort(key=lambda item: (heavy_priority.get(item[0], 50), item[0]))

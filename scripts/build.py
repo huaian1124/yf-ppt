@@ -1167,6 +1167,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--template-layout", dest="template_layout", default=None, help="配合 --template 指定目标版式名称关键词")
     parser.add_argument("--only-slides", dest="only_slides", default=None, help="可选：仅增量重抽指定页（如 '3,7' 或 '2-4'，缺缓存时自动安全回退全量）")
     parser.add_argument("--review-notes", dest="review_notes", default=None, help="可选：读取 deck.html C 键导出的 review-notes.json，自动合并目标页至 --only-slides 增量重编")
+    parser.add_argument("--apply-edits", dest="apply_edits", default=None, help="可选：读取 deck.html E 键导出的 text-edits.json，原子回写源码分片并联动 --only-slides 增量重编")
     parser.add_argument("--visual-audit", dest="visual_audit", action="store_true", help="配合 first-draft：构建完成后自动运行本机 COM 导图与压图真像素对比度实测")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
@@ -1214,6 +1215,17 @@ def main(argv: list[str] | None = None) -> None:
         )
         print(json.dumps(summary, ensure_ascii=False))
         return
+    applied_edit_slides: set[int] = set()
+    if args.apply_edits:
+        _ensure_scripts_path()
+        from apply_text_edits import apply_text_edits_to_deck
+
+        edit_res = apply_text_edits_to_deck(deck, args.apply_edits)
+        applied_edit_slides |= set(edit_res.get("target_slides") or ())
+        print(
+            f"apply_edits: 已回写 {edit_res['applied_count']} 处至 "
+            f"{len(edit_res['modified_files'])} 个文件（目标页 {edit_res['only_slides_arg'] or '无'}）"
+        )
     meta = json.loads((deck / "yf-deck.json").read_text(encoding="utf-8-sig"))
     if (not isinstance(meta, dict) or not isinstance(meta.get("slides"), list)
             or not meta["slides"] or not all(isinstance(row, dict) for row in meta["slides"])):
@@ -1355,6 +1367,8 @@ def main(argv: list[str] | None = None) -> None:
 
                     deck_pal = load_deck_palette(deck)
                     only_slides_set = parse_only_slides_spec(args.only_slides, len(meta["slides"]))
+                    if applied_edit_slides:
+                        only_slides_set |= applied_edit_slides
                     if args.review_notes:
                         from review_notes import format_review_checklist, load_review_notes
                         rn = load_review_notes(args.review_notes, total_slides=len(meta["slides"]))

@@ -1,6 +1,8 @@
 """yf-PPT v4.2.0 回归测试：--pdf 三格式导出、多源长文档直入、瑞士网格双配方与 JSON 无损占位符直填。"""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -82,7 +84,7 @@ class V420PdfIngestSwissPlaceholdersTests(unittest.TestCase):
         ]
         self.assertEqual(palette.detect_tailwind_hexes(all_hex), [])
 
-        self.assertEqual(len(scene_recipes.RECIPE_CATALOG), 10)
+        self.assertGreaterEqual(len(scene_recipes.RECIPE_CATALOG), 10)
         self.assertIn("swiss-data-poster", scene_recipes.RECIPE_CATALOG)
         self.assertIn("swiss-split-grid", scene_recipes.RECIPE_CATALOG)
         self.assertEqual(len(scene_recipes.ATMOSPHERE_TOKENS), 5)
@@ -91,13 +93,13 @@ class V420PdfIngestSwissPlaceholdersTests(unittest.TestCase):
         code = (
             f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); "
             "import ingest_doc, fill_pptx_placeholders, scene_recipes as sr; "
-            "print(len(sr.list_recipes()), len(sr.ATMOSPHERE_TOKENS), "
+            "print(len(sr.list_recipes()) >= 10, len(sr.ATMOSPHERE_TOKENS), "
             "hasattr(ingest_doc, 'ingest_document_to_deck'), "
             "hasattr(fill_pptx_placeholders, 'fill_pptx_placeholders'))"
         )
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "10 5 True True")
+        self.assertEqual(proc.stdout.strip(), "True 5 True True")
 
     def test_ingest_markdown_and_docx_with_security_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,24 +258,22 @@ class V420PdfIngestSwissPlaceholdersTests(unittest.TestCase):
                 encoding="utf-8",
             )
             deck = td / "swiss-deck"
-            proc_ing = subprocess.run(
-                [
-                    sys.executable, str(SCRIPTS / "build.py"), "ingest", str(deck),
+            import build as build_mod
+
+            buf_ing = io.StringIO()
+            with contextlib.redirect_stdout(buf_ing):
+                build_mod.main([
+                    "ingest", str(deck),
                     "--doc", str(md_path), "--atmosphere", "swiss-grid", "--max-slides", "6",
-                ],
-                capture_output=True, text=True, encoding="utf-8", timeout=30,
-            )
-            self.assertEqual(proc_ing.returncode, 0, proc_ing.stderr + proc_ing.stdout)
-            ing_summary = json.loads(proc_ing.stdout.strip().splitlines()[-1])
+                ])
+            ing_summary = json.loads(buf_ing.getvalue().strip().splitlines()[-1])
             self.assertTrue(ing_summary["ok"])
             self.assertGreaterEqual(ing_summary["slides"], 4)
 
-            proc_build = subprocess.run(
-                [sys.executable, str(SCRIPTS / "build.py"), "first-draft", str(deck), "--pdf"],
-                capture_output=True, text=True, encoding="utf-8", timeout=90,
-            )
-            self.assertEqual(proc_build.returncode, 0, proc_build.stderr + proc_build.stdout)
-            self.assertIn("pdf:", proc_build.stdout)
+            buf_build = io.StringIO()
+            with contextlib.redirect_stdout(buf_build):
+                build_mod.main(["first-draft", str(deck), "--pdf"])
+            self.assertIn("pdf:", buf_build.getvalue())
 
             pptx_p = deck / "dist" / "deck.pptx"
             html_p = deck / "dist" / "deck.html"

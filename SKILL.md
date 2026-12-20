@@ -3,10 +3,10 @@ name: yf-ppt
 description: 制作和修改可编辑 PPT、PPTX、幻灯片及演示文稿（slides / presentation / deck）。适用于答辩、汇报、路演、模板填充、整稿翻新、原生转场、结构检查和离线网页演示。
 license: MIT
 metadata:
-  version: "4.2.0"
+  version: "4.3.0"
 ---
 
-# yf-PPT v4.2.0
+# yf-PPT v4.3.0
 
 按任务只读对应入口；优先保留用户模板、原话与改动范围。
 

@@ -62,6 +62,15 @@ _MATRIX_DELIMS: dict[str, tuple[str, str]] = {
     "pmatrix": ("(", ")"), "bmatrix": ("[", "]"), "Bmatrix": ("{", "}"),
     "vmatrix": ("|", "|"), "matrix": ("", ""),
 }
+_MATHCAL_MAP: dict[str, str] = {
+    "A": "𝒜", "B": "ℬ", "C": "𝒞", "D": "𝒟", "E": "ℰ", "F": "ℱ", "G": "𝒢", "H": "ℋ",
+    "I": "ℐ", "J": "𝒥", "K": "𝒦", "L": "ℒ", "M": "ℳ", "N": "𝒩", "O": "𝒪", "P": "𝒫",
+    "Q": "𝒬", "R": "ℛ", "S": "𝒮", "T": "𝒯", "U": "𝒰", "V": "𝒱", "W": "𝒲", "X": "𝒳",
+    "Y": "𝒴", "Z": "𝒵",
+}
+_MATHBB_MAP: dict[str, str] = {
+    "C": "ℂ", "E": "𝔼", "H": "ℍ", "N": "ℕ", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "Z": "ℤ",
+}
 
 
 @dataclass
@@ -245,9 +254,18 @@ class _LatexParser:
             if cmd in _ACCENT_OPS:
                 arg = self._parse_arg(depth + 1)
                 return self._mk("acc", value=_ACCENT_OPS[cmd], children=[arg])
-            if cmd in ("text", "mathrm", "mathbf", "operatorname"):
+            if cmd in ("text", "mathrm", "mathbf", "operatorname", "mathsf", "mathit", "bm", "boldsymbol"):
                 raw = self._read_braced_raw()
-                return self._mk("text", value=raw, style=("bold" if cmd == "mathbf" else "normal"))
+                is_b = cmd in ("mathbf", "bm", "boldsymbol")
+                return self._mk("text", value=raw, style=("bold" if is_b else "normal"))
+            if cmd in ("mathcal", "mathscr"):
+                raw = self._read_braced_raw()
+                mapped = "".join(_MATHCAL_MAP.get(c, c) for c in raw)
+                return self._mk("run", value=mapped)
+            if cmd == "mathbb":
+                raw = self._read_braced_raw()
+                mapped = "".join(_MATHBB_MAP.get(c, c) for c in raw)
+                return self._mk("run", value=mapped)
             if cmd == "left":
                 self._skip_ws()
                 beg = self._read_delim()
@@ -530,7 +548,12 @@ def add_native_math_block(
     ink_hex = str(spec.get("color") or sem.get("text_primary") or "#181615").strip().lstrip("#").upper()
     if not re.fullmatch(r"[0-9A-F]{6}", ink_hex):
         ink_hex = "181615"
-    font_sz = max(1400, round(float(spec.get("font_pt") or 22.0) * 100))
+    if spec.get("font_pt") is not None:
+        font_sz = max(1400, round(float(spec["font_pt"]) * 100))
+    else:
+        vis_chars = max(8, len(re.sub(r"\s+", "", parsed.get("plain_text") or latex)))
+        auto_pt = min(22.0, max(15.0, (w / vis_chars) * 0.72))
+        font_sz = max(1400, round(auto_pt * 100))
 
     # 为 run 与大型结构 pr 写入字号/色值（让 ∑/√/分式线/括号随 font_pt 等比缩放）
     for mr in omml_el.findall(f".//{{{_NS_M}}}r"):

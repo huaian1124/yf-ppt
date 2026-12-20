@@ -24,6 +24,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from _recipes_extended import EXTENDED_RECIPE_CATALOG, build_extended_renderers
+
 # ---------------------------------------------------------------------------
 # 字体栈与全局画布常量（严格遵守 1920x1080 基准与字号底线）
 # ---------------------------------------------------------------------------
@@ -214,22 +216,7 @@ RECIPE_CATALOG: dict[str, dict[str, Any]] = {
         "description": "暮色/黑银收尾决策页：右侧 840x1080 渐隐实景图 + 左侧 72px 结语主标 + 3 条含行动/责任/时间的发丝线决策条目",
         "requires_image": True,
     },
-    "swiss-data-poster": {
-        "name": "swiss-data-poster",
-        "role": "swiss_poster",
-        "default_palette": "swiss-grid",
-        "morph_anchors": ["stage-canvas", "rail-track", "rail-thumb", "accent-rule"],
-        "description": "瑞士国际主义大字报数据页：克莱因蓝 4px 秩序横条 + 124px 巨幅数据焦点 + 底部 3 栏纯发丝线证据网格",
-        "requires_image": False,
-    },
-    "swiss-split-grid": {
-        "name": "swiss-split-grid",
-        "role": "swiss_split",
-        "default_palette": "swiss-grid",
-        "morph_anchors": ["stage-canvas", "rail-track", "rail-thumb", "accent-rule"],
-        "description": "瑞士国际主义非对称分栏页：左栏粗黑无衬线大标 + 克莱因蓝编号索引条，右栏支持图表/图解/实拍或 2x2 指标规格网",
-        "requires_image": False,
-    },
+    **EXTENDED_RECIPE_CATALOG,
 }
 
 
@@ -1139,10 +1126,12 @@ def _render_data_focus(
         f'width:700px;height:968px;background:{palette["surface"]};"></div>'
     )
     chart_title_text = (
-        str(raw_chart.get("title") or "").strip() if isinstance(raw_chart, dict) else str(spec.get("chart_title") or "").strip()
+        "" if chart_mode == "advanced" else (
+            str(raw_chart.get("title") or "").strip() if isinstance(raw_chart, dict) else str(spec.get("chart_title") or "").strip()
+        )
     )
     chart_header_nodes: list[str] = []
-    chart_top = 176
+    chart_top = 156 if chart_mode == "advanced" else 176
     if chart_title_text:
         chart_header_nodes.append(
             f'<div style="position:absolute;left:760px;top:148px;width:1056px;'
@@ -1281,245 +1270,25 @@ def _render_finale_fade(
     return body, ["stage-canvas", "dial-photo", "accent-rule"]
 
 
-def _render_swiss_data_poster(
-    spec: dict[str, Any],
-    palette: dict[str, Any],
-    page: int,
-    total: int,
-    deck_meta: dict[str, Any],
-) -> tuple[str, list[str]]:
-    title = spec.get("title") or "核心效率与结构性跃升"
-    eyebrow = spec.get("eyebrow") or deck_meta.get("eyebrow") or "SWISS DATA POSTER"
-    footer_text = spec.get("footer") or deck_meta.get("footer") or deck_meta.get("title") or "YF-PPT"
-    tabs = _get_rail_tabs(spec, deck_meta)
-    active_tab = int(spec.get("rail_index", 1))
-
-    raw_metrics = spec.get("metrics") if isinstance(spec.get("metrics"), list) else []
-    hero_val = str(spec.get("headline_value") or (raw_metrics[0].get("value") if raw_metrics and isinstance(raw_metrics[0], dict) else "") or "98.6%")
-    hero_lbl = str(spec.get("headline_label") or (raw_metrics[0].get("label") if raw_metrics and isinstance(raw_metrics[0], dict) else "") or "关键基准指标达成率")
-
-    items = _normalize_items(
-        spec.get("items"),
-        [
-            {"index": "01", "heading": "绝对字号层级", "body": "124px 核心指标与 28px 证据文案拉开清晰视觉重心。", "meta": ""},
-            {"index": "02", "heading": "克制秩序发丝线", "body": "以 1px 结构网格线替代冗余卡片底框，保持呼吸留白。", "meta": ""},
-            {"index": "03", "heading": "功能性高对比色", "body": "纯黑墨字配克莱因蓝锚点，远距投屏与打印零失真。", "meta": ""},
-        ],
-        limit=3,
-    )
-
-    rail_html = _render_rail_header(
-        palette=palette, tabs=tabs, active_index=active_tab, eyebrow=str(eyebrow)
-    )
-    stage_band = (
-        f'<div style="position:absolute;left:0px;top:112px;'
-        f'width:1920px;height:408px;background:{palette["surface"]};"></div>'
-    )
-    # 左侧瑞士秩序纵柱（严格贴合标题与副题高度，零空悬尾段）+ 水平克莱因蓝锚点横条 + 右侧巨幅数据焦点
-    title_lines = _estimate_title_lines(title, 54.0, 900.0)
-    rule_top = 164 + int(round(title_lines * 54.0 * 1.22)) + 20
-    sub_note = str(spec.get("subtitle") or "").strip()
-    if not sub_note or sub_note == hero_lbl:
-        sub_note = "聚焦实测基准数据与多维结构证据，建立可复核交付标准。"
-    sub_lines = _estimate_title_lines(sub_note, 30.0, 880.0)
-    sub_top = rule_top + 24
-    pillar_h = max(168, (sub_top + int(round(sub_lines * 30.0 * 1.45))) - 164)
-    vertical_pillar = (
-        f'<div style="position:absolute;left:104px;top:164px;'
-        f'width:8px;height:{pillar_h}px;background:{palette["accent"]};"></div>'
-    )
-    title_el = (
-        f'<h2 style="position:absolute;left:140px;top:164px;width:900px;'
-        f'font-family:{FONT_SANS};font-size:54px;line-height:1.22;font-weight:700;'
-        f'letter-spacing:-0.02em;color:{palette["text"]};">{_esc(title)}</h2>'
-    )
-    accent_bar = (
-        f'<div data-morph-id="accent-rule" style="position:absolute;left:140px;top:{rule_top}px;'
-        f'width:112px;height:4px;background:{palette["accent"]};"></div>'
-    )
-    subtitle_el = (
-        f'<p style="position:absolute;left:140px;top:{sub_top}px;width:880px;'
-        f'font-family:{FONT_SANS};font-size:30px;line-height:1.45;font-weight:400;'
-        f'color:{palette["text_secondary"]};">{_esc(sub_note)}</p>'
-    )
-
-    val_bind = f' data-yf-value="{_esc_attr(spec.get("value_key"))}"' if spec.get("value_key") else ""
-    hero_block = (
-        f'<div style="position:absolute;left:1140px;top:168px;width:676px;text-align:right;">'
-        f'<div{val_bind} style="font-family:{FONT_NUM};font-size:124px;line-height:1.0;'
-        f'font-weight:700;letter-spacing:-0.03em;color:{palette["accent"]};white-space:nowrap;">'
-        f'{_esc(hero_val)}</div>'
-        f'<div style="font-family:{FONT_SANS};font-size:28px;line-height:1.38;font-weight:600;'
-        f'color:{palette["text"]};margin-top:20px;">{_esc(hero_lbl)}</div>'
-        f'</div>'
-    )
-
-    # 下半区 2 或 3 栏纯瑞士网格证据列（严格位于上半区色带下方，零边界穿切，全正文 >= 28px）
-    col_count = max(2, min(3, len(items)))
-    gap = 48
-    total_w = 1712
-    col_w = int((total_w - gap * (col_count - 1)) / col_count)
-    col_blocks: list[str] = []
-    for idx, item in enumerate(items[:col_count]):
-        x = 104 + idx * (col_w + gap)
-        top_border = palette["accent"] if idx == 0 else palette["text"]
-        idx_color = palette["accent"] if idx == 0 else palette["text"]
-        col_blocks.append(
-            f'<div style="position:absolute;left:{x}px;top:564px;width:{col_w}px;'
-            f'border-top:3px solid {top_border};padding-top:20px;">'
-            f'<div style="font-family:{FONT_NUM};font-size:36px;line-height:1.1;font-weight:700;'
-            f'letter-spacing:0.04em;color:{idx_color};">{_esc(item["index"])}</div>'
-            f'<div style="font-family:{FONT_SANS};font-size:32px;line-height:1.32;font-weight:700;'
-            f'color:{palette["text"]};margin-top:12px;margin-bottom:10px;">{_esc(item["heading"])}</div>'
-            f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:1.48;'
-            f'color:{palette["text_secondary"]};">{_esc(item["body"])}</p>'
-            f'</div>'
-        )
-
-    footer_el = _render_footer(
-        palette=palette, footer_text=str(footer_text), page=page, total=total, high_contrast_page_num=True
-    )
-    body = "\n  ".join(
-        [stage_band, rail_html, vertical_pillar, title_el, accent_bar, subtitle_el, hero_block] + col_blocks + [footer_el]
-    )
-    return body, ["rail-track", "rail-thumb", "accent-rule"]
-
-
-def _render_swiss_split_grid(
-    spec: dict[str, Any],
-    palette: dict[str, Any],
-    page: int,
-    total: int,
-    deck_meta: dict[str, Any],
-) -> tuple[str, list[str]]:
-    title = spec.get("title") or "瑞士非对称结构拆解"
-    eyebrow = spec.get("eyebrow") or deck_meta.get("eyebrow") or "SWISS GRID SYSTEM"
-    footer_text = spec.get("footer") or deck_meta.get("footer") or deck_meta.get("title") or "YF-PPT"
-    tabs = _get_rail_tabs(spec, deck_meta)
-    active_tab = int(spec.get("rail_index", 1))
-
-    items = _normalize_items(
-        spec.get("items"),
-        [
-            {"index": "01", "heading": "42/58 非对称模数", "body": "左栏承载核心主张与序号锚点，右栏聚焦结构或实证。", "meta": ""},
-            {"index": "02", "heading": "零冗余修饰元素", "body": "仅保留发丝分割线与克莱因蓝编号，信息密度高而清爽。", "meta": ""},
-            {"index": "03", "heading": "多模态右栏适配", "body": "原生支持结构图解、高阶图表、装裱截图与 2×2 规格网格。", "meta": ""},
-        ],
-        limit=3,
-    )
-
-    rail_html = _render_rail_header(
-        palette=palette, tabs=tabs, active_index=active_tab, eyebrow=str(eyebrow)
-    )
-    stage_left = (
-        f'<div data-morph-id="stage-canvas" style="position:absolute;left:0px;top:112px;'
-        f'width:760px;height:968px;background:{palette["surface"]};"></div>'
-    )
-    title_lines = _estimate_title_lines(title, 52.0, 608.0)
-    rule_top = 156 + int(round(title_lines * 52.0 * 1.22)) + 20
-    title_el = (
-        f'<h2 style="position:absolute;left:104px;top:156px;width:608px;'
-        f'font-family:{FONT_SANS};font-size:52px;line-height:1.22;font-weight:700;'
-        f'letter-spacing:-0.02em;color:{palette["text"]};">{_esc(title)}</h2>'
-    )
-    rule_el = (
-        f'<div data-morph-id="accent-rule" style="position:absolute;left:104px;top:{rule_top}px;'
-        f'width:112px;height:4px;background:{palette["accent"]};"></div>'
-    )
-
-    item_blocks: list[str] = []
-    start_y = rule_top + 38
-    step_y = 204 if len(items) == 3 else 252
-    for idx, item in enumerate(items):
-        y = start_y + idx * step_y
-        item_blocks.append(
-            f'<div style="position:absolute;left:104px;top:{y}px;width:608px;'
-            f'border-top:1px solid {palette["hairline"]};padding-top:16px;">'
-            f'<div style="font-family:{FONT_SANS};font-size:30px;line-height:1.3;font-weight:700;'
-            f'color:{palette["text"]};margin-bottom:8px;">'
-            f'<span style="font-family:{FONT_NUM};color:{palette["accent"]};">{_esc(item["index"])}</span>'
-            f'&#8194;{_esc(item["heading"])}</div>'
-            f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:1.45;'
-            f'color:{palette["text_secondary"]};">{_esc(item["body"])}</p>'
-            f'</div>'
-        )
-
-    # 右栏灵活内容槽位：diagram > chart > image > 2x2 瑞士规格矩阵
-    right_nodes: list[str] = []
-    raw_diagram = spec.get("diagram")
-    raw_chart = spec.get("chart")
-    image_src = spec.get("image")
-    if raw_diagram:
-        diag_id = str(raw_diagram.get("id") if isinstance(raw_diagram, dict) else raw_diagram)
-        right_nodes.append(
-            f'<div data-yf-native-diagram="{_esc_attr(diag_id)}" '
-            f'style="position:absolute;left:812px;top:156px;width:1004px;height:780px;"></div>'
-        )
-    elif raw_chart:
-        chart_id = str(raw_chart.get("id") if isinstance(raw_chart, dict) else raw_chart)
-        chart_mode = str(spec.get("chart_mode") or "native").strip().lower()
-        chart_attr = "data-yf-advanced-chart" if chart_mode == "advanced" else "data-yf-native-chart"
-        right_nodes.append(
-            f'<div {chart_attr}="{_esc_attr(chart_id)}" '
-            f'style="position:absolute;left:812px;top:156px;width:1004px;height:780px;"></div>'
-        )
-    elif image_src:
-        right_nodes.append(
-            _render_media_layer(
-                image_src,
-                morph_id="hero-plate",
-                style=(
-                    f"position:absolute;left:812px;top:156px;width:1004px;height:760px;"
-                    f"border:1px solid {palette['hairline']};overflow:hidden;"
-                ),
-                palette=palette,
-                alt="瑞士分栏右幅视觉素材",
-            )
-        )
-    else:
-        raw_metrics = spec.get("metrics") if isinstance(spec.get("metrics"), list) else []
-        grid_cells: list[dict[str, str]] = []
-        for m in raw_metrics[:4]:
-            if isinstance(m, dict):
-                grid_cells.append({
-                    "val": str(m.get("value") or m.get("num") or "--"),
-                    "lbl": str(m.get("label") or m.get("title") or "核心维度"),
-                    "desc": str(m.get("desc") or m.get("body") or "依据原始资料结构化提取的定量指标。"),
-                })
-        while len(grid_cells) < 4:
-            ci = len(grid_cells)
-            src_it = items[ci % len(items)]
-            grid_cells.append({
-                "val": f"0{ci + 1}",
-                "lbl": src_it["heading"],
-                "desc": src_it["body"],
-            })
-        cell_w, cell_h = 480, 356
-        for ci, cell in enumerate(grid_cells[:4]):
-            cx = 812 + (ci % 2) * (cell_w + 44)
-            cy = 156 + (ci // 2) * (cell_h + 44)
-            top_border = palette["accent"] if ci == 0 else palette["text"]
-            right_nodes.append(
-                f'<div style="position:absolute;left:{cx}px;top:{cy}px;width:{cell_w}px;height:{cell_h}px;'
-                f'border-top:3px solid {top_border};padding-top:24px;">'
-                f'<div style="font-family:{FONT_NUM};font-size:64px;line-height:1.05;font-weight:700;'
-                f'color:{palette["accent"] if ci == 0 else palette["text"]};white-space:nowrap;">'
-                f'{_esc(cell["val"])}</div>'
-                f'<div style="font-family:{FONT_SANS};font-size:30px;line-height:1.32;font-weight:700;'
-                f'color:{palette["text"]};margin-top:18px;margin-bottom:10px;">{_esc(cell["lbl"])}</div>'
-                f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:1.45;'
-                f'color:{palette["text_secondary"]};">{_esc(cell["desc"])}</p>'
-                f'</div>'
-            )
-
-    footer_el = _render_footer(
-        palette=palette, footer_text=str(footer_text), page=page, total=total, high_contrast_page_num=True
-    )
-    body = "\n  ".join(
-        [stage_left, rail_html, title_el, rule_el] + item_blocks + right_nodes + [footer_el]
-    )
-    return body, ["stage-canvas", "rail-track", "rail-thumb", "accent-rule"]
-
+_EXTENDED_RENDERERS = build_extended_renderers(
+    {
+        "_esc": _esc,
+        "_esc_attr": _esc_attr,
+        "_estimate_title_lines": _estimate_title_lines,
+        "_get_rail_tabs": _get_rail_tabs,
+        "_normalize_items": _normalize_items,
+        "_render_footer": _render_footer,
+        "_render_media_layer": _render_media_layer,
+        "_render_rail_header": _render_rail_header,
+        "FONT_DISPLAY": FONT_DISPLAY,
+        "FONT_NUM": FONT_NUM,
+        "FONT_SANS": FONT_SANS,
+    }
+)
+_render_swiss_data_poster = _EXTENDED_RENDERERS["swiss-data-poster"]
+_render_swiss_split_grid = _EXTENDED_RENDERERS["swiss-split-grid"]
+_render_dual_visual_compare = _EXTENDED_RENDERERS["dual-visual-compare"]
+_render_academic_paper_defense = _EXTENDED_RENDERERS["academic-paper-defense"]
 
 _RENDERERS = {
     "cover-dusk-push": _render_cover_dusk_push,
@@ -1530,8 +1299,7 @@ _RENDERERS = {
     "asym-compare": _render_asym_compare,
     "data-focus": _render_data_focus,
     "finale-fade": _render_finale_fade,
-    "swiss-data-poster": _render_swiss_data_poster,
-    "swiss-split-grid": _render_swiss_split_grid,
+    **_EXTENDED_RENDERERS,
 }
 
 

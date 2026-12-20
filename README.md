@@ -1,4 +1,11 @@
-# yf-PPT v4.2.0
+# yf-PPT v4.3.0
+
+## v4.3.0 E 键改字真回写闭环、纯标准库 CSV/XLSX 直出图表、8 类高阶图与 12 套场景配方
+
+- **离线网页 `E` 键改字真回写闭环（`build.py --apply-edits` / `scripts/apply_text_edits.py`）**：100% 纯标准库兼容 `python -S`，按稳定 `slide_id` 定位源分片，仅替换 HTML 标签外文本节点（含 HTML 实体解码、歧义拦截、失败零污染原子写盘与 `yf-deck.json` 标题同步），自动联动 `--only-slides` 局部重编 PPTX/HTML/PDF。
+- **`.csv` / `.xlsx` 纯标准库直出图表（`scripts/data_to_chart.py`）**：零 `pandas`/`openpyxl` 依赖，内置 `.xlsx` 8MB/32MB ZIP 炸弹与 XXE 防护，自动解析共享字符串与工作表并按数据特征智能路由至 10 类原生/高阶图表规格与 `data-yf-value` 绑定摘要。
+- **高阶原生图表扩至 8 类（`scripts/_adv_charts_v43.py`）**：新增 `gantt`（项目里程碑甘特路线图：等距刻度、进度条、菱形节点与当前基准虚线）与 `funnel`（转化漏斗图：幂律连续收敛梯形、千分位直标与左右引导线），双端纯标准库 SVG + 原生可编辑 PPTX。
+- **场景配方扩至 12 套 + 模块拆解 + OMML 花体公式根治**：将扩展配方拆出至 `scripts/_recipes_extended.py`（保持全符号兼容），新增 `dual-visual-compare`（双图装裱方案对照评审）与 `academic-paper-defense`（严格 Booktabs 零竖线无内横线三线表 + 左侧原生 OMML 公式）；`native_math_code.py` 新增 `\mathcal`/`\mathbb` 花体与自适应单行字号；LPT 调度优化后 46 组 259 项强门禁提速至 `< 10s`。
 
 ## v4.2.0 三格式原子交付、多源长文档直入、瑞士网格双配方与 JSON 无损模板直填
 
