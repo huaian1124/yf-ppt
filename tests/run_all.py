@@ -57,6 +57,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v320_recipes_and_fast_gate", "test_v330_templates_redesign_charts",
     "test_v400_architecture_and_annotations", "test_v410_style_preview_framing_stage",
     "test_v420_pdf_ingest_swiss_placeholders", "test_v430_edits_data_charts_recipes",
+    "test_v440_playback_probe_and_verify_split",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -241,8 +242,10 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.update({"test_build", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics"})
         if "build" == stem:
             selected.update({"test_build", "test_v270_release_integrity", "test_v320_recipes_and_fast_gate"})
-        if "verify_deck" in stem:
-            selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify"})
+        if "verify_deck" in stem or stem.startswith("_verify_"):
+            selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify", "test_v440_playback_probe_and_verify_split"})
+        if "playback_probe" in stem:
+            selected.add("test_v440_playback_probe_and_verify_split")
         if "morph" in rel:
             selected.add("test_morph")
         if "cinematic" in rel:

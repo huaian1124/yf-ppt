@@ -1,4 +1,9 @@
-# yf-PPT v4.3.0
+# yf-PPT v4.4.0
+
+## v4.4.0 桌面 F5 真机放映帧率探针与 `verify_deck.py` 三模块架构解耦
+
+- **桌面 `F5` 真机放映帧率与黑闪/掉帧探针（`scripts/playback_probe.py`）**：100% 纯 Python 标准库（兼容 `python -S`），支持 Windows 桌面无侵入驱动 `PowerPoint.Application` 全屏放映 + `ffmpeg gdigrab` 录屏（`live`）与离线灰度流逐帧分析（`analyze`），实测有效动态 FPS、掉帧占比、黑闪/白闪帧数与各段翻页耗时并可原子回写 `deck.first-draft.json` 的 `playback_telemetry`（无桌面环境诚实返回 `status="unmeasured"`，严禁编造帧率）。
+- **全仓最大文件 `engine/scripts/verify_deck.py` 架构瘦身解耦（`-44.3%`）**：由 3,961 行精简至 2,205 行，按职责拆出 `_verify_contrast.py`（WCAG 局部对比度与卡片包含审计）、`_verify_pptx_audit.py`（PPTX 渲染与结构对齐审计）、`_verify_fidelity.py`（CIE76 色差、拼图对比与参考图保真度评估），主模块 100% 保持原符号重导出零破坏兼容。
 
 ## v4.3.0 E 键改字真回写闭环、纯标准库 CSV/XLSX 直出图表、8 类高阶图与 12 套场景配方
 
