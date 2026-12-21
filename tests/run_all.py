@@ -58,6 +58,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v400_architecture_and_annotations", "test_v410_style_preview_framing_stage",
     "test_v420_pdf_ingest_swiss_placeholders", "test_v430_edits_data_charts_recipes",
     "test_v440_playback_probe_and_verify_split",
+    "test_v450_auto_repair_and_h2p_split",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -238,10 +239,12 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.update({"test_v300_wave1_foundation", "test_v310_chinese_aesthetics"})
         if "visual_framing" in stem or "advanced_charts" in stem or "native_diagrams" in stem or "native_math_code" in stem:
             selected.update({"test_v300_wave2_visual_content", "test_v310_chinese_aesthetics"})
-        if "deck_shell" in stem or "html_to_pptx" in stem or "extract_slide_dom" in stem:
-            selected.update({"test_build", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics"})
+        if "deck_shell" in stem or "html_to_pptx" in stem or "extract_slide_dom" in stem or stem in ("_slide_motion_emit", "_manifest_audit"):
+            selected.update({"test_build", "test_v300_wave3_stage_verify", "test_v310_chinese_aesthetics", "test_v450_auto_repair_and_h2p_split"})
         if "build" == stem:
-            selected.update({"test_build", "test_v270_release_integrity", "test_v320_recipes_and_fast_gate"})
+            selected.update({"test_build", "test_v270_release_integrity", "test_v320_recipes_and_fast_gate", "test_v450_auto_repair_and_h2p_split"})
+        if "auto_repair" in stem:
+            selected.add("test_v450_auto_repair_and_h2p_split")
         if "verify_deck" in stem or stem.startswith("_verify_"):
             selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify", "test_v440_playback_probe_and_verify_split"})
         if "playback_probe" in stem:
@@ -352,12 +355,13 @@ def main(argv: list[str] | None = None) -> int:
     # LPT（最长作业优先）排序：重型浏览器与图像处理任务先入池，消除多核末尾长尾等待
     heavy_priority = {
         "test_v420_pdf_ingest_swiss_placeholders": 0,
+        "test_v300_wave3_stage_verify": 0,
         "test_v430_edits_data_charts_recipes": 0,
         "test_v2150_bg_browser": 1,
         "test_build": 1, "test_build.BuildBrowserTests": 1,
-        "test_v410_style_preview_framing_stage": 2,
+        "test_v410_style_preview_framing_stage": 1,
         "test_v400_architecture_and_annotations": 2,
-        "test_v2100_review_fixes": 3, "test_cinematic": 3,
+        "test_v2100_review_fixes": 2, "test_cinematic": 2,
         "test_v2200_browser_e2e": 4, "test_verify_summary": 4,
         "test_morph": 5, "test_v2130_editorial": 6, "test_v280_review_fixes": 7,
         "test_v116_motion_kit": 8, "test_group_report": 9,

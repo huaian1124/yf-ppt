@@ -2,9 +2,9 @@
 
 本文档承接 v3.0 进阶能力，保持常规首稿入口极简；仅在需要下列能力时按节查阅。
 
-## 1. 18 套策展色板与单图/单色 OKLCH 设计系统
+## 1. 19 套策展色板与单图/单色 OKLCH 设计系统
 
-- `scripts/motion_kit/palette.py` 内置 **18 套**非 Tailwind 策展色板：在 v3.0.0 新增 `academic-slate` / `blueprint-studio` / `museum-umber` / `atelier-silver` 基础上，v3.1.0 再增 4 套中式高审美氛围色板（`obsidian-silver` 黑银、`xuan-paper` 宣纸朱砂、`apple-mist` 苹果银雾、`cinema-dusk` 暮色电影感，详见 [空间运镜](spatial-morph.md)）。
+- `scripts/motion_kit/palette.py` 内置 **19 套**非 Tailwind 策展色板：在 v3.0.0 新增 `academic-slate` / `blueprint-studio` / `museum-umber` / `atelier-silver` 与 v3.1.0 新增 4 套中式高审美氛围色板（`obsidian-silver` 黑银、`xuan-paper` 宣纸朱砂、`apple-mist` 苹果银雾、`cinema-dusk` 暮色电影感，详见 [空间运镜](spatial-morph.md)）基础上，v4.2.0 再增第 19 套瑞士国际主义高对比色板 `swiss-grid`。
 - 从参考图或单枚品牌主色一键生成色盲友好、零 Tailwind 且双向 WCAG 达标的 `web/theme.json`：
 
 ```powershell
@@ -21,7 +21,7 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 ```
 
 - 也可先只读解析模板各版式的安全区与角色映射：调用 `scripts/ooxml_theme.py:inspect_template_master(path)` 获取与引擎一致的 144 DPI 逐布局 `safe_box_px`、`layout_roles`、`reserved_zones` 与可直接复用的 `theme_json`。
-- **旧丑 PPT 一键中式高审美翻新（v3.3.0）**：运行 `python -X utf8 "<skill>/scripts/redesign_pptx.py" "<old.pptx>" --out "<new_deck>" --atmosphere auto --compact`，只读抽取原稿标题、要点、备注、表格与原生图表数值，自动映射至 8 套无框配方与纯 Morph 工程（绝不修改源稿）。
+- **旧丑 PPT 一键中式高审美翻新（v3.3.0）**：运行 `python -X utf8 "<skill>/scripts/redesign_pptx.py" "<old.pptx>" --out "<new_deck>" --atmosphere auto --compact`，只读抽取原稿标题、要点、备注、表格与原生图表数值，自动映射至无框场景配方（现已扩至 12 套）与纯 Morph 工程（绝不修改源稿）。
 
 ## 3. W3C `clreq` 光学微排版与整稿节奏体检
 
@@ -38,7 +38,7 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 
 ## 5. 高阶出版图表、10 类原生图解、原生公式与代码
 
-- **6 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格）、`combo`（原生柱状+折线双轴组合图，v3.3.0）与 `heatmap`（原生低饱和热力评分矩阵，v3.3.0），均配网页 SVG / PPTX 原生双端同步与逐页极性自适应色板。
+- **8 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格）、`combo`（原生柱状+折线双轴组合图，v3.3.0）、`heatmap`（原生低饱和热力评分矩阵，v3.3.0）、`gantt`（项目里程碑甘特路线图，v4.3.0）与 `funnel`（幂律收敛转化漏斗图，v4.3.0），均配网页 SVG / PPTX 原生双端同步与逐页极性自适应色板。
 - **10 类原生图解（`slides[].diagrams[]`）**：在 `flow`/`layers`/`matrix`/`timeline` 外新增 `architecture`（含纵贯总柱）、`funnel`、`cycle`、`tree`、`hub_spoke`、`swimlane`，支持 `check_diagram_overflow` 密度自检。
 - **原生 OMML 公式与多 Run 高亮代码（`slides[].math_blocks[]` / `slides[].code_blocks[]`）**：零 TeXLive 依赖，常见 LaTeX 语法直出可双击编辑 `<m:oMath>`；代码块编译为单文本框多 `<a:r>` 彩色等宽可复制代码，支持 `data-yf-math` / `data-yf-code` DOM 槽位对齐。
 
@@ -52,3 +52,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 - **三格式一键导出、长文档直入、瑞士网格双配方与 JSON 无损模板直填（`v4.2`）**：`build.py first-draft "<deck>" --pdf` 零额外依赖同步原子交付 `deck.pptx + deck.html + deck.pdf`；`build.py ingest "<deck>" --doc report.md|.docx|.pdf [--atmosphere swiss-grid]`（或 `scripts/ingest_doc.py`）可将长文档结构化拆解为配方计划与项目脚手架；`scene_recipes.py` 扩至 10 套配方（新增 `swiss-data-poster` / `swiss-split-grid` 与第 19 套 `swiss-grid` 策展色板）；已有企业模板需仅改文案保留原动画与母版样式时，使用 `scripts/fill_pptx_placeholders.py inspect` → `fill --edits edits.json --out filled.pptx` 原位无损直填。
 - **E 键改字真回写、CSV/XLSX 纯标准库直出图表与 8 类高阶图/12 套配方（`v4.3`）**：`build.py first-draft "<deck>" --apply-edits text-edits.json`（或 `scripts/apply_text_edits.py`）可将 `deck.html` `E` 键导出的改字清单按 `slide_id` 原子回写至 `web/slides/sNN.html` 并联动 `--only-slides` 增量重编；`scripts/data_to_chart.py data.csv|report.xlsx` 100% 纯标准库解析表格并自动路由至 `charts` / `advanced_charts`（新增 `gantt` 里程碑甘特图与 `funnel` 转化漏斗图，共 8 类高阶图）；`scene_recipes.py` + `_recipes_extended.py` 扩至 **12 套配方**（新增 `dual-visual-compare` 双图对比与 `academic-paper-defense` 学术三线实验表+公式页）。
 - **桌面 `F5` 真机放映帧率探针（`v4.4`）**：需实测 PowerPoint 桌面全屏放映真实 FPS、掉帧率与黑闪/白闪帧时，运行 `python scripts/playback_probe.py live "<deck>/dist/deck.pptx" --update-report "<deck>/dist/deck.first-draft.json" --json`（离线视频分析用 `analyze <video.mp4>`）；无桌面环境或未执行探针时诚实标明 `unmeasured`，严禁编造帧率。
+- **确定性「诊断 → 自动微修」闭环（`v4.5`）**：首稿质检或 `--visual-audit` 检出 `num-unit-split`（数字单位断行）、`cjk-widow`（标题孤字 `<br>`）或 `pixel_fail`（压图实测对比度不足）时，运行 `build.py repair "<deck>" --rebuild [--visual-audit]`（或直接在 `build.py first-draft` 加 `--auto-repair` 执行至多 1 轮安全微修）即可按白名单幂等修复源分片并联动 `--only-slides` 局部重编，绝不篡改事实文案且严格守住 `>= 28px`（14pt）字号底线。

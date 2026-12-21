@@ -1149,7 +1149,7 @@ def export_html_to_pdf(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "repair"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
     parser.add_argument("--doc", type=Path, default=None, help="配合 ingest：输入源文档路径（.md/.txt/.docx/.pdf）")
@@ -1168,7 +1168,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--only-slides", dest="only_slides", default=None, help="可选：仅增量重抽指定页（如 '3,7' 或 '2-4'，缺缓存时自动安全回退全量）")
     parser.add_argument("--review-notes", dest="review_notes", default=None, help="可选：读取 deck.html C 键导出的 review-notes.json，自动合并目标页至 --only-slides 增量重编")
     parser.add_argument("--apply-edits", dest="apply_edits", default=None, help="可选：读取 deck.html E 键导出的 text-edits.json，原子回写源码分片并联动 --only-slides 增量重编")
-    parser.add_argument("--visual-audit", dest="visual_audit", action="store_true", help="配合 first-draft：构建完成后自动运行本机 COM 导图与压图真像素对比度实测")
+    parser.add_argument("--visual-audit", dest="visual_audit", action="store_true", help="配合 first-draft/repair：构建完成后自动运行本机 COM 导图与压图真像素对比度实测")
+    parser.add_argument("--report", type=Path, default=None, help="配合 repair：显式指定 deck.first-draft.json 路径")
+    parser.add_argument("--visual-audit-json", dest="visual_audit_json", type=Path, default=None, help="配合 repair：显式指定 visual-audit.json 或 pixel_contrast.json 路径")
+    parser.add_argument("--dry-run", dest="dry_run", action="store_true", help="配合 repair：仅预演并输出 JSON 摘要，不改写分片")
+    parser.add_argument("--allow-layout-tune", dest="allow_layout_tune", action="store_true", help="配合 repair/--auto-repair：允许对溢出或重叠文本执行受控缩排（不低于 28px/14pt）")
+    parser.add_argument("--rebuild", action="store_true", help="配合 repair：微修后自动联动 --only-slides 增量重编 first-draft")
+    parser.add_argument("--auto-repair", dest="auto_repair", action="store_true", help="配合 first-draft：首轮质检检出白名单可修项时自动执行至多 1 轮确定性微修并增量重编")
     args = parser.parse_args(argv)
     if args.action == "first-draft" and args.html_only:
         parser.error("首稿验收需要可编辑 PPTX。")
@@ -1213,6 +1219,56 @@ def main(argv: list[str] | None = None) -> None:
             atmosphere=args.atmosphere,
             overwrite=args.overwrite,
         )
+        print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "repair":
+        _ensure_scripts_path()
+        from auto_repair import repair_deck
+
+        pages_filter = None
+        if args.only_slides:
+            total_s = 999
+            m_path = deck / "yf-deck.json"
+            if m_path.is_file():
+                try:
+                    m_obj = json.loads(m_path.read_text(encoding="utf-8-sig"))
+                    if isinstance(m_obj, dict) and isinstance(m_obj.get("slides"), list) and m_obj["slides"]:
+                        total_s = len(m_obj["slides"])
+                except (OSError, ValueError):
+                    pass
+            pages_filter = parse_only_slides_spec(args.only_slides, total_s)
+
+        summary = repair_deck(
+            deck,
+            report_path=args.report,
+            visual_audit_path=args.visual_audit_json,
+            dry_run=args.dry_run,
+            allow_layout_tune=args.allow_layout_tune,
+            pages=pages_filter,
+        )
+        if args.rebuild and not args.dry_run and summary.get("repaired_slides"):
+            rebuild_argv = [
+                "first-draft",
+                str(deck),
+                "--only-slides",
+                summary["only_slides_arg"],
+            ]
+            if args.out_name:
+                rebuild_argv.extend(["--out-name", args.out_name])
+            if args.pdf:
+                rebuild_argv.append("--pdf")
+            if args.visual_audit:
+                rebuild_argv.append("--visual-audit")
+            if args.no_strict_aesthetic:
+                rebuild_argv.append("--no-strict-aesthetic")
+            if args.template is not None:
+                rebuild_argv.extend(["--template", str(args.template)])
+            if args.template_layout:
+                rebuild_argv.extend(["--template-layout", args.template_layout])
+            main(rebuild_argv)
+            summary["rebuilt"] = True
+        else:
+            summary["rebuilt"] = False
         print(json.dumps(summary, ensure_ascii=False))
         return
     applied_edit_slides: set[int] = set()
@@ -1546,6 +1602,43 @@ def main(argv: list[str] | None = None) -> None:
                     json.dumps(va_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
                 )
                 print(f"visual_audit: {va_dir / 'visual-audit.json'}")
+            if args.action == "first-draft" and args.auto_repair and final_pptx is not None and final_pptx.is_file():
+                _ensure_scripts_path()
+                from auto_repair import repair_deck
+
+                va_json_p = (dist / "visual-audit" / "visual-audit.json") if args.visual_audit else None
+                rep = repair_deck(
+                    deck,
+                    report_path=final_pptx.with_suffix(".first-draft.json"),
+                    visual_audit_path=va_json_p if (va_json_p and va_json_p.is_file()) else None,
+                    dry_run=False,
+                    allow_layout_tune=args.allow_layout_tune,
+                )
+                if rep.get("repaired_slides"):
+                    print(
+                        f"auto_repair: 已自动微修 {rep['applied_count']} 处"
+                        f"（目标页 {rep['only_slides_arg']}），执行单轮增量重编..."
+                    )
+                    rerun_argv = [
+                        "first-draft",
+                        str(deck),
+                        "--only-slides",
+                        rep["only_slides_arg"],
+                    ]
+                    if args.out_name:
+                        rerun_argv.extend(["--out-name", args.out_name])
+                    if args.pdf:
+                        rerun_argv.append("--pdf")
+                    if args.visual_audit:
+                        rerun_argv.append("--visual-audit")
+                    if args.no_strict_aesthetic:
+                        rerun_argv.append("--no-strict-aesthetic")
+                    if args.template is not None:
+                        rerun_argv.extend(["--template", str(args.template)])
+                    if args.template_layout:
+                        rerun_argv.extend(["--template-layout", args.template_layout])
+                    main(rerun_argv)
+                    return
     else:
         work_root = deck / "dist" if (deck / "dist").is_dir() else deck
         with export_stage(work_root) as stage:

@@ -23,16 +23,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-# 常见 Windows FFmpeg 可执行文件候选路径
+# 常见 Windows FFmpeg 可执行文件候选路径（避免硬编码本机用户名）
 _WINDOWS_FFMPEG_CANDIDATES: tuple[str, ...] = (
-    r"C:\Users\Administrator\AppData\Local\Filee\engines\ffmpeg\bin\ffmpeg.exe",
+    str(Path.home() / "AppData" / "Local" / "Filee" / "engines" / "ffmpeg" / "bin" / "ffmpeg.exe"),
     r"C:\ffmpeg\bin\ffmpeg.exe",
     r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
     r"C:\Program Files (x86)\ffmpeg\bin\ffmpeg.exe",
 )
 
 _WINDOWS_FFPROBE_CANDIDATES: tuple[str, ...] = (
-    r"C:\Users\Administrator\AppData\Local\Filee\engines\ffmpeg\bin\ffprobe.exe",
+    str(Path.home() / "AppData" / "Local" / "Filee" / "engines" / "ffmpeg" / "bin" / "ffprobe.exe"),
     r"C:\ffmpeg\bin\ffprobe.exe",
     r"C:\Program Files\ffmpeg\bin\ffprobe.exe",
     r"C:\Program Files (x86)\ffmpeg\bin\ffprobe.exe",

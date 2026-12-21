@@ -24,7 +24,7 @@ _CJK_LATIN_STICKY_RE = re.compile(r"(?:[\u4e00-\u9fff][A-Za-z0-9]|[A-Za-z0-9][\u
 
 # 常见单位集合（ASCII 单位要求右边界，中文单位直接匹配）
 _ASCII_UNITS = (
-    "fps|GHz|MHz|kHz|Hz|ms|min|px|pt|em|rem|TB|GB|MB|KB|km|cm|mm|mg|kg|s|h|B|m|g|%"
+    "Tbps|Gbps|Mbps|kbps|fps|GHz|MHz|kHz|Hz|ms|min|px|pt|em|rem|TB|GB|MB|KB|km|cm|mm|mg|kg|s|h|B|m|g|%"
 )
 _CJK_UNITS = (
     "万元|亿元|小时|分钟|百分点|千瓦时|平方公里|平方米|"

@@ -1,4 +1,9 @@
-# yf-PPT v4.4.0
+# yf-PPT v4.5.0
+
+## v4.5.0 确定性「诊断 → 自动微修」闭环与 `html_to_pptx.py` 二次架构瘦身
+
+- **确定性诊断自动微修闭环（`scripts/auto_repair.py` + `build.py repair` / `--auto-repair`）**：100% 纯 Python 标准库（兼容 `python -S`），直接消费 `deck.first-draft.json` 与 `visual-audit.json`，对 `num-unit-split`（数字单位换行撕裂）、`cjk-widow`（标题显式 `<br>` 孤字）、`pixel_fail`（压图/渐晕实测对比度不足）与可选受控溢字缩排执行幂等白名单微修（严禁改写事实文案，字号底线硬锁 `>= 28px`/14pt，歧义项保守跳过标记 `skipped_manual`），并自动联动 `--only-slides` 局部重编与前后缺陷对照。
+- **全仓最大文件 `engine/scripts/html_to_pptx.py` 结构瘦身（`-35.3%`）**：由 3,807 行精简至 2,465 行，拆出高内聚子模块 `_slide_motion_emit.py`（`<p:transition>` / `<p:timing>` 发射器）与 `_manifest_audit.py`（Manifest 校验、资产解析与已编译 PPTX 审计），主模块 100% 保持符号重导出零破坏兼容；同步校准 `SKILL.md` 与 `v3-pro-guide.md` 计数（19 色板 / 8 类高阶图 / 12 套配方），首稿入口仍稳守 `5,768 B <= 5,800 B`。
 
 ## v4.4.0 桌面 F5 真机放映帧率探针与 `verify_deck.py` 三模块架构解耦
 
@@ -112,7 +117,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-3.2.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-4.5.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |
