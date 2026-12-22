@@ -43,6 +43,14 @@ EXTENDED_RECIPE_CATALOG: dict[str, dict[str, Any]] = {
         "description": "学术答辩三线实验表与公式页：左栏研究贡献与可选 OMML 公式槽位 + 右栏 Booktabs 零竖线三线表与高亮最优行",
         "requires_image": False,
     },
+    "linear-kinetic-hero": {
+        "name": "linear-kinetic-hero",
+        "role": "kinetic_hero",
+        "default_palette": "matte-graphite",
+        "morph_anchors": ["stage-canvas", "accent-rule"],
+        "description": "Apple/Linear 级克制动效封面/亮点页：哑光炭灰基底 + 右侧程序化矢量主视觉（thinking-orb/liquid-metal/edge-aurora/precision-grid/clay-totem）+ 镀铬扫光大标 + 1px 流光描边指标胶囊",
+        "requires_image": False,
+    },
 }
 
 
@@ -553,9 +561,118 @@ def build_extended_renderers(h: dict[str, Any]) -> dict[str, Any]:
         )
         return body, ["stage-canvas", "rail-track", "rail-thumb", "accent-rule"]
 
+    def _render_linear_kinetic_hero(
+        spec: dict[str, Any],
+        palette: dict[str, Any],
+        page: int,
+        total: int,
+        deck_meta: dict[str, Any],
+    ) -> tuple[str, list[str]]:
+        """Apple/Linear 级高克制动效封面与亮点页（无外图自动生成程序化矢量主视觉）。"""
+        title = spec.get("title") or deck_meta.get("title") or "克制光影下的秩序美学"
+        subtitle = spec.get("subtitle") or deck_meta.get("subtitle") or "以极简哑光基底与限域微交互，让核心架构与关键指标成为唯一焦点"
+        eyebrow = spec.get("eyebrow") or deck_meta.get("eyebrow") or "KEYNOTE ARCHITECTURE"
+        footer_text = spec.get("footer") or deck_meta.get("footer") or deck_meta.get("title") or "年度架构发布"
+        art_style = str(spec.get("art_style") or "thinking-orb").strip().lower()
+        seed = int(spec.get("seed") or (42 + page * 7))
+
+        image_src = spec.get("image")
+        if image_src:
+            bg_visual = _render_media_layer(
+                image_src,
+                morph_id="scene-bg",
+                left=0, top=0, width=1920, height=1080,
+                palette=palette,
+                alt=str(title),
+            )
+        else:
+            from procedural_art import ART_STYLES, generate_art_svg
+
+            safe_style = art_style if art_style in ART_STYLES else "thinking-orb"
+            svg_markup = generate_art_svg(
+                safe_style,
+                palette=palette["name"],
+                width=1920,
+                height=1080,
+                seed=seed,
+                quiet_side="left",
+            )
+            bg_visual = (
+                '<div style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;'
+                'pointer-events:none;overflow:hidden;">'
+                f"{svg_markup}</div>"
+            )
+
+        stage_bar = (
+            f'<div data-morph-id="stage-canvas" style="position:absolute;left:120px;top:736px;'
+            f'width:820px;height:152px;border-radius:18px;background:{palette["surface"]};'
+            f'border:1px solid {palette["hairline"]};"></div>'
+        )
+        rule_el = (
+            f'<div data-morph-id="accent-rule" style="position:absolute;left:120px;top:212px;'
+            f'width:88px;height:3px;background:{palette["accent"]};"></div>'
+        )
+        eyebrow_el = (
+            f'<div data-yf-fx="blur-reveal" data-yf-fx-delay="0" '
+            f'style="position:absolute;left:120px;top:244px;width:900px;'
+            f'font-family:{FONT_SANS};font-size:28px;font-weight:600;letter-spacing:0.14em;'
+            f'color:{palette["text_secondary"]};">{_esc(eyebrow)}</div>'
+        )
+        title_lines = _estimate_title_lines(str(title), 76.0, 960.0)
+        title_size = 76 if title_lines <= 2 else 64
+        title_el = (
+            f'<h1 data-yf-fx="metal-sheen" class="slide-title" '
+            f'style="position:absolute;left:120px;top:304px;width:960px;margin:0;'
+            f'font-family:{FONT_DISPLAY};font-size:{title_size}px;line-height:1.16;font-weight:700;'
+            f'color:{palette["text"]};">{_esc(title)}</h1>'
+        )
+        sub_top = 304 + round(title_lines * title_size * 1.18) + 34
+        sub_el = (
+            f'<p data-yf-fx="blur-reveal" data-yf-fx-delay="120" '
+            f'style="position:absolute;left:120px;top:{min(sub_top, 558)}px;width:820px;margin:0;'
+            f'font-family:{FONT_SANS};font-size:30px;line-height:1.54;color:{palette["text_secondary"]};">'
+            f"{_esc(subtitle)}</p>"
+        )
+
+        # 底部 1px 流光描边触感指标条（最多 3 组 KPI，配 odometer 滚动计数）
+        raw_metrics = spec.get("metrics") if isinstance(spec.get("metrics"), list) else []
+        metrics = [m for m in raw_metrics if isinstance(m, dict)][:3]
+        if not metrics:
+            metrics = [
+                {"value": "60 fps", "label": "离线网页动效帧率"},
+                {"value": "2560px", "label": "程序化 2K 视觉底图"},
+                {"value": "100%", "label": "原生可编辑 PPTX"},
+            ]
+        col_w = 820 // max(1, len(metrics))
+        kpi_cols: list[str] = []
+        for idx, m in enumerate(metrics):
+            val = str(m.get("value") or "")
+            lbl = str(m.get("label") or "")
+            border_l = f"border-left:1px solid {palette['hairline']};" if idx > 0 else ""
+            kpi_cols.append(
+                f'<div style="position:absolute;left:{idx * col_w}px;top:0px;width:{col_w}px;height:152px;'
+                f'padding:26px 28px;box-sizing:border-box;{border_l}">'
+                f'<div data-yf-fx="odometer" style="font-family:{FONT_NUM};font-size:44px;font-weight:700;'
+                f'line-height:1.1;color:{palette["text"]};margin-bottom:10px;">{_esc(val)}</div>'
+                f'<div style="font-family:{FONT_SANS};font-size:28px;line-height:1.3;'
+                f'color:{palette["text_secondary"]};">{_esc(lbl)}</div>'
+                f"</div>"
+            )
+        kpi_strip = (
+            f'<div class="yf-border-beam yf-spotlight" style="position:absolute;left:120px;top:736px;'
+            f'width:820px;height:152px;border-radius:18px;">'
+            f'{"".join(kpi_cols)}</div>'
+        )
+        footer_el = _render_footer(
+            palette=palette, footer_text=str(footer_text), page=page, total=total, high_contrast_page_num=True
+        )
+        body = "\n  ".join([bg_visual, stage_bar, rule_el, eyebrow_el, title_el, sub_el, kpi_strip, footer_el])
+        return body, ["stage-canvas", "accent-rule"]
+
     return {
         "swiss-data-poster": _render_swiss_data_poster,
         "swiss-split-grid": _render_swiss_split_grid,
         "dual-visual-compare": _render_dual_visual_compare,
         "academic-paper-defense": _render_academic_paper_defense,
+        "linear-kinetic-hero": _render_linear_kinetic_hero,
     }

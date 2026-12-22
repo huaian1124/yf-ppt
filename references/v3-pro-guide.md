@@ -2,9 +2,9 @@
 
 本文档承接 v3.0 进阶能力，保持常规首稿入口极简；仅在需要下列能力时按节查阅。
 
-## 1. 19 套策展色板与单图/单色 OKLCH 设计系统
+## 1. 20 套策展色板与单图/单色 OKLCH 设计系统
 
-- `scripts/motion_kit/palette.py` 内置 **19 套**非 Tailwind 策展色板：在 v3.0.0 新增 `academic-slate` / `blueprint-studio` / `museum-umber` / `atelier-silver` 与 v3.1.0 新增 4 套中式高审美氛围色板（`obsidian-silver` 黑银、`xuan-paper` 宣纸朱砂、`apple-mist` 苹果银雾、`cinema-dusk` 暮色电影感，详见 [空间运镜](spatial-morph.md)）基础上，v4.2.0 再增第 19 套瑞士国际主义高对比色板 `swiss-grid`。
+- `scripts/motion_kit/palette.py` 内置 **20 套**非 Tailwind 策展色板：在 v3.0.0–v4.2.0 的 19 套（含 4 套中式氛围与 `swiss-grid`）基础上，v4.6.0 新增第 20 套 Apple/Linear 级哑光深炭灰色板 `matte-graphite`（`#141414` 哑光炭灰底 + `#F5F5F7` 纯白主字 + `#C8D1DF` 冷银镀铬高光）。
 - 从参考图或单枚品牌主色一键生成色盲友好、零 Tailwind 且双向 WCAG 达标的 `web/theme.json`：
 
 ```powershell
@@ -53,3 +53,4 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 - **E 键改字真回写、CSV/XLSX 纯标准库直出图表与 8 类高阶图/12 套配方（`v4.3`）**：`build.py first-draft "<deck>" --apply-edits text-edits.json`（或 `scripts/apply_text_edits.py`）可将 `deck.html` `E` 键导出的改字清单按 `slide_id` 原子回写至 `web/slides/sNN.html` 并联动 `--only-slides` 增量重编；`scripts/data_to_chart.py data.csv|report.xlsx` 100% 纯标准库解析表格并自动路由至 `charts` / `advanced_charts`（新增 `gantt` 里程碑甘特图与 `funnel` 转化漏斗图，共 8 类高阶图）；`scene_recipes.py` + `_recipes_extended.py` 扩至 **12 套配方**（新增 `dual-visual-compare` 双图对比与 `academic-paper-defense` 学术三线实验表+公式页）。
 - **桌面 `F5` 真机放映帧率探针（`v4.4`）**：需实测 PowerPoint 桌面全屏放映真实 FPS、掉帧率与黑闪/白闪帧时，运行 `python scripts/playback_probe.py live "<deck>/dist/deck.pptx" --update-report "<deck>/dist/deck.first-draft.json" --json`（离线视频分析用 `analyze <video.mp4>`）；无桌面环境或未执行探针时诚实标明 `unmeasured`，严禁编造帧率。
 - **确定性「诊断 → 自动微修」闭环（`v4.5`）**：首稿质检或 `--visual-audit` 检出 `num-unit-split`（数字单位断行）、`cjk-widow`（标题孤字 `<br>`）或 `pixel_fail`（压图实测对比度不足）时，运行 `build.py repair "<deck>" --rebuild [--visual-audit]`（或直接在 `build.py first-draft` 加 `--auto-repair` 执行至多 1 轮安全微修）即可按白名单幂等修复源分片并联动 `--only-slides` 局部重编，绝不篡改事实文案且严格守住 `>= 28px`（14pt）字号底线。
+- **Apple/Linear 级高克制动效、触感 UI 表面与程序化视觉底图引擎（`v4.6`）**：离线 `deck_shell` 新增 6 组零外部依赖原语（`data-yf-fx="blur-reveal|metal-sheen|odometer|pixel-reveal"`、`.yf-border-beam` 1px 沿边单色流光、`.yf-spotlight` 指针柔光、`.yf-edge-aurora` 底缘 24% 限域极光、`.yf-texture-card` 双层同心微光卡片与 `<canvas data-yf-orb="monochrome">` 单色 3D 点阵球，导出/打印态自动锁定 100% 清晰终态）；新增纯标准库 `scripts/procedural_art.py`（`python -S` 兼容）一键生成 5 套大师级 SVG/2K PNG 视觉主图（`thinking-orb`/`liquid-metal`/`edge-aurora`/`precision-grid`/`clay-totem`，内置 Quiet-Zone 安全落字区），并扩展至 **20 套色板（新增 `matte-graphite`）与 13 套场景配方（新增 `linear-kinetic-hero`）**。

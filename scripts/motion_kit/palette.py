@@ -17,7 +17,7 @@ TAILWIND_BANNED_HEXES: frozenset[str] = frozenset({
     "EA580C", "FB923C", "F97316", "C2410C",
 }) | AI_PURPLE_BLUE_HEXES
 
-# 19 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅、中式宣纸、黑银发布会、暗夜电影与瑞士网格等流派）
+# 20 套非 Tailwind 策展色板预设（覆盖暖/冷/深/浅、中式宣纸、黑银发布会、暗夜电影、瑞士网格与哑光炭灰等流派）
 CURATED_PALETTES: dict[str, dict[str, str]] = {
     "warm-editorial": {"polarity": "light", "bg": "#F6F2EA", "ink": "#1D1916", "accent": "#B84A27"},
     "ink-studio": {"polarity": "dark", "bg": "#151311", "ink": "#F3EFE7", "accent": "#C67B30"},
@@ -38,6 +38,7 @@ CURATED_PALETTES: dict[str, dict[str, str]] = {
     "apple-mist": {"polarity": "light", "bg": "#F6F7F9", "ink": "#1A1B1E", "accent": "#2C5E9E"},
     "cinema-dusk": {"polarity": "dark", "bg": "#12151C", "ink": "#ECEAE4", "accent": "#C49A6C"},
     "swiss-grid": {"polarity": "light", "bg": "#F7F7F5", "ink": "#111111", "accent": "#002FA7"},
+    "matte-graphite": {"polarity": "dark", "bg": "#141414", "ink": "#F5F5F7", "accent": "#C8D1DF"},
 }
 
 

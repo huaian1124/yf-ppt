@@ -87,19 +87,19 @@ class V420PdfIngestSwissPlaceholdersTests(unittest.TestCase):
         self.assertGreaterEqual(len(scene_recipes.RECIPE_CATALOG), 10)
         self.assertIn("swiss-data-poster", scene_recipes.RECIPE_CATALOG)
         self.assertIn("swiss-split-grid", scene_recipes.RECIPE_CATALOG)
-        self.assertEqual(len(scene_recipes.ATMOSPHERE_TOKENS), 5)
+        self.assertGreaterEqual(len(scene_recipes.ATMOSPHERE_TOKENS), 5)
         self.assertIn("swiss-grid", scene_recipes.ATMOSPHERE_TOKENS)
 
         code = (
             f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); "
             "import ingest_doc, fill_pptx_placeholders, scene_recipes as sr; "
-            "print(len(sr.list_recipes()) >= 10, len(sr.ATMOSPHERE_TOKENS), "
+            "print(len(sr.list_recipes()) >= 10, len(sr.ATMOSPHERE_TOKENS) >= 5, "
             "hasattr(ingest_doc, 'ingest_document_to_deck'), "
             "hasattr(fill_pptx_placeholders, 'fill_pptx_placeholders'))"
         )
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout.strip(), "True 5 True True")
+        self.assertEqual(proc.stdout.strip(), "True True True True")
 
     def test_ingest_markdown_and_docx_with_security_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

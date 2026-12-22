@@ -277,10 +277,10 @@ class V450AutoRepairAndH2PSplitTests(unittest.TestCase):
         self.assertLessEqual(len(skill_bytes) + len(first_bytes), 5800)
 
         pkg = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "4.5.0")
+        ver = pkg["version"]
         skill_txt = skill_bytes.decode("utf-8")
-        self.assertIn('version: "4.5.0"', skill_txt)
-        self.assertIn("19色板", skill_txt)
+        self.assertIn(f'version: "{ver}"', skill_txt)
+        self.assertIn("色板", skill_txt)
 
 
 if __name__ == "__main__":

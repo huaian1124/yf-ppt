@@ -1,4 +1,10 @@
-# yf-PPT v4.5.0
+# yf-PPT v4.6.0
+
+## v4.6.0 Apple/Linear 级克制动效、触感 UI 表面与程序化大师视觉底图引擎
+
+- **6 组零依赖高克制光影微交互与触感 UI 原语（`engine/assets/deck_shell.css` + `deck_shell.js`）**：提炼自 `Libraries.dev` / `Motion Primitives` / `React Bits` / `Aceternity UI` / `Cult UI` / `Animate UI` 的核心高审美密码（舍弃廉价 RGB 霓虹与重度框架），新增 `data-yf-fx="blur-reveal|metal-sheen|odometer|pixel-reveal"`、`.yf-border-beam`（1px 沿边主题色窄流光）、`.yf-spotlight`（鼠标柔和径向聚光）、`.yf-edge-aurora`（底缘 24% 限域极光）、`.yf-texture-card`（双层同心 1px 顶光卡片）与 `<canvas data-yf-orb="monochrome">`（纯单色 3D 球面点阵）；全部尊重 `prefers-reduced-motion` 并在 `capture-mode`/打印态自动锁定 100% 清晰终态，确保 PPTX 与 PDF 零破损。
+- **程序化大师底图与概念视觉引擎（`scripts/procedural_art.py`）**：顶层 100% 纯标准库（通过 `python -S`），内置 `thinking-orb`（3D Fibonacci 单色点阵球）、`liquid-metal`（液态镀铬折面）、`edge-aurora`（限域底缘极光）、`precision-grid`（建筑发丝点阵光束）与 `clay-totem`（温润漫反射黏土图腾）5 套风格，一键直出无限清晰矢量 SVG（兼容 PowerPoint `<asvg:svgBlip>`）与可选真 2K `2560×1440` PNG，全部自动绑定 20 套非 Tailwind 策展色板并严守 Quiet-Zone 安全落字区。
+- **第 20 套色板 `matte-graphite` 与第 13 套配方 `linear-kinetic-hero`**：新增 `#141414` 哑光深炭灰 + 冷银镀铬高光策展色板与对应动效配方（无外图时自动内联程序化矢量主视觉，串联镀铬扫光大标、柔焦副标与 1px 流光指标胶囊），首稿入口继续稳守 `5,768 B <= 5,800 B`。
 
 ## v4.5.0 确定性「诊断 → 自动微修」闭环与 `html_to_pptx.py` 二次架构瘦身
 
@@ -117,7 +123,7 @@ v2.18.0 已包含 v2.17.0 项目版的双折线贴轴标签修复和转场重复
 | 工作台 | 发行包与安装方式 |
 | --- | --- |
 | Codex、Claude Code 和其他 Agent Skills 工作台 | 解压 `yf-PPT.zip`，将 `yf-ppt` 目录放进[技能目录](references/install.md)。 |
-| DeepSeek Harness | 用 `dsh-yf-ppt-4.5.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
+| DeepSeek Harness | 用 `dsh-yf-ppt-4.6.0.tgz` 安装到目标 Profile，也可将通用 ZIP 解压到技能目录。见 [Harness 工作流](references/deepseek-harness.md)。 |
 | WorkBuddy 桌面版 | 在技能页上传 `yf-PPT-WorkBuddy.zip`。本地目录、依赖检查和成品预览见 [WorkBuddy 工作流](references/workbuddy.md)。 |
 | Antigravity | 解压 `yf-PPT-Antigravity.zip` 到项目 `.agents/skills/yf-ppt` 或全局技能目录。见 [Antigravity 专属指南](references/antigravity.md)。 |
 | 豆包工作电脑版 | 在「插件·技能·伙伴 → 技能 → 添加 → 上传技能」选择 `yf-PPT-Doubao.zip`。见 [豆包工作安装与运行](references/install.md#豆包工作)。 |

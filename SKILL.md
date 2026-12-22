@@ -3,14 +3,14 @@ name: yf-ppt
 description: 制作和修改可编辑 PPT、PPTX、幻灯片及演示文稿（slides / presentation / deck）。适用于答辩、汇报、路演、模板填充、整稿翻新、原生转场、结构检查和离线网页演示。
 license: MIT
 metadata:
-  version: "4.5.0"
+  version: "4.6.0"
 ---
 
-# yf-PPT v4.5.0
+# yf-PPT v4.6.0
 
 按任务只读对应入口；优先保留用户模板、原话与改动范围。
 
-- 新建/整稿翻新读[可编辑首稿](references/first-draft.md)，按需查[版式与图解](references/diagrams-and-layouts.md)、[原生翻页库](references/page-turns.md)、[v3 进阶指南](references/v3-pro-guide.md)（官方模板直注/19色板/微排版）。先排最难内页，按听众决策组织标题、证据与边界。
+- 新建/整稿翻新读[可编辑首稿](references/first-draft.md)，按需查[版式与图解](references/diagrams-and-layouts.md)、[原生翻页库](references/page-turns.md)、[v3 进阶指南](references/v3-pro-guide.md)（官方模板直注/20色板/微排版）。先排最难内页，按听众决策组织标题、证据与边界。
 - [原稿局改](references/native-pptx.md) · [已有 PPTX 平滑改版](references/morph-dynamic.md) · [全稿换页](references/native-motion.md) · [小组汇报](references/group-report.md)
 - [离线网页](references/web-slides.md) · [静态稿与选图](references/create-deck.md) · [电影级改版](references/cinematic.md) · [1080p 120fps 视频](references/high-motion.md)
 

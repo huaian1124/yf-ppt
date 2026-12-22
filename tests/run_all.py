@@ -59,6 +59,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v420_pdf_ingest_swiss_placeholders", "test_v430_edits_data_charts_recipes",
     "test_v440_playback_probe_and_verify_split",
     "test_v450_auto_repair_and_h2p_split",
+    "test_v460_kinetic_ui_and_procedural_art",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -245,6 +246,8 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.update({"test_build", "test_v270_release_integrity", "test_v320_recipes_and_fast_gate", "test_v450_auto_repair_and_h2p_split"})
         if "auto_repair" in stem:
             selected.add("test_v450_auto_repair_and_h2p_split")
+        if "procedural_art" in stem or stem in ("deck_shell", "palette", "_recipes_extended"):
+            selected.add("test_v460_kinetic_ui_and_procedural_art")
         if "verify_deck" in stem or stem.startswith("_verify_"):
             selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify", "test_v440_playback_probe_and_verify_split"})
         if "playback_probe" in stem:

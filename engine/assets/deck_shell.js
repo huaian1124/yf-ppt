@@ -55,7 +55,17 @@
         if (typeof fn === 'function') cleanupCallbacks.push(fn);
       }
 
+      const activeOrbRafs = new Map();
+
+      function stopAllOrbLoops() {
+        activeOrbRafs.forEach((rafId) => {
+          try { cancelAnimationFrame(rafId); } catch (_e) {}
+        });
+        activeOrbRafs.clear();
+      }
+
       function settleAll() {
+        stopAllOrbLoops();
         if (settleTimer) {
           clearTimeout(settleTimer);
           settleTimer = null;
@@ -407,6 +417,7 @@
           applySlideChrome(toSlide, clamped);
           const revealSteps = typeof options.revealAll === 'boolean' ? options.revealAll : instant;
           setupClickSteps(toSlide, revealSteps);
+          activateSlideKineticFx(toSlide, { instant: true });
           return;
         }
 
@@ -418,6 +429,7 @@
         });
         applySlideChrome(toSlide, clamped);
         setupClickSteps(toSlide, Boolean(options.revealAll));
+        activateSlideKineticFx(toSlide, { instant: false });
 
         const plan = resolveTransition(fromSlide, toSlide);
         const cfg = MOTION_PRESETS[getMotionPreset()];
@@ -1429,8 +1441,170 @@
         return nextOpen;
       }
 
+      // v4.6.0 Apple/Linear 级高克制微交互引擎（blur-reveal / odometer / spotlight / monochrome 3D orb）
+      function parseOdometerTarget(raw) {
+        const txt = String(raw || '').trim();
+        const m = txt.match(/^([^0-9+-]*?)([+-]?\d[\d,]*(?:\.\d+)?)(.*)$/);
+        if (!m) return null;
+        const numStr = m[2];
+        const clean = numStr.replace(/,/g, '');
+        const val = Number(clean);
+        if (!Number.isFinite(val)) return null;
+        const dotIdx = clean.indexOf('.');
+        const decimals = dotIdx >= 0 ? clean.length - dotIdx - 1 : 0;
+        const hasComma = numStr.includes(',');
+        const hasPlus = numStr.startsWith('+');
+        return { raw: txt, prefix: m[1], value: val, decimals, hasComma, hasPlus, suffix: m[3] };
+      }
+
+      function formatOdometerValue(spec, cur) {
+        const fixed = Math.abs(cur).toFixed(spec.decimals);
+        const parts = fixed.split('.');
+        if (spec.hasComma) {
+          parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        }
+        const sign = cur < 0 ? '-' : (spec.hasPlus && cur > 0 ? '+' : '');
+        const joined = parts.length > 1 ? `${parts[0]}.${parts[1]}` : parts[0];
+        return `${spec.prefix}${sign}${joined}${spec.suffix}`;
+      }
+
+      function renderMonochromeOrbCanvas(canvas, phase, isLight) {
+        if (!canvas || typeof canvas.getContext !== 'function') return;
+        const w = canvas.width || canvas.clientWidth || 420;
+        const h = canvas.height || canvas.clientHeight || 420;
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, w, h);
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const rad = Math.min(w, h) * 0.38;
+        const n = 220;
+        const ga = Math.PI * (3 - Math.sqrt(5));
+        const cosY = Math.cos(phase);
+        const sinY = Math.sin(phase);
+        const cosX = Math.cos(0.42);
+        const sinX = Math.sin(0.42);
+        const pts = [];
+        for (let i = 0; i < n; i++) {
+          const y0 = 1 - (i / (n - 1)) * 2;
+          const rs = Math.sqrt(Math.max(0, 1 - y0 * y0));
+          const th = ga * i;
+          const x0 = Math.cos(th) * rs;
+          const z0 = Math.sin(th) * rs;
+          const x1 = x0 * cosY + z0 * sinY;
+          const z1 = -x0 * sinY + z0 * cosY;
+          const y2 = y0 * cosX - z1 * sinX;
+          const z2 = y0 * sinX + z1 * cosX;
+          const p = 2.6 / (2.6 - z2 * 0.85);
+          const depth = Math.max(0, Math.min(1, (z2 + 1.1) / 2.2));
+          pts.push([depth, cx + x1 * rad * p, cy + y2 * rad * p]);
+        }
+        pts.sort((a, b) => a[0] - b[0]);
+        const rgb = isLight ? '26,27,30' : '242,243,245';
+        for (let i = 0; i < pts.length; i++) {
+          const d = pts[i][0];
+          const rDot = 1.2 + Math.pow(d, 1.55) * 3.8;
+          const alpha = 0.10 + Math.pow(d, 1.65) * 0.82;
+          ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(pts[i][1], pts[i][2], rDot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function activateSlideKineticFx(slideEl, opts) {
+        stopAllOrbLoops();
+        if (!slideEl) return;
+        const instant = Boolean(opts && opts.instant) || isMotionDisabled() || document.body.classList.contains('capture-mode');
+        const isLight = (slideEl.getAttribute('data-polarity') || document.body.getAttribute('data-polarity')) === 'light';
+
+        // 1. blur-reveal 与 pixel-reveal
+        const reveals = slideEl.querySelectorAll('[data-yf-fx="blur-reveal"], [data-yf-fx="pixel-reveal"]');
+        reveals.forEach((el, idx) => {
+          const dAttr = el.getAttribute('data-yf-fx-delay');
+          if (dAttr !== null) {
+            el.style.setProperty('--yf-fx-delay', /^\d+$/.test(dAttr.trim()) ? `${dAttr.trim()}ms` : dAttr);
+          } else {
+            el.style.setProperty('--yf-fx-delay', `${Math.min(idx * 75, 420)}ms`);
+          }
+          if (instant) {
+            el.classList.add('is-fx-revealed');
+          } else {
+            el.classList.remove('is-fx-revealed');
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => el.classList.add('is-fx-revealed'));
+            });
+          }
+        });
+
+        // 2. odometer KPI 数字滚动计数（导出/静态态直接锁定精确终值）
+        const odometers = slideEl.querySelectorAll('[data-yf-fx="odometer"]');
+        odometers.forEach((el) => {
+          if (!el.dataset.yfOdoTarget) {
+            el.dataset.yfOdoTarget = (el.textContent || '').trim();
+          }
+          const spec = parseOdometerTarget(el.dataset.yfOdoTarget);
+          if (!spec) return;
+          if (instant) {
+            el.textContent = spec.raw;
+            return;
+          }
+          const dur = 760;
+          const t0 = performance.now();
+          let rafId = 0;
+          const step = (now) => {
+            const p = Math.min(1, (now - t0) / dur);
+            const eased = p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+            el.textContent = p >= 1 ? spec.raw : formatOdometerValue(spec, spec.value * eased);
+            if (p < 1) {
+              rafId = requestAnimationFrame(step);
+            }
+          };
+          addCleanup(() => {
+            try { cancelAnimationFrame(rafId); } catch (_e) {}
+            el.textContent = spec.raw;
+          });
+          rafId = requestAnimationFrame(step);
+        });
+
+        // 3. 单色 3D 思考球 Canvas
+        const orbs = slideEl.querySelectorAll('canvas[data-yf-orb="monochrome"]');
+        orbs.forEach((cv) => {
+          if (instant) {
+            renderMonochromeOrbCanvas(cv, 0.58, isLight);
+            return;
+          }
+          const t0 = performance.now();
+          const tick = (now) => {
+            if (!slideEl.classList.contains('is-active')) {
+              activeOrbRafs.delete(cv);
+              return;
+            }
+            const phase = 0.58 + ((now - t0) * 0.00036);
+            renderMonochromeOrbCanvas(cv, phase, isLight);
+            activeOrbRafs.set(cv, requestAnimationFrame(tick));
+          };
+          activeOrbRafs.set(cv, requestAnimationFrame(tick));
+        });
+      }
+
+      document.addEventListener('pointermove', (e) => {
+        if (document.body.classList.contains('capture-mode')) return;
+        const card = e.target && e.target.closest ? e.target.closest('.yf-spotlight') : null;
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        card.style.setProperty('--mx', `${((e.clientX - rect.left) / rect.width * 100).toFixed(1)}%`);
+        card.style.setProperty('--my', `${((e.clientY - rect.top) / rect.height * 100).toFixed(1)}%`);
+      });
+
       updateStageOverlays(false);
       renderReviewNotes();
+      if (slides[currentIndex]) {
+        activateSlideKineticFx(slides[currentIndex], { instant: isMotionDisabled() });
+      }
 
       document.addEventListener('click', (e) => {
         if (Date.now() - lastSwipeAt < 350) return;

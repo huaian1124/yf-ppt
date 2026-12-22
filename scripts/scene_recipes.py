@@ -145,6 +145,25 @@ ATMOSPHERE_TOKENS: dict[str, dict[str, Any]] = {
         "scrim_end": "rgba(247, 247, 245, 0.10)",
         "fallback_gradient": "linear-gradient(135deg, #ECECE7 0%, #F7F7F5 52%, #E2E6F0 100%)",
     },
+    "matte-graphite": {
+        "name": "matte-graphite",
+        "label": "哑光炭灰",
+        "is_dark": True,
+        "bg": "#141414",
+        "surface": "#1C1C1F",
+        "surface_alt": "#242429",
+        "text": "#F5F5F7",
+        "text_secondary": "#B4B6BC",
+        "text_muted": "#8E8E93",
+        "accent": "#C8D1DF",
+        "accent_secondary": "#7E8FA6",
+        "hairline": "rgba(245, 245, 247, 0.14)",
+        "hairline_strong": "rgba(200, 209, 223, 0.52)",
+        "scrim_start": "rgba(20, 20, 20, 0.96)",
+        "scrim_mid": "rgba(20, 20, 20, 0.72)",
+        "scrim_end": "rgba(20, 20, 20, 0.00)",
+        "fallback_gradient": "linear-gradient(135deg, #1E1E22 0%, #141414 55%, #1A1D24 100%)",
+    },
 }
 
 # ---------------------------------------------------------------------------
