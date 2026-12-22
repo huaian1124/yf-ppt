@@ -448,7 +448,7 @@ def render_v33_chart_svg(
     """渲染 v3.3 高阶图表矢量 SVG（兼容 `python -S` 纯标准库）。"""
     validate_v33_chart_spec(spec)
     pal = _extract_palette(tok, spec)
-    kind = str(spec["kind"]).strip()
+    kind = str(spec.get("kind") or spec.get("type") or "").strip().lower()
     if kind == "combo":
         return _render_combo_svg(spec, pal, float(width), float(height))
     return _render_heatmap_svg(spec, pal, float(width), float(height))
@@ -589,15 +589,15 @@ def add_v33_native_chart(
         created.append(l_sw)
         created.append(_add_textbox(slide, leg_x + 1.62, y + 0.20, 1.15, 0.32, l_name, 14.0, pal["muted"], False, font_name, PP_ALIGN.LEFT, helpers))
 
-        # 绘图区坐标
+        # 绘图区坐标：柱体量程留足上方空间，折线量程适度抬升，配合“柱值居柱内 + 折线值居点上”实现物理零压字
         plot_x = x + 0.92
         plot_y = y + 0.85
         plot_w = max(1.5, w - 1.84)
         plot_h = max(1.2, h - 1.55)
-        b_max = _nice_max(max(max(b_vals), 0.0) * 1.24)
+        b_max = _nice_max(max(max(b_vals), 0.0) * 1.42)
         l_min = min(l_vals)
         l_low = 0.0 if l_min >= 0 else l_min * 1.15
-        l_high = _nice_max(max(max(l_vals), 0.0) * 1.32)
+        l_high = _nice_max(max(max(l_vals), 0.0) * 1.18)
         if l_high <= l_low:
             l_high = l_low + 10.0
 
@@ -615,7 +615,20 @@ def add_v33_native_chart(
 
         n = len(cats)
         step = plot_w / n
-        bar_w = min(0.62, step * 0.48)
+        bar_w = min(0.72, step * 0.52)
+        # 保障柱体内部数据标签 WCAG 对比度 >= 4.8:1（深底或中灰蓝柱自动加深柱色配纯白字）
+        eff_bar_color = pal["bar_color"]
+        bar_ink = _pick_readable_ink(eff_bar_color, pal["ink"], _LIGHT_INK_FALLBACK)
+        if _contrast_ratio(eff_bar_color, bar_ink) < 4.8:
+            c_w = _contrast_ratio(eff_bar_color, "FFFFFF")
+            c_b = _contrast_ratio(eff_bar_color, "141414")
+            if c_b >= 4.8:
+                bar_ink = "141414"
+            elif c_w >= 4.8:
+                bar_ink = "FFFFFF"
+            else:
+                eff_bar_color = _lerp_hex(eff_bar_color, "102338", 0.42)
+                bar_ink = "FFFFFF"
         line_pts: list[tuple[float, float]] = []
         bar_tops: list[float] = []
 
@@ -627,12 +640,21 @@ def add_v33_native_chart(
 
             bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx - bar_w / 2.0), Inches(by), Inches(bar_w), Inches(bh))
             bar.fill.solid()
-            bar.fill.fore_color.rgb = _rgb(pal["bar_color"])
+            bar.fill.fore_color.rgb = _rgb(eff_bar_color)
             bar.line.fill.background()
             _clear_shadow(helpers, bar)
             created.append(bar)
 
-            created.append(_add_textbox(slide, cx - step * 0.45, by - 0.32, step * 0.90, 0.28, _fmt_num(b_vals[idx], unit=b_unit), 14.0, pal["ink"], True, font_name, PP_ALIGN.CENTER, helpers))
+            # 柱值优先嵌入柱体中上部（宽度严格限在柱内，防止跨柱采样误报并保持视觉居中）
+            if bh >= 0.44:
+                b_lbl_y = by + min(0.14, max(0.06, (bh - 0.28) * 0.35))
+                b_lbl_col = bar_ink
+                b_lbl_w = max(0.36, bar_w * 0.94)
+            else:
+                b_lbl_y = by - 0.30
+                b_lbl_col = pal["ink"]
+                b_lbl_w = step * 0.90
+            created.append(_add_textbox(slide, cx - b_lbl_w / 2.0, b_lbl_y, b_lbl_w, 0.28, _fmt_num(b_vals[idx], unit=b_unit), 14.0, b_lbl_col, True, font_name, PP_ALIGN.CENTER, helpers))
             created.append(_add_textbox(slide, cx - step * 0.48, plot_y + plot_h + 0.08, step * 0.96, 0.32, cat, 14.0, pal["ink"], False, font_name, PP_ALIGN.CENTER, helpers))
 
             ly = plot_y + plot_h * (1.0 - (l_vals[idx] - l_low) / (l_high - l_low))
@@ -648,7 +670,7 @@ def add_v33_native_chart(
             _clear_shadow(helpers, seg)
             created.append(seg)
 
-        # 铆钉数据点与带浅色胶囊衬底的防碰撞高对比标签（彻底避免压柱体导致低对比度）
+        # 铆钉数据点与统一置点上方的实底胶囊标签（与柱内数值物理分层零重叠）
         for idx, (lx, ly) in enumerate(line_pts):
             dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(lx - 0.08), Inches(ly - 0.08), Inches(0.16), Inches(0.16))
             dot.fill.solid()
@@ -658,9 +680,7 @@ def add_v33_native_chart(
             _clear_shadow(helpers, dot)
             created.append(dot)
 
-            # 计算不与柱顶数值撞车的纵坐标；若折线位于柱顶附近，则下移至柱体内中上部并配实底胶囊
-            near_top = abs(ly - bar_tops[idx]) < 0.44
-            lbl_y = ly + 0.18 if near_top else max(plot_y - 0.18, ly - 0.40)
+            lbl_y = max(plot_y - 0.14, ly - 0.42)
             pill_w = min(step * 0.72, max(0.84, len(_fmt_num(l_vals[idx], unit=l_unit)) * 0.135 + 0.24))
             pill_h = 0.30
             lbl_tb = _add_textbox(
@@ -701,7 +721,30 @@ def add_v33_native_chart(
     span = (v_max - v_min) if v_max > v_min else 1.0
 
     header_h = 0.44
-    created.append(_add_textbox(slide, x + pad_x, y + pad_t, w - pad_x * 2, header_h, title, 18.0, pal["ink"], True, font_name, PP_ALIGN.LEFT, helpers))
+    created.append(_add_textbox(slide, x + pad_x, y + pad_t, max(2.0, w - pad_x * 2 - 2.25), header_h, title, 18.0, pal["ink"], True, font_name, PP_ALIGN.LEFT, helpers))
+
+    # 若当前主题强调色本身接近中性灰（如 matte-graphite 冷银），自动切换出版级低饱和蓝青色阶提升梯度辨识度
+    is_dark_hm = _relative_luminance(pal["surface"]) < 0.25
+    ar, ag, ab = _hex_to_rgb(pal["accent"])
+    hm_low_hex = pal["surface"]
+    if (max(ar, ag, ab) - min(ar, ag, ab)) < 38:
+        hm_low_hex = "1E2631" if is_dark_hm else "EEF3F8"
+        hm_high_hex = "3E7CB1" if is_dark_hm else "1D4E89"
+    else:
+        hm_high_hex = pal["accent"]
+
+    # 顶栏右侧精炼 5 阶热力色带图例（低 → 高）
+    cb_x = x + w - pad_x - 2.15
+    cb_y = y + pad_t + 0.08
+    created.append(_add_textbox(slide, cb_x - 0.50, cb_y - 0.05, 0.48, 0.26, _fmt_num(v_min, value_fmt, unit), 14.0, pal["muted"], False, font_name, PP_ALIGN.RIGHT, helpers))
+    for k in range(5):
+        sw = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cb_x + k * 0.22), Inches(cb_y + 0.02), Inches(0.20), Inches(0.16))
+        sw.fill.solid()
+        sw.fill.fore_color.rgb = _rgb(_lerp_hex(hm_low_hex, hm_high_hex, 0.10 + 0.86 * (k / 4.0)))
+        sw.line.fill.background()
+        _clear_shadow(helpers, sw)
+        created.append(sw)
+    created.append(_add_textbox(slide, cb_x + 1.14, cb_y - 0.05, 0.72, 0.26, _fmt_num(v_max, value_fmt, unit), 14.0, pal["muted"], False, font_name, PP_ALIGN.LEFT, helpers))
 
     tbl_shape = slide.shapes.add_table(
         len(rows) + 1,
@@ -762,7 +805,7 @@ def add_v33_native_chart(
         for c_i in range(len(cols)):
             val = vals[r_i][c_i]
             t = max(0.0, min(1.0, (val - v_min) / span))
-            fill_hex = _lerp_hex(pal["surface"], pal["accent"], 0.10 + 0.86 * t)
+            fill_hex = _lerp_hex(hm_low_hex, hm_high_hex, 0.10 + 0.86 * t)
             ink_hex = _pick_readable_ink(fill_hex, pal["ink"], _LIGHT_INK_FALLBACK)
 
             cell = tbl.cell(r_i + 1, c_i + 1)

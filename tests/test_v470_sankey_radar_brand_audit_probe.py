@@ -289,9 +289,9 @@ class V470SankeyRadarBrandAuditProbeTests(unittest.TestCase):
 
     def test_version_and_entry_budget_v470(self) -> None:
         pkg = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "4.7.0")
         skill_bytes = (REPO / "SKILL.md").read_bytes()
         first_draft_bytes = (REPO / "references" / "first-draft.md").read_bytes()
+        self.assertIn(f'version: "{pkg["version"]}"', skill_bytes.decode("utf-8"))
         self.assertNotIn(b"\r\n", skill_bytes)
         self.assertNotIn(b"\r\n", first_draft_bytes)
         self.assertLessEqual(len(skill_bytes) + len(first_draft_bytes), 5800)

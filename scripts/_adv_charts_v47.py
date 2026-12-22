@@ -1133,15 +1133,15 @@ def add_v47_native_chart(
             _v33_clear_shadow(h_map, dot)
             created.append(dot)
 
-    # 12 点钟参考轴旁写入 50% / 100% 精炼刻度标尺
+    # 12 点钟参考轴旁写入 50% / 100% 精炼刻度标尺（水平错开顶点圆点防贴线）
     for t_idx, ratio in enumerate((0.5, 1.0)):
         tick_y = layout["cy"] - layout["radius"] * ratio
         tick_val = _fmt_num(layout["max_val"] * ratio, None, "")
         created.append(
             _make_tb(
                 slide,
-                (box_x_emu + (layout["cx"] + 6.0) * px_scale_x) / _EMU_PER_INCH,
-                (box_y_emu + (tick_y - 12.0) * px_scale_y) / _EMU_PER_INCH,
+                (box_x_emu + (layout["cx"] + 16.0) * px_scale_x) / _EMU_PER_INCH,
+                (box_y_emu + (tick_y - 10.0) * px_scale_y) / _EMU_PER_INCH,
                 0.55,
                 0.24,
                 tick_val,

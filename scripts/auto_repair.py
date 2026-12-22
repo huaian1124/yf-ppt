@@ -1081,22 +1081,211 @@ def _atomic_write_utf8_lf(target_path: Path, content: str) -> None:
         raise
 
 
+_UNAUTH_FONT_RE = re.compile(r"未授权字体\s*'([^']+)'")
+_OFF_BRAND_COLOR_RE = re.compile(r"非品牌色\s*(#[0-9A-Fa-f]{6})")
+_SUGGEST_COLOR_RE = re.compile(r"品牌色\s*(#[0-9A-Fa-f]{6})")
+_BRAND_STYLE_ATTR_RE = re.compile(r'(<[^>]*?\bstyle\s*=\s*)(["\'])(.*?)(\2)', re.IGNORECASE | re.DOTALL)
+_BRAND_STYLE_BLOCK_RE = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.IGNORECASE | re.DOTALL)
+_BRAND_FONT_SIZE_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+(?:\.\d+)?)px\b", re.IGNORECASE)
+_BRAND_TOP_PX_RE = re.compile(r"\btop\s*:\s*(\d+(?:\.\d+)?)px\b", re.IGNORECASE)
+
+
+def _rewrite_css_brand_fragment(
+    css_text: str,
+    *,
+    preferred_font: str | None = None,
+    unauthorized_fonts: set[str] | None = None,
+    color_replacements: dict[str, str] | None = None,
+    min_body_px: float | None = None,
+    skip_font_size: bool = False,
+) -> tuple[str, dict[str, int]]:
+    """仅对 CSS 声明片段执行幂等品牌合规收敛（字体、色值、正文字号下限）。"""
+    out = css_text
+    stats = {"font": 0, "color": 0, "font_size": 0}
+
+    if preferred_font and unauthorized_fonts:
+        for bad_font in sorted(unauthorized_fonts, key=len, reverse=True):
+            if not bad_font or bad_font.lower() == preferred_font.lower():
+                continue
+            pat = re.compile(
+                rf"(?<![A-Za-z0-9_-]){re.escape(bad_font)}(?![A-Za-z0-9_-])",
+                re.IGNORECASE,
+            )
+            new_out, n_rep = pat.subn(preferred_font, out)
+            if n_rep > 0:
+                out = new_out
+                stats["font"] += n_rep
+                # 若首选授权字体非等宽体，同时清理遗留的 monospace 通用回退防止 Windows 映射回 Consolas
+                if "mono" not in preferred_font.lower() and "consolas" not in preferred_font.lower():
+                    out = re.sub(r",\s*monospace\b", ", sans-serif", out, flags=re.IGNORECASE)
+
+    if color_replacements:
+        for bad_hex, good_hex in color_replacements.items():
+            if not bad_hex or not good_hex or bad_hex.upper() == good_hex.upper():
+                continue
+            pat = re.compile(re.escape(bad_hex), re.IGNORECASE)
+            new_out, n_rep = pat.subn(good_hex, out)
+            if n_rep > 0:
+                out = new_out
+                stats["color"] += n_rep
+
+    if min_body_px is not None and not skip_font_size:
+        m_top = _BRAND_TOP_PX_RE.search(out)
+        top_val = float(m_top.group(1)) if m_top else None
+        # 跳过顶/底页眉页脚辅助导航区（y <= 150px 或 y >= 960px）
+        is_chrome = top_val is not None and (top_val <= 150.0 or top_val >= 960.0)
+        if not is_chrome:
+            def _bump_fs(m: re.Match[str]) -> str:
+                val = float(m.group(2))
+                if val + 0.05 < min_body_px:
+                    stats["font_size"] += 1
+                    target_i = int(round(min_body_px))
+                    return f"{m.group(1)}{target_i}px"
+                return m.group(0)
+
+            out = _BRAND_FONT_SIZE_PX_RE.sub(_bump_fs, out)
+
+    return out, stats
+
+
+def repair_brand_compliance_html(
+    html_src: str,
+    *,
+    preferred_font: str | None = None,
+    unauthorized_fonts: set[str] | list[str] | None = None,
+    color_replacements: dict[str, str] | None = None,
+    min_body_px: float | None = None,
+) -> tuple[str, dict[str, int]]:
+    """安全白名单收敛单页 HTML 中的品牌违规（仅修改 <style> 块与 style 属性，绝不改正文或 <script>）。"""
+    u_fonts = {str(f).strip() for f in (unauthorized_fonts or ()) if str(f).strip()}
+    c_map = {str(k).strip().upper(): str(v).strip().upper() for k, v in (color_replacements or {}).items() if k and v}
+    total_stats = {"font": 0, "color": 0, "font_size": 0}
+
+    def _sub_style_attr(m: re.Match[str]) -> str:
+        prefix, quote, css_body, end_q = m.group(1), m.group(2), m.group(3), m.group(4)
+        low_tag = prefix.lower()
+        skip_fs = any(tok in low_tag for tok in ("footer", "eyebrow", "rail", "page-num"))
+        new_css, st = _rewrite_css_brand_fragment(
+            css_body,
+            preferred_font=preferred_font,
+            unauthorized_fonts=u_fonts,
+            color_replacements=c_map,
+            min_body_px=min_body_px,
+            skip_font_size=skip_fs,
+        )
+        for k in total_stats:
+            total_stats[k] += st[k]
+        return f"{prefix}{quote}{new_css}{end_q}"
+
+    def _sub_style_block(m: re.Match[str]) -> str:
+        open_t, css_body, close_t = m.group(1), m.group(2), m.group(3)
+        new_css, st = _rewrite_css_brand_fragment(
+            css_body,
+            preferred_font=preferred_font,
+            unauthorized_fonts=u_fonts,
+            color_replacements=c_map,
+            min_body_px=None,
+            skip_font_size=True,
+        )
+        for k in total_stats:
+            total_stats[k] += st[k]
+        return f"{open_t}{new_css}{close_t}"
+
+    updated = _BRAND_STYLE_ATTR_RE.sub(_sub_style_attr, html_src)
+    updated = _BRAND_STYLE_BLOCK_RE.sub(_sub_style_block, updated)
+    return updated, total_stats
+
+
+def _load_brand_repair_plan(
+    deck_path: Path,
+    brand_audit_path: Path | str | None,
+    brand_spec_path: Path | str | None,
+) -> dict[str, Any]:
+    """解析 brand-audit.json 与 brand-spec.json，提取逐页可执行品牌收敛任务与人工跳过项。"""
+    plan: dict[str, Any] = {
+        "preferred_font": None,
+        "min_body_px": 28.0,
+        "fonts_by_page": {},
+        "colors_by_page": {},
+        "min_fs_pages": set(),
+        "manual_items": [],
+    }
+    if not brand_audit_path:
+        return plan
+
+    audit_file = Path(brand_audit_path)
+    if not audit_file.is_absolute():
+        audit_file = (deck_path / audit_file).resolve()
+    audit_data = _read_json_safe(audit_file)
+    if not audit_data:
+        return plan
+
+    if brand_spec_path:
+        spec_file = Path(brand_spec_path)
+        if not spec_file.is_absolute():
+            spec_file = (deck_path / spec_file).resolve()
+        spec_data = _read_json_safe(spec_file)
+        allowed = [str(f).strip() for f in (spec_data.get("allowed_fonts") or ()) if str(f).strip()]
+        if allowed:
+            plan["preferred_font"] = allowed[0]
+        if isinstance(spec_data.get("min_body_pt"), (int, float)):
+            plan["min_body_px"] = max(28.0, float(spec_data["min_body_pt"]) * 2.0)
+
+    for v in audit_data.get("violations") or ():
+        if not isinstance(v, dict):
+            continue
+        page = _parse_page_int(v.get("slide"))
+        if page is None:
+            continue
+        rule = str(v.get("rule") or "").strip().lower()
+        detail = str(v.get("detail") or "")
+        suggestion = str(v.get("suggestion") or "")
+        if rule == "unauthorized_font":
+            m_f = _UNAUTH_FONT_RE.search(detail)
+            if m_f:
+                plan["fonts_by_page"].setdefault(page, set()).add(m_f.group(1).strip())
+            if not plan["preferred_font"]:
+                m_sug = re.search(r"授权字族\s+([^。]+)", suggestion)
+                if m_sug:
+                    plan["preferred_font"] = m_sug.group(1).strip()
+        elif rule == "off_brand_color":
+            m_bad = _OFF_BRAND_COLOR_RE.search(detail)
+            m_good = _SUGGEST_COLOR_RE.search(suggestion)
+            if m_bad and m_good:
+                plan["colors_by_page"].setdefault(page, {})[m_bad.group(1).upper()] = m_good.group(1).upper()
+        elif rule == "font_size_below_min":
+            plan["min_fs_pages"].add(page)
+        elif rule in ("logo_zone_intrusion", "safe_margin_overflow"):
+            plan["manual_items"].append({
+                "page": page,
+                "rule": f"brand:{rule}",
+                "reason": detail or "品牌版心/LOGO 禁区侵占需人工调整版面",
+            })
+
+    if not plan["preferred_font"] and plan["fonts_by_page"]:
+        plan["preferred_font"] = "Noto Sans SC"
+    return plan
+
+
 def repair_deck(
     deck_dir: Path | str,
     *,
     report_path: Path | str | None = None,
     visual_audit_path: Path | str | None = None,
+    brand_audit_path: Path | str | None = None,
+    brand_spec_path: Path | str | None = None,
     dry_run: bool = False,
     allow_layout_tune: bool = False,
     pages: set[int] | list[int] | None = None,
 ) -> dict[str, Any]:
-    """根据诊断报告与视觉审计结果，对整套演示文稿执行安全白名单微修。"""
+    """根据诊断报告、视觉审计与品牌合规审计结果，对整套演示文稿执行安全白名单微修。"""
     deck_path = Path(deck_dir).resolve()
     inputs = load_repair_inputs(
         deck_path,
         report_path=report_path,
         visual_audit_path=visual_audit_path,
     )
+    brand_plan = _load_brand_repair_plan(deck_path, brand_audit_path, brand_spec_path)
     slide_map = _resolve_slide_map(deck_path)
     allowed_pages: set[int] | None = (
         {int(p) for p in pages} if pages is not None else None
@@ -1138,11 +1327,17 @@ def repair_deck(
     for page in inputs["overflow_pages"]:
         layout_pages.add(page)
 
+    brand_pages = (
+        set(brand_plan["fonts_by_page"].keys())
+        | set(brand_plan["colors_by_page"].keys())
+        | set(brand_plan["min_fs_pages"])
+    )
     candidate_pages = sorted(
         num_unit_pages
         | set(widow_samples_by_page.keys())
         | set(pixel_fail_by_page.keys())
         | layout_pages
+        | brand_pages
     )
     if allowed_pages is not None:
         candidate_pages = [p for p in candidate_pages if p in allowed_pages]
@@ -1152,9 +1347,13 @@ def repair_deck(
         "cjk-widow": 0,
         "pixel_fail": 0,
         "layout-tune": 0,
+        "brand-compliance": 0,
     }
     actions: list[dict[str, Any]] = []
     skipped_manual: list[dict[str, Any]] = []
+    for item in brand_plan["manual_items"]:
+        if allowed_pages is None or item["page"] in allowed_pages:
+            skipped_manual.append(item)
     repaired_pages_set: set[int] = set()
     modified_files: list[str] = []
     pending_writes: list[tuple[Path, str, str]] = []
@@ -1289,6 +1488,30 @@ def repair_deck(
                     }
                 )
 
+        # 5. 企业品牌合规自动收敛（字体/品牌色/正文字号下限）
+        if page in brand_pages:
+            new_html, b_stats = repair_brand_compliance_html(
+                current_html,
+                preferred_font=brand_plan["preferred_font"],
+                unauthorized_fonts=brand_plan["fonts_by_page"].get(page),
+                color_replacements=brand_plan["colors_by_page"].get(page),
+                min_body_px=brand_plan["min_body_px"] if page in brand_plan["min_fs_pages"] else None,
+            )
+            if sum(b_stats.values()) > 0 and new_html != current_html:
+                current_html = new_html
+                summary["brand-compliance"] += 1
+                applied_count += 1
+                repaired_pages_set.add(page)
+                actions.append(
+                    {
+                        "page": page,
+                        "file": rel_file,
+                        "rule": "brand-compliance",
+                        "status": "applied",
+                        "stats": b_stats,
+                    }
+                )
+
         # 先在内存中暂存变更，全部页校验完成后再统一原子写盘
         if current_html != original_lf:
             pending_writes.append((slide_file, current_html, rel_file))
@@ -1359,6 +1582,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="视觉审计 JSON 路径（默认 <deck_dir>/dist/visual-audit/visual-audit.json）",
     )
     parser.add_argument(
+        "--brand-audit-json",
+        default=None,
+        help="可选：品牌合规审计 JSON 路径（brand_audit.py 输出），启用字体/品牌色/字号自动收敛",
+    )
+    parser.add_argument(
+        "--brand-spec",
+        default=None,
+        help="可选：企业品牌规范 JSON 路径（配合 --brand-audit-json 确定首选授权字体与字号红线）",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="仅演练统计修复动作，不写入磁盘",
@@ -1404,6 +1637,8 @@ def main(argv: list[str] | None = None) -> int:
             args.deck_dir,
             report_path=args.report,
             visual_audit_path=args.visual_audit_json,
+            brand_audit_path=args.brand_audit_json,
+            brand_spec_path=args.brand_spec,
             dry_run=args.dry_run,
             allow_layout_tune=args.allow_layout_tune,
             pages=page_filter,

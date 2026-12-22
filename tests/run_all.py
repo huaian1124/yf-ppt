@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -61,6 +62,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v450_auto_repair_and_h2p_split",
     "test_v460_kinetic_ui_and_procedural_art",
     "test_v470_sankey_radar_brand_audit_probe",
+    "test_v480_data_deck_brand_repair_and_pw_pool",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -135,7 +137,9 @@ def _parse_runner_counts(label: str, combined: str) -> tuple[int, int, bool]:
     return ran, skipped, True
 
 
-def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
+def _run_job(label: str, cmd: list[str], cwd: Path, sem: threading.Semaphore | None = None) -> dict:
+    if sem is not None:
+        sem.acquire()
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, encoding="utf-8", errors="replace", timeout=180)
@@ -155,6 +159,9 @@ def _run_job(label: str, cmd: list[str], cwd: Path) -> dict:
             "skipped": 0,
             "output": msg,
         }
+    finally:
+        if sem is not None:
+            sem.release()
     dt = time.perf_counter() - t0
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
     ran, skipped, parsed_count = _parse_runner_counts(label, combined)
@@ -251,6 +258,8 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.add("test_v460_kinetic_ui_and_procedural_art")
         if "_adv_charts_v47" in stem or "brand_audit" in stem or "playback_probe" in stem or "data_to_chart" in stem or "advanced_charts" in stem:
             selected.add("test_v470_sankey_radar_brand_audit_probe")
+        if "data_deck" in stem or "auto_repair" in stem or "brand_audit" in stem or "scene_recipes" in stem or "run_all" in stem:
+            selected.add("test_v480_data_deck_brand_repair_and_pw_pool")
         if "verify_deck" in stem or stem.startswith("_verify_"):
             selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify", "test_v440_playback_probe_and_verify_split"})
         if "playback_probe" in stem:
@@ -273,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runtime-python", help="可选：安装了 Playwright 的 .yf-ppt-runtime Python 路径")
     parser.add_argument("--workers", type=int, default=min(16, max(2, (os.cpu_count() or 4))),
                         help="并发工作进程数（默认 min(16, CPU核心数)）")
+    parser.add_argument("--pw-workers", type=int, default=4,
+                        help="Playwright 无头浏览器测试最大并发数（默认 4，避免多 Chromium 冷启争抢拉长墙钟）")
     parser.add_argument("--serial", action="store_true", help="串行模式（用于测速对比）")
     parser.add_argument("--no-node", action="store_true", help="跳过 Node 插件契约测试")
     parser.add_argument("--fast", action="store_true",
@@ -379,8 +390,14 @@ def main(argv: list[str] | None = None) -> int:
     t_start = time.perf_counter()
     results: list[dict] = []
     max_workers = 1 if args.serial else max(1, min(args.workers, len(jobs)))
+    pw_stems = {Path(name).stem for name in PLAYWRIGHT_TEST_FILES} | {lbl for lbl, _ in PLAYWRIGHT_EXTRA_TARGETS}
+    pw_limit = max(1, min(max_workers, int(args.pw_workers)))
+    pw_sem = threading.Semaphore(pw_limit) if (not args.serial and pw_limit < max_workers) else None
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futs = {pool.submit(_run_job, lbl, cmd, REPO): lbl for lbl, cmd in jobs}
+        futs = {
+            pool.submit(_run_job, lbl, cmd, REPO, pw_sem if lbl in pw_stems else None): lbl
+            for lbl, cmd in jobs
+        }
         for fut in as_completed(futs):
             results.append(fut.result())
     wall = round(time.perf_counter() - t_start, 2)

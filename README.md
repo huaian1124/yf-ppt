@@ -1,4 +1,10 @@
-# yf-PPT v4.7.0
+# yf-PPT v4.8.0
+
+## v4.8.0 多 Sheet Excel/CSV 一键整稿、企业品牌自动收敛闭环与 Playwright 并发限流提速
+
+- **多 Sheet `.xlsx` / 多 `.csv` 一键直出整套数据汇报 PPTX（`scripts/data_deck.py` + `build.py data-deck`）**：100% 纯 Python 标准库（兼容 `python -S`，完整继承 8MB/32MB ZIP 炸弹与 XXE 防护），自动枚举多工作表 `.xlsx` 或数据目录内全部有效表格，逐表匹配原生图表或 10 类高阶原生图表（含 `sankey`/`radar`/`combo`/`heatmap`/`gantt`/`funnel`），100% 确定性零幻觉计算主指标与剖析要点，一键拼装「封面 + 逐表数据页 + 数据驱动行动收尾」标准可编译工程。
+- **「企业品牌审计 → 确定性自动收敛」双向闭环（`auto_repair.py` × `brand_audit.py` + `build.py`）**：接入 `--brand-audit-json` 与 `first-draft --brand-spec <spec.json> --auto-repair`，严格按安全白名单幂等收敛未授权字体、越界非品牌色（自动替换为最小 CIELAB $\Delta E$ 最近推荐品牌色）与正文小字号（保护页脚、眉题与 `<script>`），联动 `--only-slides` 执行单轮增量重编并回写最新合规分。
+- **`data-focus` 配方高阶图传参糖衣与 Playwright 并发池限流**：`scene_recipes.py` 原生兼容直接传入 `advanced_charts`/`charts` 列表、`points` 简写与 `atmosphere` 别名；`tests/run_all.py` 新增 `--pw-workers`（默认 `3`）对无头 Chromium 作业实施独立信号量限流，显著降低多浏览器并发冷启争抢（51 组全量强门禁零跳过、首稿继续稳守 `5,768 B <= 5,800 B`）。
 
 ## v4.7.0 十全高阶原生图表（桑基/雷达）、企业品牌规范审计器、WPS/60fps 真机探针与门禁 2× 提速
 

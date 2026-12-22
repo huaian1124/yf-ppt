@@ -1149,14 +1149,16 @@ def export_html_to_pdf(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "repair", "brand-audit"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "data-deck", "repair", "brand-audit"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
-    parser.add_argument("--brand-spec", "--spec", dest="brand_spec", type=Path, default=None, help="配合 brand-audit：输入企业品牌规范 JSON 路径")
+    parser.add_argument("--data", type=Path, default=None, help="配合 data-deck：输入多 Sheet .xlsx、.csv/.tsv 或数据目录")
+    parser.add_argument("--brand-spec", "--spec", dest="brand_spec", type=Path, default=None, help="配合 brand-audit/repair/first-draft：输入企业品牌规范 JSON 路径")
+    parser.add_argument("--brand-audit-json", dest="brand_audit_json", type=Path, default=None, help="配合 repair：显式指定 brand-audit.json 路径")
     parser.add_argument("--out", dest="out_file", type=Path, default=None, help="配合 brand-audit：可选输出 JSON 报告路径")
     parser.add_argument("--strict", action="store_true", help="配合 brand-audit：严格模式（存在 warning 也视为不通过）")
     parser.add_argument("--doc", type=Path, default=None, help="配合 ingest：输入源文档路径（.md/.txt/.docx/.pdf）")
-    parser.add_argument("--atmosphere", default="auto", choices=("auto", "swiss-grid"), help="配合 ingest：视觉氛围模式")
+    parser.add_argument("--atmosphere", default="auto", help="配合 ingest/data-deck：视觉氛围模式（如 auto/matte-graphite/swiss-grid/apple-mist）")
     parser.add_argument("--max-slides", dest="max_slides", type=int, default=12, help="配合 ingest：最大输出页数（默认 12）")
     parser.add_argument("--title", default=None, help="配合 style-preview：覆盖封面盲选标题")
     parser.add_argument("--subtitle", default=None, help="配合 style-preview：覆盖封面盲选副标题")
@@ -1212,6 +1214,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.action == "ingest":
         if args.doc is None:
             parser.error("ingest 需要提供 --doc <document_path>。")
+        if args.atmosphere not in ("auto", "swiss-grid"):
+            parser.error("ingest 的 --atmosphere 仅支持 auto 或 swiss-grid。")
         _ensure_scripts_path()
         from ingest_doc import ingest_document_to_deck
 
@@ -1220,6 +1224,23 @@ def main(argv: list[str] | None = None) -> None:
             deck,
             max_slides=args.max_slides,
             atmosphere=args.atmosphere,
+            overwrite=args.overwrite,
+        )
+        print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "data-deck":
+        if args.data is None:
+            parser.error("data-deck 需要提供 --data <workbook.xlsx|csv_dir>。")
+        _ensure_scripts_path()
+        from data_deck import build_data_deck
+
+        atmo = "matte-graphite" if args.atmosphere == "auto" else args.atmosphere
+        summary = build_data_deck(
+            args.data,
+            deck,
+            title=args.title or "",
+            atmosphere=atmo,
+            max_slides=args.max_slides,
             overwrite=args.overwrite,
         )
         print(json.dumps(summary, ensure_ascii=False))
@@ -1262,6 +1283,8 @@ def main(argv: list[str] | None = None) -> None:
             deck,
             report_path=args.report,
             visual_audit_path=args.visual_audit_json,
+            brand_audit_path=args.brand_audit_json,
+            brand_spec_path=args.brand_spec,
             dry_run=args.dry_run,
             allow_layout_tune=args.allow_layout_tune,
             pages=pages_filter,
@@ -1622,6 +1645,18 @@ def main(argv: list[str] | None = None) -> None:
                     json.dumps(va_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
                 )
                 print(f"visual_audit: {va_dir / 'visual-audit.json'}")
+            brand_audit_json_p: Path | None = None
+            if args.action == "first-draft" and args.brand_spec is not None and final_pptx is not None and final_pptx.is_file():
+                _ensure_scripts_path()
+                from brand_audit import _atomic_write_json, audit_pptx_brand
+
+                ba_rep = audit_pptx_brand(final_pptx, args.brand_spec)
+                brand_audit_json_p = dist / "brand-audit.json"
+                _atomic_write_json(brand_audit_json_p, ba_rep)
+                print(
+                    f"brand_audit: score={ba_rep['score']} passed={ba_rep['passed']} "
+                    f"errors={ba_rep['error_count']} warnings={ba_rep['warning_count']} ({brand_audit_json_p})"
+                )
             if args.action == "first-draft" and args.auto_repair and final_pptx is not None and final_pptx.is_file():
                 _ensure_scripts_path()
                 from auto_repair import repair_deck
@@ -1631,6 +1666,8 @@ def main(argv: list[str] | None = None) -> None:
                     deck,
                     report_path=final_pptx.with_suffix(".first-draft.json"),
                     visual_audit_path=va_json_p if (va_json_p and va_json_p.is_file()) else None,
+                    brand_audit_path=brand_audit_json_p if (brand_audit_json_p and brand_audit_json_p.is_file()) else None,
+                    brand_spec_path=args.brand_spec,
                     dry_run=False,
                     allow_layout_tune=args.allow_layout_tune,
                 )
@@ -1651,6 +1688,8 @@ def main(argv: list[str] | None = None) -> None:
                         rerun_argv.append("--pdf")
                     if args.visual_audit:
                         rerun_argv.append("--visual-audit")
+                    if args.brand_spec is not None:
+                        rerun_argv.extend(["--brand-spec", str(args.brand_spec)])
                     if args.no_strict_aesthetic:
                         rerun_argv.append("--no-strict-aesthetic")
                     if args.template is not None:

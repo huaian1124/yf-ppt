@@ -283,14 +283,14 @@ def _resolve_palette(palette_name: str | None, fallback: str) -> dict[str, Any]:
 
 
 def _get_rail_tabs(spec: dict[str, Any], deck_meta: dict[str, Any]) -> list[str]:
-    """获取 3 节顶部进度导轨标签，始终保证长度为 3。"""
+    """获取顶部进度导轨标签（默认 3 节，显式提供多表/多章时最多支持 5 节）。"""
     raw = spec.get("rail_tabs") or deck_meta.get("rail_tabs") or list(DEFAULT_RAIL_TABS)
     if not isinstance(raw, (list, tuple)):
         raw = list(DEFAULT_RAIL_TABS)
     tabs = [str(item).strip() for item in raw if str(item).strip()]
     while len(tabs) < 3:
         tabs.append(DEFAULT_RAIL_TABS[len(tabs)])
-    return tabs[:3]
+    return tabs[:5]
 
 
 def _render_media_layer(
@@ -347,11 +347,12 @@ def _render_rail_header(
     active_index: int,
     eyebrow: str,
 ) -> str:
-    """渲染顶部 3 节进度导轨（rail-track + rail-thumb）与不折行右上角眉题。"""
-    idx = max(0, min(2, int(active_index)))
+    """渲染顶部 3–5 节进度导轨（rail-track + rail-thumb）与不折行右上角眉题。"""
+    n_tabs = max(1, len(tabs))
+    idx = max(0, min(n_tabs - 1, int(active_index)))
     track_left = 104
-    seg_width = 240
-    track_width = seg_width * 3
+    seg_width = 240 if n_tabs <= 3 else (228 if n_tabs == 4 else 196)
+    track_width = seg_width * n_tabs
     thumb_left = track_left + idx * seg_width
 
     tab_nodes: list[str] = []
@@ -1051,11 +1052,23 @@ def _render_data_focus(
     active_tab = int(spec.get("rail_index", 2))
 
     raw_chart = spec.get("chart")
+    raw_adv_list = spec.get("advanced_charts") if isinstance(spec.get("advanced_charts"), list) else []
+    raw_nat_list = spec.get("charts") if isinstance(spec.get("charts"), list) else []
+    inferred_mode = str(spec.get("chart_mode") or "").strip().lower()
+    if raw_chart is None:
+        if raw_adv_list:
+            raw_chart = raw_adv_list[0]
+            if not inferred_mode:
+                inferred_mode = "advanced"
+        elif raw_nat_list:
+            raw_chart = raw_nat_list[0]
+            if not inferred_mode:
+                inferred_mode = "native"
     chart_id = str(
         raw_chart.get("id") if isinstance(raw_chart, dict) and raw_chart.get("id")
         else (raw_chart if isinstance(raw_chart, str) and raw_chart.strip() else f"chart-s{page:02d}")
     )
-    chart_mode = str(spec.get("chart_mode") or "native").strip().lower()
+    chart_mode = inferred_mode or "native"
     chart_attr = "data-yf-advanced-chart" if chart_mode == "advanced" else "data-yf-native-chart"
 
     headline_value = str(spec.get("headline_value") or "+42.8%")
@@ -1067,8 +1080,24 @@ def _render_data_focus(
         else (raw_math if isinstance(raw_math, str) else "")
     ).strip()
 
+    raw_items = spec.get("items")
+    if not raw_items and isinstance(spec.get("points"), list) and spec["points"]:
+        converted: list[dict[str, str]] = []
+        for p_idx, raw_pt in enumerate(spec["points"][:2], 1):
+            pt_txt = str(raw_pt or "").strip()
+            if not pt_txt:
+                continue
+            if "：" in pt_txt:
+                h_part, b_part = pt_txt.split("：", 1)
+            elif ":" in pt_txt:
+                h_part, b_part = pt_txt.split(":", 1)
+            else:
+                h_part, b_part = f"核心洞察 {p_idx:02d}", pt_txt
+            converted.append({"index": f"{p_idx:02d}", "heading": h_part.strip(), "body": b_part.strip(), "meta": ""})
+        raw_items = converted or None
+
     items = _normalize_items(
-        spec.get("items"),
+        raw_items,
         [
             {
                 "index": "01",
@@ -1182,8 +1211,21 @@ def _render_finale_fade(
     footer_text = spec.get("footer") or deck_meta.get("footer") or deck_meta.get("title") or "YF-PPT"
     image_src = spec.get("image")
 
+    raw_finale_items = spec.get("items")
+    if not raw_finale_items and isinstance(spec.get("actions"), list) and spec["actions"]:
+        raw_finale_items = [
+            {
+                "index": str(a.get("step") or f"{i + 1:02d}"),
+                "heading": str(a.get("title") or a.get("heading") or f"关键行动 {i + 1}"),
+                "body": str(a.get("desc") or a.get("body") or ""),
+                "meta": str(a.get("meta") or ""),
+            }
+            for i, a in enumerate(spec["actions"][:3])
+            if isinstance(a, dict)
+        ]
+
     items = _normalize_items(
-        spec.get("items"),
+        raw_finale_items,
         [
             {
                 "index": "01",
@@ -1348,7 +1390,7 @@ def render_recipe_slide(
     safe_spec = spec if isinstance(spec, dict) else {}
     meta = deck_meta if isinstance(deck_meta, dict) else {}
     catalog_entry = RECIPE_CATALOG[recipe_key]
-    palette_name = safe_spec.get("palette") or catalog_entry["default_palette"]
+    palette_name = safe_spec.get("palette") or safe_spec.get("atmosphere") or catalog_entry["default_palette"]
     palette = _resolve_palette(str(palette_name), catalog_entry["default_palette"])
 
     renderer = _RENDERERS[recipe_key]
@@ -1378,10 +1420,14 @@ def render_recipe_slide(
     # 透传结构化图表、图解、公式、代码块、动效层与参考来源，支持 build.py first-draft 一步原生合成
     for passthrough_key in ("charts", "advanced_charts", "diagrams", "math_blocks", "code_blocks", "motion_layers", "sources"):
         if safe_spec.get(passthrough_key):
-            slide_meta_entry[passthrough_key] = safe_spec[passthrough_key]
+            val = safe_spec[passthrough_key]
+            slide_meta_entry[passthrough_key] = list(val) if isinstance(val, list) else val
     if isinstance(safe_spec.get("chart"), dict):
         target_k = "advanced_charts" if str(safe_spec.get("chart_mode") or "").lower() == "advanced" else "charts"
-        slide_meta_entry.setdefault(target_k, []).append(safe_spec["chart"])
+        bucket = slide_meta_entry.setdefault(target_k, [])
+        cid = safe_spec["chart"].get("id")
+        if not any(isinstance(x, dict) and cid and x.get("id") == cid for x in bucket):
+            bucket.append(safe_spec["chart"])
     if isinstance(safe_spec.get("diagram"), dict):
         slide_meta_entry.setdefault("diagrams", []).append(safe_spec["diagram"])
     if isinstance(safe_spec.get("math_block"), dict):
