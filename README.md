@@ -1,4 +1,11 @@
-# yf-PPT v4.6.0
+# yf-PPT v4.7.0
+
+## v4.7.0 十全高阶原生图表（桑基/雷达）、企业品牌规范审计器、WPS/60fps 真机探针与门禁 2× 提速
+
+- **高阶原生图表扩至 10 类 + CSV/XLSX 联动（`scripts/_adv_charts_v47.py` + `data_to_chart.py`）**：顶层 100% 纯标准库（兼容 `python -S`），新增 **`sankey`（桑基流向图）**（2–4 层 Kahn 拓扑分层与环路拦截、重心排序降交叉、三次贝塞尔等宽流向带直出 PPTX 原生 `<a:custGeom><a:cubicBezTo>` 矢量形状）与 **`radar`（多维雷达对比图）**（3–8 维同心网、1–3 组低饱和半透明对比多边形与象限防撞外圈标签）；`data_to_chart.py` 同步支持 `.csv`/`.xlsx` 自动识别并一键直出 `sankey`/`radar`。
+- **企业品牌规范 JSON 自动审计器（`scripts/brand_audit.py` + `build.py brand-audit`）**：100% 纯标准库直读 `.pptx` OOXML（含 ZIP 炸弹与 XXE 防护），按 `brand-spec.json` 自动审计 4 轴企业合规——授权字体白名单（含 `theme1.xml` 主题字解析）、品牌色板（CIELAB $\Delta E_{76}$ 容差 + 低彩度中性色放行与最近品牌色推荐）、LOGO 保留禁区/安全边距（144 DPI 精确判定）与正文字号红线（`>=14pt`），输出 `0–100` 合规分与违规页清单，并支持 `--init-spec <palette>` 一键导出规范模板。
+- **桌面 `F5` 真机放映探针补齐 WPS 与 60/120fps 高刷通道（`scripts/playback_probe.py`）**：升级 `probe_playback()` 与 `live` 子命令支持 `--host auto|powerpoint|wps`（新增 `KWPP.Application` 进程安全隔离）与 `--capture auto|ddagrab|gdigrab`（探测 Windows Desktop Duplication `ddagrab` GPU 零拷贝高刷采集并支持失败自动降级 `gdigrab`）。
+- **根治门禁 10s 隐形长尾**：修复 `verify_deck.py:render_pptx_to_pngs` 透传 `find_soffice`/`sys.platform` 后，消除单测意外冷启动真实 `soffice.exe` 的 10.24s 拖尾（`test_v300_wave3_stage_verify` 由 `10.24s` 降至 `0.86s`），50 组 281 项 `--release-gate` 全绿（`0 skipped`），首稿入口继续稳守 `5,768 B <= 5,800 B`。
 
 ## v4.6.0 Apple/Linear 级克制动效、触感 UI 表面与程序化大师视觉底图引擎
 

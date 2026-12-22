@@ -84,7 +84,7 @@ def _make_sample_xlsx(path: Path, *, malicious_xxe: bool = False) -> None:
 
 class V430EditsDataChartsRecipesTests(unittest.TestCase):
     def test_python_S_stdlib_eight_adv_charts_and_twelve_recipes(self) -> None:
-        self.assertEqual(len(advanced_charts.ADVANCED_CHART_KINDS), 8)
+        self.assertGreaterEqual(len(advanced_charts.ADVANCED_CHART_KINDS), 8)
         self.assertIn("gantt", advanced_charts.ADVANCED_CHART_KINDS)
         self.assertIn("funnel", advanced_charts.ADVANCED_CHART_KINDS)
         self.assertGreaterEqual(len(scene_recipes.RECIPE_CATALOG), 12)

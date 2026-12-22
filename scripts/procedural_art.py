@@ -667,40 +667,63 @@ def render_art_png_2k(
     canvas = Image.new("RGBA", (w, h), (*bg_rgb, 255))
 
     if st == "thinking-orb":
+        # 立体球体柔光晕 + 哑光体积内核 + 左上主光球冠高光 + 强透视 Lambert 3D 点阵球
         glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
-        rad = min(w, h) * 0.34
+        rad = min(w, h) * 0.35
         gd.ellipse(
-            (cx - rad * 1.45, cy - rad * 1.45, cx + rad * 1.45, cy + rad * 1.45),
-            fill=(*acc_rgb, 34 if is_dark else 24),
+            (cx - rad * 1.55, cy - rad * 1.55, cx + rad * 1.55, cy + rad * 1.55),
+            fill=(*acc_rgb, 48 if is_dark else 26),
         )
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(24, round(rad * 0.25))))
+        # 哑光球体暗核与左上定向高光
+        core_col = _mix_rgb(surf_rgb, acc_rgb, 0.22 if is_dark else 0.14)
+        gd.ellipse((cx - rad * 0.98, cy - rad * 0.98, cx + rad * 0.98, cy + rad * 0.98), fill=(*core_col, 130 if is_dark else 72))
+        hi_col = (244, 247, 252) if is_dark else (255, 255, 255)
+        gd.ellipse(
+            (cx - rad * 0.72, cy - rad * 0.78, cx + rad * 0.24, cy + rad * 0.18),
+            fill=(*hi_col, 72 if is_dark else 96),
+        )
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(32, round(rad * 0.22))))
         canvas = Image.alpha_composite(canvas, glow)
 
         ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
-        od.ellipse((cx - rad * 1.16, cy - rad * 1.16, cx + rad * 1.16, cy + rad * 1.16), outline=(*ink_rgb, 36), width=2)
-        n_pts = 320
+        # 双同心精密轨道与倾斜椭圆轨迹
+        od.ellipse((cx - rad * 1.15, cy - rad * 1.15, cx + rad * 1.15, cy + rad * 1.15), outline=(*acc_rgb, 56 if is_dark else 64), width=2)
+        od.ellipse((cx - rad * 1.32, cy - rad * 0.62, cx + rad * 1.32, cy + rad * 0.62), outline=(*ink_rgb, 28 if is_dark else 34), width=2)
+        n_pts = 560
         ga = math.pi * (3.0 - math.sqrt(5.0))
-        tx, ty = 0.42 + rng.uniform(-0.08, 0.08), 0.58 + rng.uniform(-0.12, 0.12)
+        tx, ty = 0.42 + rng.uniform(-0.06, 0.06), 0.58 + rng.uniform(-0.08, 0.08)
         cx_, sx_, cy_, sy_ = math.cos(tx), math.sin(tx), math.cos(ty), math.sin(ty)
+        # 左上主光源向量用于 3D 球面法线着色
+        lx, ly, lz = -0.48, -0.52, 0.71
         pts = []
         for i in range(n_pts):
             y0 = 1.0 - (i / float(n_pts - 1)) * 2.0
             rs = math.sqrt(max(0.0, 1.0 - y0 * y0))
             th = ga * i
-            wob = 1.0 + 0.065 * math.sin(th * 3.0 + y0 * 4.0)
+            wob = 1.0 + 0.055 * math.sin(th * 3.0 + y0 * 4.0)
             x0, y0, z0 = math.cos(th) * rs * wob, y0 * wob, math.sin(th) * rs * wob
             x1, z1 = x0 * cy_ + z0 * sy_, -x0 * sy_ + z0 * cy_
             y2, z2 = y0 * cx_ - z1 * sx_, y0 * sx_ + z1 * cx_
-            p = 2.65 / (2.65 - z2 * 0.85)
-            depth = max(0.0, min(1.0, (z2 + 1.15) / 2.30))
-            pts.append((depth, cx + x1 * rad * p, cy + y2 * rad * p))
+            p = 2.45 / (2.45 - z2 * 0.92)
+            depth = max(0.0, min(1.0, (z2 + 1.12) / 2.24))
+            ndotl = max(0.0, x1 * lx + y2 * ly + z2 * lz)
+            pts.append((depth, ndotl, cx + x1 * rad * p, cy + y2 * rad * p))
         pts.sort(key=lambda t: t[0])
-        for depth, px, py in pts:
-            rd = 2.2 + (depth ** 1.55) * 6.8 * (min(w, h) / 1440.0)
-            alpha = int(255 * ((0.10 + (depth ** 1.7) * 0.86) if is_dark else (0.08 + (depth ** 1.6) * 0.74)))
-            col = ink_rgb if depth > 0.58 else _mix_rgb(ink_rgb, bg_rgb, 0.38)
+        # 在前景高亮区域绘制极克制近邻几何连线增强立体拓扑感
+        front_pts = [pt for pt in pts if pt[0] > 0.74]
+        for idx_a in range(0, len(front_pts), 3):
+            da, la, ax_p, ay_p = front_pts[idx_a]
+            for idx_b in range(idx_a + 1, min(len(front_pts), idx_a + 18)):
+                db, lb, bx_p, by_p = front_pts[idx_b]
+                dist2 = (ax_p - bx_p) ** 2 + (ay_p - by_p) ** 2
+                if 280.0 < dist2 < (rad * 0.24) ** 2:
+                    od.line((ax_p, ay_p, bx_p, by_p), fill=(*acc_rgb, 38 if is_dark else 42), width=1)
+        for depth, ndotl, px, py in pts:
+            rd = (1.6 + (depth ** 1.65) * 7.6 * (0.75 + 0.45 * ndotl)) * (min(w, h) / 1440.0)
+            alpha = int(255 * min(0.98, (0.07 + (depth ** 1.85) * (0.58 + 0.36 * ndotl)) if is_dark else (0.06 + (depth ** 1.7) * 0.76)))
+            col = hi_col if (depth > 0.62 and ndotl > 0.42) else (_mix_rgb(acc_rgb, ink_rgb, 0.5) if depth > 0.45 else _mix_rgb(ink_rgb, bg_rgb, 0.52))
             od.ellipse((px - rd, py - rd, px + rd, py + rd), fill=(*col, alpha))
         canvas = Image.alpha_composite(canvas, ov)
 

@@ -167,7 +167,7 @@ class V460KineticUIAndProceduralArtTests(unittest.TestCase):
         self.assertNotIn(b"\r\n", first_bytes)
         self.assertLessEqual(len(skill_bytes) + len(first_bytes), 5800)
         pkg = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "4.6.0")
+        self.assertIn(f'version: "{pkg["version"]}"', skill_bytes.decode("utf-8"))
         self.assertIn("20色板", skill_bytes.decode("utf-8"))
 
 

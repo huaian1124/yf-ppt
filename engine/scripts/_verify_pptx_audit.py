@@ -67,13 +67,16 @@ def render_pptx_to_pngs(
     include_hidden: bool = False,
     use_mupdf: bool = False,
     render_backend: str = "libreoffice",
+    _find_soffice: Any = None,
+    _platform: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("pptx-s*.png"):
         old.unlink()
 
+    cur_platform = sys.platform if _platform is None else _platform
     req_backend = str(render_backend or "libreoffice").strip().lower()
-    if req_backend in ("auto", "powerpoint", "wps") and sys.platform == "win32":
+    if req_backend in ("auto", "powerpoint", "wps") and cur_platform == "win32":
         scripts_dir = Path(__file__).resolve().parents[2] / "scripts"
         if str(scripts_dir) not in sys.path:
             sys.path.insert(0, str(scripts_dir))
@@ -92,7 +95,7 @@ def render_pptx_to_pngs(
                 return {"renderer": f"{req_backend}-com", "ok": False, "error": str(exc), "images": []}
 
     pdftoppm = shutil.which("pdftoppm")
-    soffice = find_soffice()
+    soffice = (_find_soffice or find_soffice)()
     if soffice:
         with tempfile.TemporaryDirectory(prefix="pptx-pdf-") as tmp:
             tmp_dir = Path(tmp)

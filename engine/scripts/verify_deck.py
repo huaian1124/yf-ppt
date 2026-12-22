@@ -312,8 +312,28 @@ from _verify_pptx_audit import (  # noqa: E402
     audit_pptx,
     check_html_pptx_image_parity,
     find_soffice,
-    render_pptx_to_pngs,
+    render_pptx_to_pngs as _render_pptx_to_pngs_impl,
 )
+
+
+def render_pptx_to_pngs(
+    pptx_path: Path,
+    out_dir: Path,
+    *,
+    include_hidden: bool = False,
+    use_mupdf: bool = False,
+    render_backend: str = "libreoffice",
+) -> dict[str, Any]:
+    """透传本模块可被单测覆盖的 find_soffice 与 sys.platform。"""
+    return _render_pptx_to_pngs_impl(
+        pptx_path,
+        out_dir,
+        include_hidden=include_hidden,
+        use_mupdf=use_mupdf,
+        render_backend=render_backend,
+        _find_soffice=find_soffice,
+        _platform=sys.platform,
+    )
 from _verify_fidelity import (  # noqa: E402
     BG_DELTA_E_THRESHOLD,
     BG_TEXTURE_HTML_FLAT_MAX,

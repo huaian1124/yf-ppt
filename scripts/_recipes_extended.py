@@ -581,7 +581,7 @@ def build_extended_renderers(h: dict[str, Any]) -> dict[str, Any]:
             bg_visual = _render_media_layer(
                 image_src,
                 morph_id="scene-bg",
-                left=0, top=0, width=1920, height=1080,
+                style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;object-fit:cover;pointer-events:none;",
                 palette=palette,
                 alt=str(title),
             )
@@ -604,8 +604,8 @@ def build_extended_renderers(h: dict[str, Any]) -> dict[str, Any]:
             )
 
         stage_bar = (
-            f'<div data-morph-id="stage-canvas" style="position:absolute;left:120px;top:736px;'
-            f'width:820px;height:152px;border-radius:18px;background:{palette["surface"]};'
+            f'<div data-morph-id="stage-canvas" style="position:absolute;left:120px;top:716px;'
+            f'width:840px;height:176px;border-radius:18px;background:{palette["surface"]};'
             f'border:1px solid {palette["hairline"]};"></div>'
         )
         rule_el = (
@@ -643,24 +643,24 @@ def build_extended_renderers(h: dict[str, Any]) -> dict[str, Any]:
                 {"value": "2560px", "label": "程序化 2K 视觉底图"},
                 {"value": "100%", "label": "原生可编辑 PPTX"},
             ]
-        col_w = 820 // max(1, len(metrics))
+        col_w = 840 // max(1, len(metrics))
         kpi_cols: list[str] = []
         for idx, m in enumerate(metrics):
             val = str(m.get("value") or "")
             lbl = str(m.get("label") or "")
             border_l = f"border-left:1px solid {palette['hairline']};" if idx > 0 else ""
             kpi_cols.append(
-                f'<div style="position:absolute;left:{idx * col_w}px;top:0px;width:{col_w}px;height:152px;'
-                f'padding:26px 28px;box-sizing:border-box;{border_l}">'
-                f'<div data-yf-fx="odometer" style="font-family:{FONT_NUM};font-size:44px;font-weight:700;'
-                f'line-height:1.1;color:{palette["text"]};margin-bottom:10px;">{_esc(val)}</div>'
-                f'<div style="font-family:{FONT_SANS};font-size:28px;line-height:1.3;'
-                f'color:{palette["text_secondary"]};">{_esc(lbl)}</div>'
+                f'<div style="position:absolute;left:{idx * col_w}px;top:0px;width:{col_w}px;height:176px;'
+                f'padding:26px 26px;box-sizing:border-box;{border_l}">'
+                f'<div data-yf-fx="odometer" style="font-family:{FONT_NUM};font-size:42px;font-weight:700;'
+                f'line-height:1.12;color:{palette["text"]};margin-bottom:12px;white-space:nowrap;">{_esc(val)}</div>'
+                f'<div style="font-family:{FONT_SANS};font-size:28px;line-height:1.34;'
+                f'color:{palette["text"]};opacity:0.86;">{_esc(lbl)}</div>'
                 f"</div>"
             )
         kpi_strip = (
-            f'<div class="yf-border-beam yf-spotlight" style="position:absolute;left:120px;top:736px;'
-            f'width:820px;height:152px;border-radius:18px;">'
+            f'<div class="yf-border-beam yf-spotlight" style="position:absolute;left:120px;top:716px;'
+            f'width:840px;height:176px;border-radius:18px;">'
             f'{"".join(kpi_cols)}</div>'
         )
         footer_el = _render_footer(

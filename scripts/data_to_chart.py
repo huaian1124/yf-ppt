@@ -34,6 +34,9 @@ _START_HEADER_RE = re.compile(r"(start|begin|开始|起始|启动)", re.IGNORECA
 _END_HEADER_RE = re.compile(r"(end|finish|due|结束|截止|完成)", re.IGNORECASE)
 _GROUP_HEADER_RE = re.compile(r"(group|phase|category|team|owner|阶段|分组|类别|负责)", re.IGNORECASE)
 _PROGRESS_HEADER_RE = re.compile(r"(progress|pct|done|进度|完成率)", re.IGNORECASE)
+_SOURCE_HEADER_RE = re.compile(r"(source|from|origin|src|来源|起点|上游|流出)", re.IGNORECASE)
+_TARGET_HEADER_RE = re.compile(r"(target|to|dest|dst|目标|去向|下游|流入)", re.IGNORECASE)
+_RADAR_DIM_HEADER_RE = re.compile(r"(维度|能力|评估|基准|dimension|axis|capability|benchmark)", re.IGNORECASE)
 
 SUPPORTED_CHART_KINDS = {
     "column",
@@ -46,6 +49,8 @@ SUPPORTED_CHART_KINDS = {
     "waterfall",
     "slope",
     "dumbbell",
+    "sankey",
+    "radar",
 }
 
 
@@ -381,6 +386,15 @@ def infer_chart_kind(
     if has_start and has_end:
         return "gantt"
 
+    # 桑基流向图：3 列，含 source/target 表头语义且第 3 列全为正数
+    if col_count >= 3 and len(rows) >= 2:
+        has_src = _SOURCE_HEADER_RE.search(headers[0]) is not None
+        has_tgt = _TARGET_HEADER_RE.search(headers[1]) is not None
+        if has_src and has_tgt:
+            vals_v, non_empty_v, _ = _column_numeric_stats(rows, 2)
+            if non_empty_v > 0 and len(vals_v) == non_empty_v and all(v > 0 for v in vals_v):
+                return "sankey"
+
     # 漏斗图：2 列，首列含漏斗阶段词且数值单调非增
     if col_count == 2 and len(first_col_vals) >= 2:
         stage_hits = sum(1 for v in first_col_vals if _FUNNEL_STAGE_RE.search(v))
@@ -407,6 +421,10 @@ def infer_chart_kind(
             if not pct_col_flags[c1] and pct_col_flags[c2]:
                 return "combo"
         return "line"
+
+    # 多维雷达图：首列表头命中维度评测词，4–8 行且 1–3 个数值列
+    if _RADAR_DIM_HEADER_RE.search(headers[0]) and 3 <= len(rows) <= 8 and 1 <= len(numeric_col_indices) <= 3:
+        return "radar"
 
     # 矩阵数据：热力图或横向条形图
     if len(numeric_col_indices) >= 3:
@@ -640,6 +658,60 @@ def table_to_chart_spec(
             "unit": final_unit,
             "periods": [headers[c0], headers[c1]],
             "series": s_items,
+        }
+
+    elif chart_kind == "sankey":
+        target_bucket = "advanced_charts"
+        if len(headers) < 3:
+            raise ValueError("sankey 桑基图至少需要 3 列（source, target, value）")
+        src_col = next((i for i, h in enumerate(headers) if _SOURCE_HEADER_RE.search(h)), 0)
+        tgt_col = next((i for i, h in enumerate(headers) if i != src_col and _TARGET_HEADER_RE.search(h)), 1)
+        val_col = next((i for i in range(len(headers)) if i not in (src_col, tgt_col)), 2)
+        sankey_links: list[dict[str, Any]] = []
+        vals = []
+        link_labels: list[str] = []
+        for row in rows:
+            src_name = row[src_col].strip() if src_col < len(row) else ""
+            tgt_name = row[tgt_col].strip() if tgt_col < len(row) else ""
+            num, _ = _parse_number(row[val_col]) if val_col < len(row) else (None, False)
+            if not src_name or not tgt_name or num is None or num <= 0:
+                continue
+            sankey_links.append({"source": src_name, "target": tgt_name, "value": num})
+            vals.append(num)
+            link_labels.append(f"{src_name}→{tgt_name}")
+        if not sankey_links:
+            raise ValueError("sankey 桑基图未能解析出有效正数流向边")
+        sankey_unit = _infer_unit(headers, rows, [val_col], unit)
+        value_bindings = _build_value_bindings(chart_id, vals, link_labels)
+        spec = {
+            "id": chart_id,
+            "type": "sankey",
+            "title": final_title,
+            "unit": sankey_unit,
+            "links": sankey_links,
+        }
+
+    elif chart_kind == "radar":
+        target_bucket = "advanced_charts"
+        radar_cols = numeric_cols[:3]
+        if not radar_cols:
+            raise ValueError("radar 多维雷达图至少需要 1 个数值列")
+        radar_series: list[dict[str, Any]] = []
+        for c_idx in radar_cols:
+            s_vals: list[float] = []
+            for row in rows:
+                num, _ = _parse_number(row[c_idx]) if c_idx < len(row) else (None, False)
+                s_vals.append(max(0.0, num if num is not None else 0.0))
+            radar_series.append({"name": headers[c_idx], "values": s_vals})
+        if radar_series:
+            value_bindings = _build_value_bindings(chart_id, radar_series[0]["values"], categories)
+        spec = {
+            "id": chart_id,
+            "type": "radar",
+            "title": final_title,
+            "unit": final_unit,
+            "axes": categories,
+            "series": radar_series,
         }
 
     else:

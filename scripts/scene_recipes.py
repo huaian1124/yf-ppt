@@ -1089,12 +1089,12 @@ def _render_data_focus(
     rail_html = _render_rail_header(
         palette=palette, tabs=tabs, active_index=active_tab, eyebrow=str(eyebrow)
     )
-    title_lines = _estimate_title_lines(title, 48.0, 600.0)
-    rule_top = 144 + int(round(title_lines * 48.0 * 1.24)) + 20
+    title_lines = _estimate_title_lines(title, 46.0, 552.0)
+    rule_top = 144 + int(round(title_lines * 46.0 * 1.24)) + 20
     kpi_top = rule_top + 26
     title_el = (
-        f'<h2 style="position:absolute;left:104px;top:144px;width:600px;'
-        f'font-family:{FONT_DISPLAY};font-size:48px;line-height:1.24;font-weight:600;'
+        f'<h2 style="position:absolute;left:104px;top:144px;width:552px;'
+        f'font-family:{FONT_DISPLAY};font-size:46px;line-height:1.24;font-weight:600;'
         f'color:{palette["text"]};">{_esc(title)}</h2>'
     )
     rule_el = (

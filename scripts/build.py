@@ -1149,9 +1149,12 @@ def export_html_to_pdf(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "repair"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "repair", "brand-audit"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
+    parser.add_argument("--brand-spec", "--spec", dest="brand_spec", type=Path, default=None, help="配合 brand-audit：输入企业品牌规范 JSON 路径")
+    parser.add_argument("--out", dest="out_file", type=Path, default=None, help="配合 brand-audit：可选输出 JSON 报告路径")
+    parser.add_argument("--strict", action="store_true", help="配合 brand-audit：严格模式（存在 warning 也视为不通过）")
     parser.add_argument("--doc", type=Path, default=None, help="配合 ingest：输入源文档路径（.md/.txt/.docx/.pdf）")
     parser.add_argument("--atmosphere", default="auto", choices=("auto", "swiss-grid"), help="配合 ingest：视觉氛围模式")
     parser.add_argument("--max-slides", dest="max_slides", type=int, default=12, help="配合 ingest：最大输出页数（默认 12）")
@@ -1220,6 +1223,23 @@ def main(argv: list[str] | None = None) -> None:
             overwrite=args.overwrite,
         )
         print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "brand-audit":
+        if args.brand_spec is None:
+            parser.error("brand-audit 需要提供 --brand-spec <brand-spec.json>。")
+        _ensure_scripts_path()
+        from brand_audit import _atomic_write_json, audit_pptx_brand
+
+        target_pptx = deck
+        if target_pptx.is_dir():
+            cand_name = _normalize_out_name(args.out_name) if args.out_name else "deck.pptx"
+            target_pptx = target_pptx / "dist" / cand_name
+        report = audit_pptx_brand(target_pptx, args.brand_spec)
+        if args.out_file is not None:
+            _atomic_write_json(args.out_file, report)
+        print(json.dumps(report, ensure_ascii=False))
+        if (args.strict and not report["ok"]) or (not args.strict and not report["passed"]):
+            raise SystemExit(1)
         return
     if args.action == "repair":
         _ensure_scripts_path()

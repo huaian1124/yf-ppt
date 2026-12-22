@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""yf-ppt (v4.4.0) 桌面 F5 真机放映帧率与黑闪/掉帧实测探针模块。
+"""yf-ppt (v4.7.0) 桌面 F5 真机放映帧率与黑闪/掉帧实测探针模块。
 
 采用双轨架构：
 1. 离线确定性视频分析：纯标准库解析 ffprobe/ffmpeg 原始灰度帧流（零第三方依赖）；
-2. Windows 真机采集：通过 PowerPoint COM + ffmpeg gdigrab 无侵入录屏并自动关闭本次新建进程。
+2. Windows 真机采集：支持 PowerPoint (`PowerPoint.Application`) 与 WPS (`KWPP.Application`) COM 放映，
+   录屏支持高刷 Windows Desktop Duplication (`ddagrab`, 最高 120fps) 与通用 `gdigrab` 自动降级，并严格隔离清理本次新建进程。
 """
 
 from __future__ import annotations
@@ -465,6 +466,74 @@ def analyze_recording_video(
     return result
 
 
+HOST_CHOICES: tuple[str, ...] = ("auto", "powerpoint", "wps")
+CAPTURE_CHOICES: tuple[str, ...] = ("auto", "ddagrab", "gdigrab")
+_HOST_SPECS: dict[str, tuple[str, str]] = {
+    "powerpoint": ("PowerPoint.Application", "POWERPNT"),
+    "wps": ("KWPP.Application", "wpp"),
+}
+
+
+def _probe_windows_progid(prog_id: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog_id):
+            return True
+    except OSError:
+        return False
+
+
+def detect_ffmpeg_ddagrab(ffmpeg_bin: str | None) -> bool:
+    """探测本地 ffmpeg 是否内置 Windows Desktop Duplication (ddagrab) 高刷滤镜。"""
+    if sys.platform != "win32" or not ffmpeg_bin:
+        return False
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=6,
+            check=False,
+        )
+        return proc.returncode == 0 and ("ddagrab" in (proc.stdout or ""))
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _resolve_host_candidates(host: str) -> list[str]:
+    req = str(host or "auto").strip().lower()
+    if req not in HOST_CHOICES:
+        raise ValueError(f"不支持的 host 类型: {host!r}（可选: {HOST_CHOICES}）")
+    if req != "auto":
+        return [req]
+    cands: list[str] = []
+    if _probe_windows_progid("PowerPoint.Application"):
+        cands.append("powerpoint")
+    if _probe_windows_progid("KWPP.Application") or _probe_windows_progid("Kwpp.Application"):
+        cands.append("wps")
+    return cands or ["powerpoint"]
+
+
+def _resolve_capture_candidates(capture: str, ffmpeg_bin: str | None, fps: int) -> list[str]:
+    req = str(capture or "auto").strip().lower()
+    if req not in CAPTURE_CHOICES:
+        raise ValueError(f"不支持的 capture 类型: {capture!r}（可选: {CAPTURE_CHOICES}）")
+    if req == "gdigrab":
+        return ["gdigrab"]
+    has_dda = detect_ffmpeg_ddagrab(ffmpeg_bin)
+    if req == "ddagrab":
+        return ["ddagrab", "gdigrab"] if has_dda else ["gdigrab"]
+    # auto 模式：优先在 >30fps 或具备 ddagrab 硬件桌面复制时尝试 ddagrab，并保留 gdigrab 兜底
+    if has_dda and fps > 30:
+        return ["ddagrab", "gdigrab"]
+    return ["gdigrab"]
+
+
 def _ps_single_quote(value: str) -> str:
     """转义 PowerShell 单引号字符串。"""
     return "'" + value.replace("'", "''") + "'"
@@ -478,44 +547,64 @@ def _build_windows_probe_script(
     step_interval_sec: float,
     fps: int,
     max_slides: int,
+    host: str = "powerpoint",
+    capture: str = "gdigrab",
 ) -> str:
-    """构造无侵入 PowerPoint COM 放映 + ffmpeg gdigrab 录屏 PowerShell 脚本。"""
+    """构造无侵入 PowerPoint/WPS COM 放映 + ffmpeg (ddagrab/gdigrab) 录屏 PowerShell 脚本。"""
     step_ms = max(200, int(round(step_interval_sec * 1000)))
     max_slides_val = max(1, int(max_slides))
-    fps_val = max(5, min(60, int(fps)))
+    fps_val = max(5, min(120, int(fps)))
+    host_key = host if host in _HOST_SPECS else "powerpoint"
+    prog_id, proc_name = _HOST_SPECS[host_key]
+    cap_key = capture if capture in ("ddagrab", "gdigrab") else "gdigrab"
+
+    if cap_key == "ddagrab":
+        ff_args_line = (
+            "  $ddaGraph = ('ddagrab=framerate=' + $fps.ToString() + ':draw_mouse=0,hwdownload,format=bgra')\n"
+            "  $ffArgs = @('-y', '-v', 'error', '-f', 'lavfi', '-i', $ddaGraph, '-t', $totalSec.ToString(), "
+            "'-vf', 'format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', $outMp4)"
+        )
+    else:
+        ff_args_line = (
+            "  $ffArgs = @('-y', '-v', 'error', '-f', 'gdigrab', '-framerate', $fps.ToString(), '-i', 'desktop', "
+            "'-t', $totalSec.ToString(), '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', $outMp4)"
+        )
 
     lines = [
         "$ErrorActionPreference = 'Stop'",
         f"$pptxPath = {_ps_single_quote(str(pptx_path.resolve()))}",
         f"$outMp4 = {_ps_single_quote(str(out_mp4.resolve()))}",
         f"$ffmpegBin = {_ps_single_quote(ffmpeg_bin)}",
+        f"$progId = {_ps_single_quote(prog_id)}",
+        f"$procName = {_ps_single_quote(proc_name)}",
         f"$stepMs = {step_ms}",
         f"$fps = {fps_val}",
         f"$maxSlides = {max_slides_val}",
-        "$existingPids = @(Get-Process -Name 'POWERPNT' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)",
+        "$existingPids = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)",
         "$pptApp = $null",
         "$pres = $null",
         "$showWin = $null",
         "$ffProc = $null",
-        "$spawnedPid = $null",
+        "$spawnedPids = @()",
         "try {",
-        "  $pptApp = New-Object -ComObject PowerPoint.Application",
-        "  $afterPids = @(Get-Process -Name 'POWERPNT' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)",
-        "  $newPids = @($afterPids | Where-Object { $existingPids -notcontains $_ })",
-        "  if ($newPids.Count -gt 0) { $spawnedPid = $newPids[0] }",
-        "  $pptApp.Visible = -1",
-        "  $pptApp.DisplayAlerts = 1",
+        "  $pptApp = New-Object -ComObject $progId",
+        "  $afterPids = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)",
+        "  $spawnedPids = @($afterPids | Where-Object { $existingPids -notcontains $_ })",
+        "  try { $pptApp.Visible = -1 } catch {}",
+        "  try { $pptApp.DisplayAlerts = 1 } catch {}",
         "  $pres = $pptApp.Presentations.Open($pptxPath, -1, 0, -1)",
         "  $totalSlides = [Math]::Min([int]$pres.Slides.Count, $maxSlides)",
         "  $steps = [Math]::Max(0, $totalSlides - 1)",
         "  $totalSec = [Math]::Ceiling((($steps + 1) * ($stepMs / 1000.0)) + 2.5)",
         "  $settings = $pres.SlideShowSettings",
-        "  $settings.ShowType = 1",
-        "  $settings.LoopUntilStopped = 0",
+        "  try { $settings.ShowType = 1 } catch {}",
+        "  try { $settings.LoopUntilStopped = 0 } catch {}",
         "  $showWin = $settings.Run()",
-        "  Start-Sleep -Milliseconds 600",
-        "  $ffArgs = @('-y', '-v', 'error', '-f', 'gdigrab', '-framerate', $fps.ToString(), '-i', 'desktop', '-t', $totalSec.ToString(), '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', $outMp4)",
-        "  $ffProc = Start-Process -FilePath $ffmpegBin -ArgumentList $ffArgs -NoNewWindow -PassThru",
+        "  Start-Sleep -Milliseconds 700",
+        ff_args_line,
+        "  $ffErrLog = $outMp4 + '.ffmpeg.err.log'",
+        "  $ffProc = Start-Process -FilePath $ffmpegBin -ArgumentList $ffArgs -NoNewWindow -PassThru -RedirectStandardError $ffErrLog",
+        "  $null = $ffProc.Handle",
         "  Start-Sleep -Milliseconds $stepMs",
         "  for ($i = 0; $i -lt $steps; $i++) {",
         "    if ($showWin -ne $null -and $showWin.View -ne $null) { $showWin.View.Next() }",
@@ -523,22 +612,215 @@ def _build_windows_probe_script(
         "  }",
         "  Start-Sleep -Milliseconds 500",
         "  if ($ffProc -ne $null -and -not $ffProc.HasExited) { $ffProc.WaitForExit([int](($totalSec + 5) * 1000)) | Out-Null }",
+        "  if ($ffProc -ne $null -and $null -ne $ffProc.ExitCode -and $ffProc.ExitCode -ne 0) {",
+        "    $ffErrTxt = if (Test-Path -LiteralPath $ffErrLog) { (Get-Content -LiteralPath $ffErrLog -Raw -ErrorAction SilentlyContinue) } else { '' }",
+        "    throw ('ffmpeg exited with code ' + $ffProc.ExitCode + ': ' + $ffErrTxt)",
+        "  }",
+        "  if (Test-Path -LiteralPath $ffErrLog) { Remove-Item -LiteralPath $ffErrLog -Force -ErrorAction SilentlyContinue }",
         "  Write-Output ('YF_PPT_PROBE_SLIDES=' + $totalSlides)",
         "  Write-Output ('YF_PPT_PROBE_STEPS=' + $steps)",
         "} finally {",
         "  if ($ffProc -ne $null -and -not $ffProc.HasExited) { try { $ffProc.Kill() } catch {} }",
         "  if ($showWin -ne $null) { try { $showWin.View.Exit() } catch {} }",
         "  if ($pres -ne $null) { try { $pres.Close() } catch {} }",
-        "  if ($pptApp -ne $null -and $spawnedPid -ne $null) { try { $pptApp.Quit() } catch {} }",
+        "  if ($pptApp -ne $null -and $spawnedPids.Count -gt 0) { try { $pptApp.Quit() } catch {} }",
         "  if ($pptApp -ne $null) { try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pptApp) | Out-Null } catch {} }",
-        "  if ($spawnedPid -ne $null) {",
-        "    Start-Sleep -Milliseconds 300",
-        "    $stillAlive = Get-Process -Id $spawnedPid -ErrorAction SilentlyContinue",
-        "    if ($stillAlive -ne $null) { try { Stop-Process -Id $spawnedPid -Force -ErrorAction SilentlyContinue } catch {} }",
+        "  if ($spawnedPids.Count -gt 0) {",
+        "    Start-Sleep -Milliseconds 350",
+        "    foreach ($spid in $spawnedPids) {",
+        "      $stillAlive = Get-Process -Id $spid -ErrorAction SilentlyContinue",
+        "      if ($stillAlive -ne $null) { try { Stop-Process -Id $spid -Force -ErrorAction SilentlyContinue } catch {} }",
+        "    }",
         "  }",
         "}",
     ]
     return "\n".join(lines)
+
+
+def probe_playback(
+    pptx_path: Path | str,
+    *,
+    out_dir: Path | str | None = None,
+    step_interval_sec: float = 1.6,
+    fps: int = 30,
+    max_slides: int = 8,
+    keep_video: bool = False,
+    host: str = "powerpoint",
+    capture: str = "auto",
+) -> dict[str, Any]:
+    """在 Windows 桌面真实启动 PowerPoint 或 WPS F5 放映并录屏分析帧率与黑闪/掉帧。"""
+    deck_path = Path(pptx_path)
+    req_host = str(host or "powerpoint").strip().lower()
+    req_capture = str(capture or "auto").strip().lower()
+    if req_host not in HOST_CHOICES:
+        raise ValueError(f"不支持的 host 类型: {host!r}（可选: {HOST_CHOICES}）")
+    if req_capture not in CAPTURE_CHOICES:
+        raise ValueError(f"不支持的 capture 类型: {capture!r}（可选: {CAPTURE_CHOICES}）")
+
+    default_backend = f"{'powerpoint' if req_host == 'auto' else req_host}_com_{'gdigrab' if req_capture == 'auto' else req_capture}"
+    if not deck_path.is_file():
+        return {
+            "ok": False,
+            "status": "unmeasured",
+            "reason": f"PPTX 文件不存在: {deck_path}",
+            "measured_fps": None,
+            "host_app": req_host,
+            "capture_backend": req_capture,
+            "backend": default_backend,
+        }
+
+    if sys.platform != "win32":
+        return {
+            "ok": False,
+            "status": "unmeasured",
+            "reason": f"当前平台 ({sys.platform}) 非 Windows，跳过桌面 COM 真机放映采集。",
+            "measured_fps": None,
+            "host_app": req_host,
+            "capture_backend": req_capture,
+            "backend": default_backend,
+        }
+
+    ffmpeg_bin, ffprobe_bin = find_ffmpeg_bins()
+    if not ffmpeg_bin or not ffprobe_bin:
+        return {
+            "ok": False,
+            "status": "unmeasured",
+            "reason": "未找到 ffmpeg 或 ffprobe，无法执行桌面录屏分析。",
+            "measured_fps": None,
+            "host_app": req_host,
+            "capture_backend": req_capture,
+            "backend": default_backend,
+        }
+
+    ps_bin = shutil.which("powershell.exe") or shutil.which("powershell")
+    if not ps_bin:
+        return {
+            "ok": False,
+            "status": "unmeasured",
+            "reason": "未找到 powershell.exe，无法驱动桌面 COM。",
+            "measured_fps": None,
+            "host_app": req_host,
+            "capture_backend": req_capture,
+            "backend": default_backend,
+        }
+
+    host_candidates = _resolve_host_candidates(req_host)
+    capture_candidates = _resolve_capture_candidates(req_capture, ffmpeg_bin, int(fps))
+
+    temp_dir_obj: tempfile.TemporaryDirectory[str] | None = None
+    if out_dir is not None:
+        work_dir = Path(out_dir)
+        work_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        temp_dir_obj = tempfile.TemporaryDirectory(prefix="yf_ppt_probe_")
+        work_dir = Path(temp_dir_obj.name)
+
+    last_error = "真机放映采集未成功。"
+    last_host = host_candidates[0]
+    last_cap = capture_candidates[0]
+    out_mp4: Path | None = None
+    try:
+        for cur_host in host_candidates:
+            for cur_cap in capture_candidates:
+                last_host, last_cap = cur_host, cur_cap
+                backend_tag = f"{cur_host}_com_{cur_cap}"
+                timestamp = time.strftime("%Y%m%d_%H%M%S")
+                out_mp4 = work_dir / f"{deck_path.stem}.{cur_host}.{cur_cap}.{timestamp}.mp4"
+                ps_script = _build_windows_probe_script(
+                    pptx_path=deck_path,
+                    out_mp4=out_mp4,
+                    ffmpeg_bin=ffmpeg_bin,
+                    step_interval_sec=step_interval_sec,
+                    fps=fps,
+                    max_slides=max_slides,
+                    host=cur_host,
+                    capture=cur_cap,
+                )
+                timeout_sec = max(30.0, (max_slides + 2) * step_interval_sec + 30.0)
+                ps_file = work_dir / f".yf_probe_{cur_host}_{cur_cap}_{timestamp}.ps1"
+                try:
+                    ps_file.write_bytes(("\ufeff" + ps_script + "\n").encode("utf-8"))
+                    proc = subprocess.run(
+                        [ps_bin, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_file)],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=timeout_sec,
+                        check=False,
+                    )
+                    stdout_text = proc.stdout or ""
+                    stderr_text = proc.stderr or ""
+
+                    if proc.returncode != 0:
+                        last_error = f"{cur_host}/{cur_cap} COM 采集失败 (code={proc.returncode}): {stderr_text.strip() or stdout_text.strip()}"
+                        continue
+
+                    if not out_mp4.is_file() or out_mp4.stat().st_size == 0:
+                        last_error = f"{cur_host}/{cur_cap} 录屏文件未生成或为空。"
+                        continue
+
+                    expected_steps: int | None = None
+                    m_steps = re.search(r"YF_PPT_PROBE_STEPS=(\d+)", stdout_text)
+                    if m_steps:
+                        expected_steps = int(m_steps.group(1))
+
+                    analysis = analyze_recording_video(out_mp4, expected_transitions=expected_steps)
+                    analysis["host_app"] = cur_host
+                    analysis["capture_backend"] = cur_cap
+                    analysis["backend"] = backend_tag
+                    analysis["pptx_path"] = str(deck_path)
+                    analysis["playback_telemetry"] = {
+                        "status": analysis.get("status"),
+                        "host_app": cur_host,
+                        "capture_backend": cur_cap,
+                        "backend": backend_tag,
+                        "measured_fps": analysis.get("measured_fps"),
+                        "effective_motion_fps": analysis.get("effective_motion_fps"),
+                        "dropped_frame_ratio": analysis.get("dropped_frame_ratio"),
+                        "black_flash_frames": analysis.get("black_flash_frames"),
+                        "white_flash_frames": analysis.get("white_flash_frames"),
+                        "detected_transitions": analysis.get("detected_transitions"),
+                        "verdict": analysis.get("verdict"),
+                    }
+                    if not keep_video and out_dir is None:
+                        analysis["video_kept"] = False
+                    else:
+                        analysis["video_kept"] = keep_video or out_dir is not None
+                        if not keep_video and out_mp4.is_file():
+                            try:
+                                out_mp4.unlink()
+                                analysis["video_kept"] = False
+                            except OSError:
+                                pass
+                    return analysis
+                except subprocess.TimeoutExpired:
+                    last_error = f"{cur_host}/{cur_cap} 真机放映采集超时（>{timeout_sec:.0f}s）。"
+                except Exception as exc:
+                    last_error = f"{cur_host}/{cur_cap} 真机放映采集异常: {exc}"
+                finally:
+                    try:
+                        ps_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        return {
+            "ok": False,
+            "status": "unmeasured",
+            "reason": last_error,
+            "measured_fps": None,
+            "host_app": last_host,
+            "capture_backend": last_cap,
+            "backend": f"{last_host}_com_{last_cap}",
+        }
+    finally:
+        if temp_dir_obj is not None:
+            if keep_video and out_mp4 is not None and out_mp4.is_file():
+                preserved = Path.cwd() / out_mp4.name
+                try:
+                    shutil.copy2(out_mp4, preserved)
+                except OSError:
+                    pass
+            temp_dir_obj.cleanup()
 
 
 def probe_powerpoint_playback(
@@ -550,158 +832,17 @@ def probe_powerpoint_playback(
     max_slides: int = 8,
     keep_video: bool = False,
 ) -> dict[str, Any]:
-    """在 Windows 桌面真实启动 PowerPoint F5 放映并录屏分析帧率与黑闪/掉帧。"""
-    deck_path = Path(pptx_path)
-    if not deck_path.is_file():
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": f"PPTX 文件不存在: {deck_path}",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-
-    if sys.platform != "win32":
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": f"当前平台 ({sys.platform}) 非 Windows，跳过 PowerPoint COM 真机放映采集。",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-
-    ffmpeg_bin, ffprobe_bin = find_ffmpeg_bins()
-    if not ffmpeg_bin or not ffprobe_bin:
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": "未找到 ffmpeg 或 ffprobe，无法执行 gdigrab 录屏分析。",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-
-    ps_bin = shutil.which("powershell.exe") or shutil.which("powershell")
-    if not ps_bin:
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": "未找到 powershell.exe，无法驱动 PowerPoint COM。",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-
-    temp_dir_obj: tempfile.TemporaryDirectory[str] | None = None
-    if out_dir is not None:
-        work_dir = Path(out_dir)
-        work_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        temp_dir_obj = tempfile.TemporaryDirectory(prefix="yf_ppt_probe_")
-        work_dir = Path(temp_dir_obj.name)
-
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    out_mp4 = work_dir / f"{deck_path.stem}.playback.{timestamp}.mp4"
-    ps_script = _build_windows_probe_script(
-        pptx_path=deck_path,
-        out_mp4=out_mp4,
-        ffmpeg_bin=ffmpeg_bin,
+    """向后兼容入口：在 Windows 桌面启动 PowerPoint F5 放映并分析。"""
+    return probe_playback(
+        pptx_path,
+        out_dir=out_dir,
         step_interval_sec=step_interval_sec,
         fps=fps,
         max_slides=max_slides,
+        keep_video=keep_video,
+        host="powerpoint",
+        capture="gdigrab" if fps <= 30 else "auto",
     )
-
-    timeout_sec = max(30.0, (max_slides + 2) * step_interval_sec + 30.0)
-    ps_file = work_dir / f".yf_probe_{timestamp}.ps1"
-    try:
-        ps_file.write_bytes(("\ufeff" + ps_script + "\n").encode("utf-8"))
-        proc = subprocess.run(
-            [ps_bin, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_file)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
-        stdout_text = proc.stdout or ""
-        stderr_text = proc.stderr or ""
-
-        if proc.returncode != 0:
-            return {
-                "ok": False,
-                "status": "unmeasured",
-                "reason": f"PowerPoint COM 采集失败 (code={proc.returncode}): {stderr_text.strip() or stdout_text.strip()}",
-                "measured_fps": None,
-                "backend": "powerpoint_com_gdigrab",
-            }
-
-        if not out_mp4.is_file() or out_mp4.stat().st_size == 0:
-            return {
-                "ok": False,
-                "status": "unmeasured",
-                "reason": "录屏文件未生成或为空。",
-                "measured_fps": None,
-                "backend": "powerpoint_com_gdigrab",
-            }
-
-        expected_steps: int | None = None
-        m_steps = re.search(r"YF_PPT_PROBE_STEPS=(\d+)", stdout_text)
-        if m_steps:
-            expected_steps = int(m_steps.group(1))
-
-        analysis = analyze_recording_video(out_mp4, expected_transitions=expected_steps)
-        analysis["backend"] = "powerpoint_com_gdigrab"
-        analysis["pptx_path"] = str(deck_path)
-        analysis["playback_telemetry"] = {
-            "status": analysis.get("status"),
-            "backend": "powerpoint_com_gdigrab",
-            "measured_fps": analysis.get("measured_fps"),
-            "effective_motion_fps": analysis.get("effective_motion_fps"),
-            "dropped_frame_ratio": analysis.get("dropped_frame_ratio"),
-            "black_flash_frames": analysis.get("black_flash_frames"),
-            "white_flash_frames": analysis.get("white_flash_frames"),
-            "detected_transitions": analysis.get("detected_transitions"),
-            "verdict": analysis.get("verdict"),
-        }
-        if not keep_video and out_dir is None:
-            analysis["video_kept"] = False
-        else:
-            analysis["video_kept"] = keep_video or out_dir is not None
-            if not keep_video and out_mp4.is_file():
-                try:
-                    out_mp4.unlink()
-                    analysis["video_kept"] = False
-                except OSError:
-                    pass
-        return analysis
-    except subprocess.TimeoutExpired:
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": f"PowerPoint 真机放映采集超时（>{timeout_sec:.0f}s）。",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-    except Exception as exc:
-        return {
-            "ok": False,
-            "status": "unmeasured",
-            "reason": f"真机放映采集异常: {exc}",
-            "measured_fps": None,
-            "backend": "powerpoint_com_gdigrab",
-        }
-    finally:
-        try:
-            ps_file.unlink(missing_ok=True)
-        except OSError:
-            pass
-        if temp_dir_obj is not None:
-            if keep_video and out_mp4.is_file():
-                preserved = Path.cwd() / out_mp4.name
-                try:
-                    shutil.copy2(out_mp4, preserved)
-                except OSError:
-                    pass
-            temp_dir_obj.cleanup()
 
 
 def merge_telemetry_into_report(
@@ -763,11 +904,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     p_analyze.add_argument("--json", action="store_true", help="输出完整 JSON")
 
-    p_live = subparsers.add_parser("live", help="Windows 真机启动 PowerPoint 放映录屏并分析")
+    p_live = subparsers.add_parser("live", help="Windows 真机启动 PowerPoint/WPS 放映录屏并分析")
     p_live.add_argument("pptx", help="PPTX 文件路径")
     p_live.add_argument("--out-dir", default=None, help="录屏输出目录")
     p_live.add_argument("--step-sec", type=float, default=1.6, help="每页停留秒数")
-    p_live.add_argument("--fps", type=int, default=30, help="录屏帧率")
+    p_live.add_argument("--fps", type=int, default=30, help="录屏帧率（5–120，>30 自动优先 ddagrab）")
+    p_live.add_argument("--host", choices=HOST_CHOICES, default="auto", help="桌面放映宿主（auto|powerpoint|wps）")
+    p_live.add_argument("--capture", choices=CAPTURE_CHOICES, default="auto", help="桌面录屏后端（auto|ddagrab|gdigrab）")
     p_live.add_argument("--max-slides", type=int, default=8, help="最大采样页数")
     p_live.add_argument("--keep-video", action="store_true", help="保留录屏 MP4 文件")
     p_live.add_argument(
@@ -790,13 +933,15 @@ def main(argv: list[str] | None = None) -> int:
             expected_transitions=args.expected_transitions,
         )
     elif args.command == "live":
-        result = probe_powerpoint_playback(
+        result = probe_playback(
             args.pptx,
             out_dir=args.out_dir,
             step_interval_sec=args.step_sec,
             fps=args.fps,
             max_slides=args.max_slides,
             keep_video=args.keep_video,
+            host=args.host,
+            capture=args.capture,
         )
         if args.update_report:
             merge_telemetry_into_report(args.update_report, result)

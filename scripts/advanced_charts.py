@@ -26,6 +26,12 @@ from _adv_charts_v43 import (
     render_v43_chart_svg,
     validate_v43_chart_spec,
 )
+from _adv_charts_v47 import (
+    V47_ADV_CHART_KINDS,
+    add_v47_native_chart,
+    render_v47_chart_svg,
+    validate_v47_chart_spec,
+)
 
 ADVANCED_CHART_KINDS: tuple[str, ...] = (
     "slope",
@@ -34,6 +40,7 @@ ADVANCED_CHART_KINDS: tuple[str, ...] = (
     "small_multiples",
     *EXTRA_ADV_CHART_KINDS,
     *V43_ADV_CHART_KINDS,
+    *V47_ADV_CHART_KINDS,
 )
 _ADV_KIND_SET: frozenset[str] = frozenset(ADVANCED_CHART_KINDS)
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -226,6 +233,8 @@ def validate_advanced_chart_spec(spec: dict[str, Any]) -> dict[str, Any]:
         validate_v33_chart_spec(spec)
     elif kind in V43_ADV_CHART_KINDS:
         validate_v43_chart_spec(spec)
+    elif kind in V47_ADV_CHART_KINDS:
+        validate_v47_chart_spec(spec)
     return spec
 
 
@@ -284,6 +293,8 @@ def render_advanced_chart_svg(
         return render_v33_chart_svg(spec, tok, width=max(320.0, float(width)), height=max(220.0, float(height)))
     if kind in V43_ADV_CHART_KINDS:
         return render_v43_chart_svg(spec, tok, width=max(320.0, float(width)), height=max(220.0, float(height)))
+    if kind in V47_ADV_CHART_KINDS:
+        return render_v47_chart_svg(spec, tok, width=max(320.0, float(width)), height=max(220.0, float(height)))
     unit = _clean_text(spec.get("unit") or "")
     title = _clean_text(spec.get("title") or "").strip()
     w, h = max(320.0, float(width)), max(220.0, float(height))
@@ -598,6 +609,21 @@ def add_advanced_chart(
         )
     if kind in V43_ADV_CHART_KINDS:
         return add_v43_native_chart(
+            kind,
+            slide,
+            spec,
+            tok,
+            x * px / 914400.0,
+            y * py / 914400.0,
+            w * px / 914400.0,
+            h * py / 914400.0,
+            px,
+            py,
+            font_name,
+            helpers={"clear_shadow": _clear_shadow, "set_run_style": _set_run_style},
+        )
+    if kind in V47_ADV_CHART_KINDS:
+        return add_v47_native_chart(
             kind,
             slide,
             spec,
