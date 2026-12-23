@@ -2,9 +2,9 @@
 
 本文档承接 v3.0 进阶能力，保持常规首稿入口极简；仅在需要下列能力时按节查阅。
 
-## 1. 20 套策展色板与单图/单色 OKLCH 设计系统
+## 1. 21 套策展色板与单图/单色 OKLCH 设计系统
 
-- `scripts/motion_kit/palette.py` 内置 **20 套**非 Tailwind 策展色板：在 v3.0.0–v4.2.0 的 19 套（含 4 套中式氛围与 `swiss-grid`）基础上，v4.6.0 新增第 20 套 Apple/Linear 级哑光深炭灰色板 `matte-graphite`（`#141414` 哑光炭灰底 + `#F5F5F7` 纯白主字 + `#C8D1DF` 冷银镀铬高光）。
+- `scripts/motion_kit/palette.py` 内置 **21 套**非 Tailwind 策展色板：在 v4.6.0 新增 `matte-graphite` 后，v4.9.0 新增第 21 套五百强董事会深蓝色板 `executive-navy`（`#FAFBFD` 纯白微冷底 + `#0F1F38` 深海蓝主墨 + `#0B4F8A` 机构蓝强调 + `#B85A1B` 节制焦铜）。
 - 从参考图或单枚品牌主色一键生成色盲友好、零 Tailwind 且双向 WCAG 达标的 `web/theme.json`：
 
 ```powershell
@@ -39,7 +39,7 @@ python -X utf8 "<skill>/scripts/extract_palette.py" --seed-hex "#1D4E89" --polar
 ## 5. 高阶出版图表、10 类原生图解、原生公式与代码
 
 - **8 类高阶图表（`slides[].advanced_charts[]`）**：`slope`（斜坡图）、`dumbbell`（哑铃图）、`waterfall`（瀑布桥图）、`small_multiples`（小多图共享刻度网格）、`combo`（原生柱状+折线双轴组合图，v3.3.0）、`heatmap`（原生低饱和热力评分矩阵，v3.3.0）、`gantt`（项目里程碑甘特路线图，v4.3.0）与 `funnel`（幂律收敛转化漏斗图，v4.3.0），均配网页 SVG / PPTX 原生双端同步与逐页极性自适应色板。
-- **10 类原生图解（`slides[].diagrams[]`）**：在 `flow`/`layers`/`matrix`/`timeline` 外新增 `architecture`（含纵贯总柱）、`funnel`、`cycle`、`tree`、`hub_spoke`、`swimlane`，支持 `check_diagram_overflow` 密度自检。
+- **13 类原生图解（`slides[].diagrams[]`）**：在 `flow`/`layers`/`matrix`/`timeline` 外含 `architecture`、`funnel`、`cycle`、`tree`、`hub_spoke`、`swimlane`，以及 v4.9.0 新增 **`strategy_house`（五百强战略屋）**、**`quadrant`（二维战略象限）**、**`harvey_matrix`（五档矢量哈维球评估矩阵）**，全数支持纯标准库 SVG 与原生可编辑 OOXML 双端直出；`scene_recipes.py` 扩至 **16 套配方**（新增 `flagship-bento-grid`、`mbb-executive-grid`、`harvey-matrix-compare`）。
 - **原生 OMML 公式与多 Run 高亮代码（`slides[].math_blocks[]` / `slides[].code_blocks[]`）**：零 TeXLive 依赖，常见 LaTeX 语法直出可双击编辑 `<m:oMath>`；代码块编译为单文本框多 `<a:r>` 彩色等宽可复制代码，支持 `data-yf-math` / `data-yf-code` DOM 槽位对齐。
 
 ## 6. 原生点击步进、双屏演讲台、真机 COM 导图与增量构建

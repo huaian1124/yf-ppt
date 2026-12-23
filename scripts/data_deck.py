@@ -26,6 +26,7 @@ SCHEMA_VERSION = "yf-data-deck/v1"
 SUPPORTED_ATMOSPHERES: tuple[str, ...] = (
     "matte-graphite",
     "apple-mist",
+    "executive-navy",
     "swiss-grid",
     "cinema-dusk",
     "xuan-paper",

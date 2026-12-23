@@ -63,6 +63,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v460_kinetic_ui_and_procedural_art",
     "test_v470_sankey_radar_brand_audit_probe",
     "test_v480_data_deck_brand_repair_and_pw_pool",
+    "test_v490_fortune500_bento_and_competition_visuals",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )

@@ -1,4 +1,10 @@
-# yf-PPT v4.8.0
+# yf-PPT v4.9.0
+
+## v4.9.0 五百强高管汇报 × 旗舰发布会 Bento × 国赛金奖画面体系整合
+
+- **3 类五百强与国赛权威原生可编辑图解（`scripts/_diagram_layouts_v49.py` + `native_diagrams.py`，共 13 类）**：100% 纯 Python 标准库 SVG（兼容 `python -S`）与 100% 原生可编辑 OOXML 形状（含 `<a:custGeom>` 建筑屋顶与五档矢量哈维球扇形，零位图光栅化），新增 **`strategy_house`（五百强战略屋：愿景顶盖 + 2–5 战略支柱 + 使能基座）**、**`quadrant`（二维战略象限图：4 象限 + 右上微染高亮 + 防碰撞竞品气泡）** 与 **`harvey_matrix`（五档矢量哈维球评估矩阵 + 我方优势列高亮）**。
+- **3 套标志性视觉版式配方（`scripts/_recipes_v49.py` + `scene_recipes.py`，共 16 套）**：新增 **`flagship-bento-grid`（苹果/华为发布会级非对称 Bento Grid 总览页）**、**`mbb-executive-grid`（世界五百强/麦肯锡结论先行 Action Title + RAG 证据卡/双栏剖析 + 强制 `Source:` 出处页脚）** 与 **`harvey-matrix-compare`（五百强供应商评审 & 互联网+/挑战杯国赛金奖竞品“降维打击”矩阵页）**。
+- **第 21 套零 Tailwind 策展色板 `executive-navy`**：纯白微冷画布 `#FAFBFD` + 董事会深海蓝 `#0F1F38` + 机构蓝 `#0B4F8A` + 焦铜 `#B85A1B`（正文对比度 `~15.5:1`，52 组全量强门禁 `< 15s`、首稿入口保持 `5,768 B <= 5,800 B` 零增长）。
 
 ## v4.8.0 多 Sheet Excel/CSV 一键整稿、企业品牌自动收敛闭环与 Playwright 并发限流提速
 

@@ -18,8 +18,14 @@ from _diagram_layouts_v3 import (
     check_diagram_overflow,
     render_extra_diagram_svg,
 )
+from _diagram_layouts_v49 import (
+    V49_DIAGRAM_KINDS,
+    add_v49_native_diagram,
+    render_v49_diagram_svg,
+    validate_v49_diagram_spec,
+)
 
-DIAGRAM_KINDS = ("flow", "layers", "matrix", "timeline") + EXTRA_DIAGRAM_KINDS
+DIAGRAM_KINDS = ("flow", "layers", "matrix", "timeline") + EXTRA_DIAGRAM_KINDS + V49_DIAGRAM_KINDS
 
 _DEFAULT_LIGHT_TOKENS = {
     "surface": "FFFFFF",
@@ -116,6 +122,8 @@ def validate_diagram_spec(spec: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"核心辐射图解 {diag_id} 需包含 {min_hs}–7 个节点（当前 {len(items)} 个）。")
     if kind == "swimlane" and not (2 <= len(items) <= 4):
         raise ValueError(f"泳道图解 {diag_id} 需包含 2–4 条角色泳道（当前 {len(items)} 条）。")
+    if kind in V49_DIAGRAM_KINDS:
+        validate_v49_diagram_spec(spec)
     box = spec.get("box")
     if box is not None:
         if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(
@@ -343,6 +351,8 @@ def render_diagram_svg(spec: dict[str, Any], *, palette: dict[str, Any] | None =
                 parts.append(_svg_text(qx + 14, card_top + 66 + li * 24, ln, size=17, fill=tok["muted"]))
     elif kind in EXTRA_DIAGRAM_KINDS:
         parts.extend(render_extra_diagram_svg(kind, spec, tok, 24.0, top_y, w - 48.0, area_h, hl))
+    elif kind in V49_DIAGRAM_KINDS:
+        parts.extend(render_v49_diagram_svg(kind, spec, tok, 24.0, top_y, w - 48.0, area_h, hl))
 
     label = escape(title or f"{kind} diagram")
     return (
@@ -784,6 +794,19 @@ def add_native_diagram(
     elif kind in EXTRA_DIAGRAM_KINDS:
         created.extend(
             add_extra_native_diagram(
+                kind, slide, spec, tok, x, top_y, w, area_h, px, py, hl, font_name, prefix,
+                helpers={
+                    "add_card": _add_card,
+                    "add_arrow": _add_arrow_connector,
+                    "write_lines": _write_card_lines,
+                    "apply_font": _apply_font,
+                    "clear_shadow": _clear_shadow,
+                },
+            )
+        )
+    elif kind in V49_DIAGRAM_KINDS:
+        created.extend(
+            add_v49_native_diagram(
                 kind, slide, spec, tok, x, top_y, w, area_h, px, py, hl, font_name, prefix,
                 helpers={
                     "add_card": _add_card,

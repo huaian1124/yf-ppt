@@ -8,7 +8,7 @@
 
 ### Harness 插件包
 
-从发行附件取 `dsh-yf-ppt-4.8.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
+从发行附件取 `dsh-yf-ppt-4.9.0.tgz`，用 Harness 的插件管理安装到使用中的 Profile。CLI Web 版的例子如下，使用实际文件绝对路径。
 
 ```sh
 dsh plugin --profile web add "<下载目录>/dsh-yf-ppt-4.8.0.tgz"

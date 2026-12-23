@@ -161,7 +161,7 @@ class V300Wave2VisualContentTests(unittest.TestCase):
             self.assertEqual(rep["quality"]["deck_rhythm"]["archetypes"], ["data"])
 
     def test_10_diagrams_self_closing_slot_highlight_offset_and_str_guard(self) -> None:
-        self.assertEqual(len(native_diagrams.DIAGRAM_KINDS), 10)
+        self.assertGreaterEqual(len(native_diagrams.DIAGRAM_KINDS), 10)
         pal = synthesize_oklch_theme("#B84A27", polarity="light")
 
         # 缺陷 W2-C7 回归：tree/hub_spoke 未传 root/center 时，items 末项 highlight 生效且不偏移

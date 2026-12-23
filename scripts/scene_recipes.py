@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from _recipes_extended import EXTENDED_RECIPE_CATALOG, build_extended_renderers
+from _recipes_v49 import V49_RECIPE_CATALOG, build_v49_renderers
 
 # ---------------------------------------------------------------------------
 # 字体栈与全局画布常量（严格遵守 1920x1080 基准与字号底线）
@@ -164,6 +165,25 @@ ATMOSPHERE_TOKENS: dict[str, dict[str, Any]] = {
         "scrim_end": "rgba(20, 20, 20, 0.00)",
         "fallback_gradient": "linear-gradient(135deg, #1E1E22 0%, #141414 55%, #1A1D24 100%)",
     },
+    "executive-navy": {
+        "name": "executive-navy",
+        "label": "五百强深蓝",
+        "is_dark": False,
+        "bg": "#FAFBFD",
+        "surface": "#F0F4F9",
+        "surface_alt": "#E4ECF5",
+        "text": "#0F1F38",
+        "text_secondary": "#3B4D66",
+        "text_muted": "#4E6078",
+        "accent": "#0B4F8A",
+        "accent_secondary": "#B85A1B",
+        "hairline": "rgba(15, 31, 56, 0.16)",
+        "hairline_strong": "rgba(11, 79, 138, 0.52)",
+        "scrim_start": "rgba(250, 251, 253, 0.96)",
+        "scrim_mid": "rgba(250, 251, 253, 0.78)",
+        "scrim_end": "rgba(250, 251, 253, 0.08)",
+        "fallback_gradient": "linear-gradient(135deg, #EDF2F8 0%, #FAFBFD 52%, #DCE6F2 100%)",
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -236,6 +256,7 @@ RECIPE_CATALOG: dict[str, dict[str, Any]] = {
         "requires_image": True,
     },
     **EXTENDED_RECIPE_CATALOG,
+    **V49_RECIPE_CATALOG,
 }
 
 
@@ -1331,21 +1352,21 @@ def _render_finale_fade(
     return body, ["stage-canvas", "dial-photo", "accent-rule"]
 
 
-_EXTENDED_RENDERERS = build_extended_renderers(
-    {
-        "_esc": _esc,
-        "_esc_attr": _esc_attr,
-        "_estimate_title_lines": _estimate_title_lines,
-        "_get_rail_tabs": _get_rail_tabs,
-        "_normalize_items": _normalize_items,
-        "_render_footer": _render_footer,
-        "_render_media_layer": _render_media_layer,
-        "_render_rail_header": _render_rail_header,
-        "FONT_DISPLAY": FONT_DISPLAY,
-        "FONT_NUM": FONT_NUM,
-        "FONT_SANS": FONT_SANS,
-    }
-)
+_SHARED_RECIPE_HELPERS = {
+    "_esc": _esc,
+    "_esc_attr": _esc_attr,
+    "_estimate_title_lines": _estimate_title_lines,
+    "_get_rail_tabs": _get_rail_tabs,
+    "_normalize_items": _normalize_items,
+    "_render_footer": _render_footer,
+    "_render_media_layer": _render_media_layer,
+    "_render_rail_header": _render_rail_header,
+    "FONT_DISPLAY": FONT_DISPLAY,
+    "FONT_NUM": FONT_NUM,
+    "FONT_SANS": FONT_SANS,
+}
+_EXTENDED_RENDERERS = build_extended_renderers(_SHARED_RECIPE_HELPERS)
+_V49_RENDERERS = build_v49_renderers(_SHARED_RECIPE_HELPERS)
 _render_swiss_data_poster = _EXTENDED_RENDERERS["swiss-data-poster"]
 _render_swiss_split_grid = _EXTENDED_RENDERERS["swiss-split-grid"]
 _render_dual_visual_compare = _EXTENDED_RENDERERS["dual-visual-compare"]
@@ -1361,6 +1382,7 @@ _RENDERERS = {
     "data-focus": _render_data_focus,
     "finale-fade": _render_finale_fade,
     **_EXTENDED_RENDERERS,
+    **_V49_RENDERERS,
 }
 
 
@@ -1387,7 +1409,7 @@ def render_recipe_slide(
         valid = ", ".join(sorted(RECIPE_CATALOG.keys()))
         raise ValueError(f"未知版式配方: {recipe_key!r}，可选配方: {valid}")
 
-    safe_spec = spec if isinstance(spec, dict) else {}
+    safe_spec = dict(spec) if isinstance(spec, dict) else {}
     meta = deck_meta if isinstance(deck_meta, dict) else {}
     catalog_entry = RECIPE_CATALOG[recipe_key]
     palette_name = safe_spec.get("palette") or safe_spec.get("atmosphere") or catalog_entry["default_palette"]
@@ -1395,6 +1417,7 @@ def render_recipe_slide(
 
     renderer = _RENDERERS[recipe_key]
     body_inner, anchors = renderer(safe_spec, palette, int(page), max(1, int(total)), meta)
+    auto_diagrams = safe_spec.pop("_auto_diagrams", None)
     slide_html = _wrap_slide_html(
         page=int(page),
         palette=palette,
@@ -1430,6 +1453,11 @@ def render_recipe_slide(
             bucket.append(safe_spec["chart"])
     if isinstance(safe_spec.get("diagram"), dict):
         slide_meta_entry.setdefault("diagrams", []).append(safe_spec["diagram"])
+    if isinstance(auto_diagrams, list):
+        bucket_d = slide_meta_entry.setdefault("diagrams", [])
+        for ad in auto_diagrams:
+            if isinstance(ad, dict) and not any(isinstance(x, dict) and x.get("id") == ad.get("id") for x in bucket_d):
+                bucket_d.append(ad)
     if isinstance(safe_spec.get("math_block"), dict):
         slide_meta_entry.setdefault("math_blocks", []).append(safe_spec["math_block"])
     return slide_html, slide_meta_entry

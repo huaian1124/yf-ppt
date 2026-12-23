@@ -46,6 +46,7 @@
 - `layers`：2–5 层技术/业务架构栈，每项含 `label` 与 `modules: [...]`。
 - `matrix`：恰好 4 象限的 2×2 对比矩阵，可选 `x_label`、`y_label`，每项含 `title`、`body`、可选 `tag`。
 - `timeline`：2–6 节点横向里程碑，每项含 `date`、`title`、`body`。
+- 进阶 9 类（`architecture`/`funnel`/`cycle`/`tree`/`hub_spoke`/`swimlane`，以及 v4.9.0 新增 `strategy_house` 五百强战略屋、`quadrant` 二维战略象限、`harvey_matrix` 哈维球评估矩阵）均遵循同一 DOM Slot 与纯标准库 SVG / 原生 OOXML 双端同步机制。
 
 ## 4. 矢量保真与版面防撞自动门禁
 

@@ -95,6 +95,16 @@ _BUILTIN_PALETTES: dict[str, dict[str, str]] = {
         "accent": "#002FA7",
         "accent2": "#B83B1D",
     },
+    "executive-navy": {
+        "name": "executive-navy",
+        "polarity": "light",
+        "bg": "#FAFBFD",
+        "surface": "#F0F4F9",
+        "ink": "#0F1F38",
+        "muted": "#4E6078",
+        "accent": "#0B4F8A",
+        "accent2": "#B85A1B",
+    },
 }
 
 
