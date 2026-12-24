@@ -238,6 +238,9 @@ def audit(
 
     visible_list = [s for s in deck.slides if s._element.get("show") not in ("0", "false")]
     total_visible = len(visible_list)
+    _visible_trans = [_detect_transition(s._element) for s in visible_list[1:]]
+    _deck_has_morph = "morph" in _visible_trans
+    _deck_fade_count = sum(1 for t in _visible_trans if t == "fade")
     transition_kinds: set[str] = set()
     organic_primitives: set[str] = set()
     hero_morph_count = 0
@@ -780,11 +783,23 @@ def audit(
             subject_pairs: list[dict] = []
             movement = []
             moving_pictures = []
+            is_breath_fade = (
+                trans_kind == "fade"
+                and _deck_has_morph
+                and total_visible >= 4
+                and _deck_fade_count <= max(2, total_visible // 2)
+            )
             if trans_kind in ("prism", "push", "wipe", "zoom", "blinds") or (
                 trans_kind == "fade" and page == len(deck.slides) and has_timing and total_visible >= 4
-            ):
+            ) or is_breath_fade:
                 rhythm_pairs += 1
                 transition_kinds.add(trans_kind)
+                if trans_kind == "fade":
+                    fade_el = slide._element.find("p:transition/p:fade", NS)
+                    if fade_el is not None and fade_el.get("thruBlk") in ("1", "true"):
+                        warnings.append(
+                            f"第 {prior_page}→{page} 页淡入淡出启用了 thruBlk=1（会经过黑屏闪帧），请改为 thruBlk=0 纯交叉淡化。"
+                        )
                 if trans_kind == "prism":
                     warnings.append(
                         f"第 {prior_page}→{page} 页使用 prism，请改用 Morph。百叶只用于首尾。"

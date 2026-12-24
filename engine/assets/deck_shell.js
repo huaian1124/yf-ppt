@@ -20,9 +20,26 @@
       const EASE_MORPH = 'cubic-bezier(0.37, 0, 0.34, 1)';
       const MOTION_PRESETS = {
         none: { fade: 0, push: 0, morph: 0, enter: 0, stagger: 0, slideScale: 1 },
-        refined: { fade: 340, push: 420, morph: 900, enter: 380, stagger: 75, slideScale: 0.996 },
-        cinematic: { fade: 460, push: 540, morph: 1020, enter: 480, stagger: 95, slideScale: 0.988 },
+        refined: { fade: 480, push: 420, morph: 900, enter: 380, stagger: 75, slideScale: 0.996 },
+        cinematic: { fade: 640, push: 540, morph: 1020, enter: 480, stagger: 95, slideScale: 0.988 },
       };
+
+      // 非截图态下将 data-pptx-rot 同步映射到实时渲染旋转，使离线网页与 PowerPoint 真旋转双端一致
+      function syncLivePptxRotations() {
+        if (document.body.classList.contains('capture-mode')) return;
+        const rotEls = stage.querySelectorAll('[data-pptx-rot]');
+        for (let i = 0; i < rotEls.length; i++) {
+          const el = rotEls[i];
+          const deg = parseFloat(el.getAttribute('data-pptx-rot') || '');
+          if (!Number.isFinite(deg)) continue;
+          const inlineTf = (el.style.transform || '').trim();
+          if (!/\brotate\(/i.test(inlineTf)) {
+            el.style.transform = (inlineTf ? inlineTf + ' ' : '') + `rotate(${deg}deg)`;
+            el.style.transformOrigin = el.style.transformOrigin || 'center center';
+          }
+        }
+      }
+      syncLivePptxRotations();
 
       let activeAnimations = [];
       let cleanupCallbacks = [];
@@ -468,7 +485,9 @@
               sy = u;
             }
             const baseTf = csTo.transform && csTo.transform !== 'none' ? csTo.transform : '';
-            const parseRotDeg = (tf) => {
+            const parseRotDeg = (el, tf) => {
+              const attrDeg = parseFloat(el.getAttribute('data-pptx-rot') || '');
+              if (Number.isFinite(attrDeg)) return attrDeg;
               if (!tf || tf === 'none') return 0;
               const m = tf.match(/matrix(?:3d)?\(([^)]+)\)/);
               if (!m) return 0;
@@ -476,7 +495,7 @@
               if (p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return 0;
               return Math.atan2(p[1], p[0]) * 180 / Math.PI;
             };
-            let dRot = parseRotDeg(csFrom.transform) - parseRotDeg(csTo.transform);
+            let dRot = parseRotDeg(pair.fromEl, csFrom.transform) - parseRotDeg(pair.toEl, csTo.transform);
             if (dRot > 180) dRot -= 360;
             if (dRot < -180) dRot += 360;
             const rotPart = Math.abs(dRot) > 0.05 ? ` rotate(${dRot.toFixed(2)}deg)` : '';

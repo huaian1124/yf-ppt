@@ -1138,6 +1138,7 @@ def _build_slide_from_extracted(
     font_profile: str = "auto",
     wrap_mode: str = "reflow",
     using_template: bool = False,
+    morph_chapter: int = 0,
 ) -> tuple[dict[str, Any], set[str]]:
     slide = prs.slides.add_slide(blank_layout)
     if using_template:
@@ -1250,18 +1251,20 @@ def _build_slide_from_extracted(
         mid = str(m.get("morphId") or "").strip()
         item_kind = str(item_obj.get("kind") or "shape")
         if mid:
-            curr_morph_ids.add(mid)
+            ch_prefix = f"f{morph_chapter}-" if morph_chapter > 0 else ""
+            scoped_mid = f"{ch_prefix}{mid}"
+            curr_morph_ids.add(scoped_mid)
             for sh_idx, sh in enumerate(created_shapes):
-                primary_name = f"!!{mid}"
+                primary_name = f"!!{scoped_mid}"
                 if m.get("counter") and sh.has_text_frame:
                     prop = sh._element.xpath("./*/p:cNvPr")[0]
                     prop.set("descr", (prop.get("descr", "") + " yf-counter=1").strip())
                 if sh_idx == 0 and primary_name not in used_morph_names:
                     chosen_name = primary_name
                 else:
-                    ck = (mid, item_kind)
+                    ck = (scoped_mid, item_kind)
                     morph_kind_counts[ck] = morph_kind_counts.get(ck, 0) + 1
-                    chosen_name = f"!!{mid}__{item_kind}_{morph_kind_counts[ck]}"
+                    chosen_name = f"!!{scoped_mid}__{item_kind}_{morph_kind_counts[ck]}"
                 used_morph_names.add(chosen_name)
                 try:
                     sh.name = chosen_name
@@ -1531,8 +1534,9 @@ def _build_slide_from_extracted(
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["push"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
             else:
+                # 桌面 PowerPoint 原生 <p:fade> 会首帧坠黑，通过零共享锚点 GPU <p159:morph> 实现 0 黑闪纯光学交叉淡化
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg["fade"]
-                applied_transition = _apply_slide_transition(slide, "fade", t_dur)
+                applied_transition = _apply_slide_transition(slide, "crossfade", t_dur)
 
     effective_anim_entries = [
         e
@@ -1778,6 +1782,7 @@ def build_pptx_from_manifest(
 
     per_slide_stats: list[dict[str, Any]] = []
     prev_morph_ids: set[str] = set()
+    morph_chapter = 0
 
     with tempfile.TemporaryDirectory(prefix="manifest2pptx-") as tmp_str:
         tmp_dir = Path(tmp_str)
@@ -1805,6 +1810,8 @@ def build_pptx_from_manifest(
                     default_layout=blank_layout,
                     explicit_global_layout=bool(template_layout),
                 )
+            if s_idx > 1 and str(slide_data.get("transition") or "auto").strip().lower() in ("fade", "crossfade", "dissolve"):
+                morph_chapter += 1
             stats, prev_morph_ids = _build_slide_from_extracted(
                 prs,
                 page_layout,
@@ -1819,6 +1826,7 @@ def build_pptx_from_manifest(
                 font_profile=font_profile,
                 wrap_mode=wrap_mode,
                 using_template=template_path is not None,
+                morph_chapter=morph_chapter,
             )
             per_slide_stats.append(stats)
 
@@ -2219,6 +2227,7 @@ def compile_html_to_pptx(
                 }
 
                 prev_morph_ids: set[str] = set()
+                morph_chapter = 0
                 cached_by_idx: dict[int, dict[str, Any]] = {}
                 cached_slide_fps: dict[str, str] = {}
                 incremental_used = False
@@ -2275,6 +2284,8 @@ def compile_html_to_pptx(
                             default_layout=blank_layout,
                             explicit_global_layout=bool(template_layout),
                         )
+                    if s_idx > 1 and str(extracted.get("transition") or "auto").strip().lower() in ("fade", "crossfade", "dissolve"):
+                        morph_chapter += 1
                     stats, prev_morph_ids = _build_slide_from_extracted(
                         prs,
                         page_layout,
@@ -2289,6 +2300,7 @@ def compile_html_to_pptx(
                         font_profile=font_profile,
                         wrap_mode=wrap_mode,
                         using_template=template_path is not None,
+                        morph_chapter=morph_chapter,
                     )
                     per_slide_stats.append(stats)
 

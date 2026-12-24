@@ -3,14 +3,124 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from typing import Any
 
-from pptx.enum.shapes import MSO_SHAPE_TYPE
+try:
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+except ImportError:  # pragma: no cover - python -S 纯标准库路由兼容
+    MSO_SHAPE_TYPE = None
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _ENGINE = _SCRIPT_DIR.parent / "engine" / "scripts"
 if str(_ENGINE) not in sys.path:
     sys.path.append(str(_ENGINE))
-from morph_geometry import change, duration
+try:
+    from morph_geometry import change, duration
+except ImportError:  # pragma: no cover
+    change = duration = None
+
+
+def _hex_is_dark(raw: Any) -> bool | None:
+    """判断 6 位/3 位十六进制背景是否为深色极性（纯标准库，兼容 python -S）。"""
+    s = str(raw or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        return None
+    try:
+        r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        return None
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 < 0.45
+
+
+def plan_morph_fade_rhythm(
+    slides_meta: list[dict[str, Any]],
+    *,
+    motion: str = "cinematic",
+    max_morph_run: int = 4,
+    fade_dur_ms: int = 680,
+    finale_fade_dur_ms: int = 760,
+) -> list[dict[str, Any]]:
+    """为多页演示规划「平滑 × 零黑闪纯淡入淡出」呼吸节奏（纯标准库，不覆盖显式 transition）。
+
+    规则：
+    - 第 1 页保持 `none`；
+    - 主题簇内默认使用 `morph`（平滑主体运镜）；
+    - 在以下呼吸节点自动插入 `fade`（对应 OOXML `<p:fade thruBlk="0"/>`，零黑闪交叉淡化）：
+      1) 相邻页明暗底色极性反转（dark ↔ light）且当前页非首个暗幕跃迁或已连续平滑 >= 2 页；
+      2) 角色为 `manifesto` / `divider` / `statement` / `finale` / `finale_decision` 的章节休止与收官页；
+      3) 连续 `morph` 达到 `max_morph_run`（默认 4）次时主动插入一次淡入淡出呼吸；
+    - 若整稿 <= 3 页或用户显式指定了 `transition`（非空且非 `"auto"`），严格尊重原设置。
+    """
+    if not isinstance(slides_meta, list) or not slides_meta:
+        return []
+    preset = str(motion or "cinematic").strip().lower()
+    total = len(slides_meta)
+    if preset == "none":
+        return [{"transition": "none", "transition_dur": None, "reason": "static"} for _ in slides_meta]
+
+    breath_roles = {"manifesto", "statement", "divider", "finale", "finale_decision"}
+    limit = max(2, int(max_morph_run))
+    plan: list[dict[str, Any]] = []
+    morph_streak = 0
+    prev_dark: bool | None = None
+
+    for idx, entry in enumerate(slides_meta):
+        meta = entry if isinstance(entry, dict) else {}
+        cur_dark = meta.get("is_dark")
+        if not isinstance(cur_dark, bool):
+            pol = str(meta.get("polarity") or "").strip().lower()
+            if pol in ("dark", "light"):
+                cur_dark = pol == "dark"
+            else:
+                cur_dark = _hex_is_dark(meta.get("bg"))
+
+        explicit_raw = str(meta.get("transition") or "").strip().lower()
+        explicit_dur = meta.get("transition_dur")
+        role = str(meta.get("role") or "").strip().lower()
+        recipe = str(meta.get("recipe") or "").strip().lower()
+
+        if idx == 0:
+            chosen = explicit_raw if explicit_raw and explicit_raw != "auto" else "none"
+            plan.append({"transition": chosen, "transition_dur": explicit_dur, "reason": "cover"})
+            prev_dark = cur_dark
+            continue
+
+        if explicit_raw and explicit_raw != "auto":
+            chosen = explicit_raw
+            reason = "explicit"
+            dur = explicit_dur
+        else:
+            is_last = idx == total - 1
+            pol_flip = prev_dark is not None and cur_dark is not None and prev_dark != cur_dark
+            is_breath_role = role in breath_roles or recipe == "finale-fade"
+            if total >= 4 and is_last and (is_breath_role or morph_streak >= 1):
+                chosen = "fade"
+                dur = finale_fade_dur_ms
+                reason = "finale-breath"
+            elif total >= 5 and pol_flip and morph_streak >= 2:
+                chosen = "fade"
+                dur = fade_dur_ms
+                reason = "polarity-breath"
+            elif total >= 5 and is_breath_role and morph_streak >= 2:
+                chosen = "fade"
+                dur = fade_dur_ms
+                reason = "chapter-breath"
+            elif total >= 6 and morph_streak >= limit:
+                chosen = "fade"
+                dur = fade_dur_ms
+                reason = "streak-breath"
+            else:
+                chosen = "morph"
+                dur = explicit_dur
+                reason = "morph-cluster"
+
+        morph_streak = morph_streak + 1 if chosen == "morph" else 0
+        plan.append({"transition": chosen, "transition_dur": dur, "reason": reason})
+        prev_dark = cur_dark
+
+    return plan
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -82,7 +192,9 @@ def _motion_review(pairs, flag):
     previous = None
     issues = []
     photo_pages = []
+    fade_pages = []
     streak = longest_photo = 0
+    morph_run = longest_morph_run = 0
     styles = []
 
     def advise(code, message):
@@ -90,6 +202,15 @@ def _motion_review(pairs, flag):
         flag(code, message)
 
     for pair in pairs:
+        trans = str(pair.get("transition") or "")
+        if trans == "fade":
+            fade_pages.append(pair["to"])
+            morph_run = 0
+        elif trans == "morph":
+            morph_run += 1
+            longest_morph_run = max(longest_morph_run, morph_run)
+        else:
+            morph_run = 0
         m = pair["focus"]
         # 列入全部具名运动图片，避免大画框或同一张图的裁剪掩盖重复搬图。
         moving_pictures = pair["moving_pictures"]
@@ -130,8 +251,14 @@ def _motion_review(pairs, flag):
     if longest_photo >= 2 or len(photo_pages) > max(1, len(pairs)//5):
         issues.append(f"图片移动或变焦进入第 {photo_pages} 页，最长连续 {longest_photo} 次。"
                       "回看相邻两次，优先改为文字、分栏、翻叶或遮幕接续。")
+    if longest_morph_run >= 5 and not fade_pages and len(pairs) >= 5:
+        issues.append(
+            f"全稿连续 {longest_morph_run} 次平滑且缺少淡入淡出呼吸停顿，"
+            "建议在明暗极性反转、章节金句或尾页插入纯交叉淡化（fade, thruBlk=0）拉开节奏。"
+        )
     return {"advice": issues, "longest_picture_swap_run": longest,
             "picture_motion_pages": photo_pages, "longest_picture_run": longest_photo,
+            "fade_breath_pages": fade_pages, "longest_morph_run": longest_morph_run,
             "turns": styles,
             "picture_swaps": sum(bool(p["focus"] and p["focus"]["action"] == "换图") for p in pairs)}
 
@@ -141,6 +268,9 @@ def moves(old, new, width, height):
 
 
 def _detect_transition(slide_el) -> str:
+    c_sld = slide_el.find("p:cSld", NS)
+    if c_sld is not None and (c_sld.get("name") or "").startswith("yf-crossfade"):
+        return "fade"
     if any(m.get("option", "byObject") == "byObject"
            for m in slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p159:morph", NS)):
         return "morph"

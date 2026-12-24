@@ -24,8 +24,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from _motion_rules import plan_morph_fade_rhythm
 from _recipes_extended import EXTENDED_RECIPE_CATALOG, build_extended_renderers
 from _recipes_v49 import V49_RECIPE_CATALOG, build_v49_renderers
+from _recipes_v410 import V410_RECIPE_CATALOG, build_v410_renderers
 
 # ---------------------------------------------------------------------------
 # 字体栈与全局画布常量（严格遵守 1920x1080 基准与字号底线）
@@ -257,6 +259,7 @@ RECIPE_CATALOG: dict[str, dict[str, Any]] = {
     },
     **EXTENDED_RECIPE_CATALOG,
     **V49_RECIPE_CATALOG,
+    **V410_RECIPE_CATALOG,
 }
 
 
@@ -516,14 +519,20 @@ def _wrap_slide_html(
     recipe: str,
     body_inner: str,
     extra_style: str = "",
+    transition: str | None = None,
+    transition_dur: int | None = None,
 ) -> str:
-    """封装单页完整 HTML 片段，并自动注入纯 Morph 过渡头注释（零通配重置，不干扰原生图表/图解内边距）。"""
+    """封装单页完整 HTML 片段，并自动注入 Morph / 纯淡入淡出过渡头注释（零通配重置，不干扰原生图表/图解内边距）。"""
     header_payload: dict[str, Any] = {
         "slide_number": page,
         "bg": palette["bg"],
+        "polarity": "dark" if palette.get("is_dark") else "light",
     }
-    if page > 1:
-        header_payload["transition"] = "morph"
+    resolved_trans = (transition or ("morph" if page > 1 else "none")).strip().lower()
+    if page > 1 or resolved_trans not in ("", "none", "auto"):
+        header_payload["transition"] = resolved_trans
+    if transition_dur is not None:
+        header_payload["transition_dur"] = int(transition_dur)
     header_comment = f"<!-- slide: {json.dumps(header_payload, ensure_ascii=False)} -->"
     style_tag = f"<style>.cn-canvas h1,.cn-canvas h2,.cn-canvas h3,.cn-canvas p{{margin:0;}}{extra_style}</style>\n"
 
@@ -1367,6 +1376,7 @@ _SHARED_RECIPE_HELPERS = {
 }
 _EXTENDED_RENDERERS = build_extended_renderers(_SHARED_RECIPE_HELPERS)
 _V49_RENDERERS = build_v49_renderers(_SHARED_RECIPE_HELPERS)
+_V410_RENDERERS = build_v410_renderers(_SHARED_RECIPE_HELPERS)
 _render_swiss_data_poster = _EXTENDED_RENDERERS["swiss-data-poster"]
 _render_swiss_split_grid = _EXTENDED_RENDERERS["swiss-split-grid"]
 _render_dual_visual_compare = _EXTENDED_RENDERERS["dual-visual-compare"]
@@ -1383,6 +1393,7 @@ _RENDERERS = {
     "finale-fade": _render_finale_fade,
     **_EXTENDED_RENDERERS,
     **_V49_RENDERERS,
+    **_V410_RENDERERS,
 }
 
 
@@ -1418,11 +1429,17 @@ def render_recipe_slide(
     renderer = _RENDERERS[recipe_key]
     body_inner, anchors = renderer(safe_spec, palette, int(page), max(1, int(total)), meta)
     auto_diagrams = safe_spec.pop("_auto_diagrams", None)
+    raw_trans = str(safe_spec.get("transition") or "").strip().lower()
+    resolved_trans = raw_trans if raw_trans and raw_trans != "auto" else ("morph" if int(page) > 1 else "none")
+    raw_dur = safe_spec.get("transition_dur")
+    resolved_dur = int(raw_dur) if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) else None
     slide_html = _wrap_slide_html(
         page=int(page),
         palette=palette,
         recipe=recipe_key,
         body_inner=body_inner,
+        transition=resolved_trans,
+        transition_dur=resolved_dur,
     )
 
     slide_meta_entry: dict[str, Any] = {
@@ -1432,11 +1449,13 @@ def render_recipe_slide(
         "role": catalog_entry["role"],
         "palette": palette["name"],
         "bg": palette["bg"],
-        "transition": "morph" if int(page) > 1 else "none",
+        "transition": resolved_trans,
         "morph_anchors": anchors,
         "title": str(safe_spec.get("title") or f"第 {page} 页"),
         "notes": safe_spec.get("notes") if isinstance(safe_spec.get("notes"), dict) else str(safe_spec.get("notes") or ""),
     }
+    if resolved_dur is not None:
+        slide_meta_entry["transition_dur"] = resolved_dur
     raw_sid = safe_spec.get("slide_id") or safe_spec.get("id")
     if raw_sid:
         slide_meta_entry["id"] = str(raw_sid)
@@ -1522,6 +1541,26 @@ def scaffold_deck(
     )
 
     total = len(slides_input)
+    # 预先规划平滑 × 零黑闪纯淡入淡出呼吸节奏（尊重每页显式 transition）
+    rhythm_inputs: list[dict[str, Any]] = []
+    for slide_spec in slides_input:
+        if not isinstance(slide_spec, dict):
+            rhythm_inputs.append({})
+            continue
+        rname = str(slide_spec.get("recipe") or "editorial-push").strip()
+        centry = RECIPE_CATALOG.get(rname, {})
+        pname = slide_spec.get("palette") or slide_spec.get("atmosphere") or centry.get("default_palette") or deck_palette["name"]
+        pal_obj = _resolve_palette(str(pname), str(centry.get("default_palette") or "cinema-dusk"))
+        rhythm_inputs.append({
+            "recipe": rname,
+            "role": slide_spec.get("role") or centry.get("role") or "",
+            "bg": pal_obj["bg"],
+            "is_dark": bool(pal_obj.get("is_dark")),
+            "transition": slide_spec.get("transition") or "",
+            "transition_dur": slide_spec.get("transition_dur"),
+        })
+    rhythm_plan = plan_morph_fade_rhythm(rhythm_inputs, motion=motion)
+
     slide_entries: list[dict[str, Any]] = []
     used_recipes: list[str] = []
 
@@ -1529,9 +1568,16 @@ def scaffold_deck(
         if not isinstance(slide_spec, dict):
             raise ValueError(f"第 {idx} 页配置必须为对象")
         recipe_name = str(slide_spec.get("recipe") or "editorial-push")
+        spec_with_rhythm = dict(slide_spec)
+        if idx - 1 < len(rhythm_plan):
+            r_step = rhythm_plan[idx - 1]
+            if not str(spec_with_rhythm.get("transition") or "").strip():
+                spec_with_rhythm["transition"] = r_step["transition"]
+            if spec_with_rhythm.get("transition_dur") is None and r_step.get("transition_dur") is not None:
+                spec_with_rhythm["transition_dur"] = r_step["transition_dur"]
         slide_html, meta_entry = render_recipe_slide(
             recipe_name,
-            slide_spec,
+            spec_with_rhythm,
             page=idx,
             total=total,
             deck_meta=deck_meta,
@@ -1583,6 +1629,7 @@ def scaffold_deck(
         "slides": total,
         "recipes": used_recipes,
         "morph_pairs": morph_pairs,
+        "transition_rhythm": [entry.get("transition", "none") for entry in slide_entries],
     }
 
 

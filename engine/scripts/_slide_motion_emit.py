@@ -13,8 +13,8 @@ _NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 _MOTION_DEFAULTS: dict[str, dict[str, int]] = {
     "none": {"fade": 0, "push": 0, "push-up": 0, "wipe": 0, "zoom": 0, "prism": 0, "blinds": 0, "blinds-vert": 0, "blinds-horz": 0, "morph": 0, "enter": 0, "stagger": 0},
-    "refined": {"fade": 340, "push": 420, "push-up": 420, "wipe": 420, "zoom": 480, "prism": 680, "blinds": 860, "blinds-vert": 860, "blinds-horz": 860, "morph": 900, "enter": 320, "stagger": 50},
-    "cinematic": {"fade": 420, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "blinds": 900, "blinds-vert": 900, "blinds-horz": 900, "morph": 1020, "enter": 380, "stagger": 60},
+    "refined": {"fade": 480, "push": 420, "push-up": 420, "wipe": 420, "zoom": 480, "prism": 680, "blinds": 860, "blinds-vert": 860, "blinds-horz": 860, "morph": 900, "enter": 320, "stagger": 50},
+    "cinematic": {"fade": 640, "push": 480, "push-up": 480, "wipe": 480, "zoom": 560, "prism": 760, "blinds": 900, "blinds-vert": 900, "blinds-horz": 900, "morph": 1020, "enter": 380, "stagger": 60},
 }
 
 
@@ -58,6 +58,26 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
     dur = int(dur_ms) if native_morph else max(150, min(2500, int(dur_ms)))
     spd = "slow" if native_morph or dur > 1050 else ("fast" if dur <= 500 else "med")
 
+    if kind in ("crossfade", "optical-fade"):
+        xml = (
+            f'<mc:AlternateContent xmlns:mc="{_NS_MC}" xmlns:p="{_NS_P}" '
+            f'xmlns:p14="{_NS_P14}">'
+            f'<mc:Choice xmlns:p159="{_NS_P159}" Requires="p159">'
+            f'<p:transition spd="{spd}" p14:dur="{dur}">'
+            f'<p159:morph option="byObject"/>'
+            f"</p:transition>"
+            f"</mc:Choice>"
+            f"<mc:Fallback>"
+            f'<p:transition spd="{spd}" p14:dur="{dur}"><p:fade thruBlk="0"/></p:transition>'
+            f"</mc:Fallback>"
+            f"</mc:AlternateContent>"
+        )
+        _insert_slide_motion_node(slide, parse_xml(xml), "transition")
+        c_sld = slide._element.find(f"{{{_NS_P}}}cSld")
+        if c_sld is not None:
+            c_sld.set("name", "yf-crossfade")
+        return "fade"
+
     if kind == "morph":
         fade_ms = min(dur, 950, max(540, round(dur * .78)))
         fade_spd = "slow" if native_morph else ("med" if fade_ms >= 500 else "fast")
@@ -71,7 +91,7 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
             f"</p:transition>"
             f"</mc:Choice>"
             f"<mc:Fallback>"
-            f'<p:transition {fallback}><p:fade/></p:transition>'
+            f'<p:transition {fallback}><p:fade thruBlk="0"/></p:transition>'
             f"</mc:Fallback>"
             f"</mc:AlternateContent>"
         )
@@ -130,7 +150,7 @@ def _apply_slide_transition(slide: Any, transition_kind: str, dur_ms: int, *, na
 
     xml = (
         f'<p:transition xmlns:p="{_NS_P}" xmlns:p14="{_NS_P14}" '
-        f'spd="{spd}" p14:dur="{dur}"><p:fade/></p:transition>'
+        f'spd="{spd}" p14:dur="{dur}"><p:fade thruBlk="0"/></p:transition>'
     )
     _insert_slide_motion_node(slide, parse_xml(xml), "transition")
     return "fade"

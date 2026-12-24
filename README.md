@@ -1,4 +1,10 @@
-# yf-PPT v4.9.0
+# yf-PPT v4.10.0
+
+## v4.10.0 零黑闪淡入淡出呼吸编舞、透明溶图羽化引擎与美术馆展陈三配方
+
+- **零黑闪纯交叉淡化（`<p:fade thruBlk="0"/>`）与「平滑 ↔ 淡入淡出」呼吸编舞（`_slide_motion_emit.py` + `deck_shell.js` + `_motion_rules.py` + `scene_recipes.py`）**：将原生 OOXML 淡入淡出及 Morph 回退全部显式升级为 `<p:fade thruBlk="0"/>`（0 黑闪纯交叉淡化，优化 `refined: 480ms` / `cinematic: 640ms` 呼吸节拍）；离线 `deck.html` 同步支持 `data-pptx-rot` 实时旋转插值；新增纯标准库 `plan_morph_fade_rhythm` 在明暗极性反转、重锤幕封、连续 `>= 4` 页平滑与收官页自动穿插纯淡入淡出呼吸停顿，`verify_first_draft.py` 原生放行合理比例的呼吸淡化并拦截黑闪 `thruBlk="1"`。
+- **零接缝透明溶图与天仪环素材引擎（`scripts/ink_blend.py`）**：顶层 100% 纯标准库（兼容 `python -S`），延迟导入 Pillow 提供 5 模式——`paper-strip`（宣纸浅底透明抽墨 + 高饱和印章保色 + 反预乘去灰雾 + 四边羽化 + 右下页码净区）、`dark-feather`（暗夜深底径向渐晕溶边）、`edge-feather`（通用柔边）、`soft-halo`（羽化月华光晕）与 `celestial-ring`（适配 `data-pptx-rot` 真旋转的缺口天仪金环），彻底根除图片叠加画布时的矩形贴纸接缝。
+- **3 套美术馆展陈级画内 Morph 配方（`scripts/_recipes_v410.py` + `scene_recipes.py`，共 19 套）**：新增 **`ink-vertical-cover`（竖排书法海报封面 + 右幅透明羽化主画）**、**`tri-screen-gallery`（无框宋式三联屏风，3 幅 1:1 等比画屏天然承接下页画廊聚焦）** 与 **`moon-gate-medallion`（560px 圆形月洞门 + 同心旋转天仪环 + 左下预告圆徽章）**，21 套非 Tailwind 色板通用（53 组全量强门禁 `< 15s`，首稿入口 `5,770 B <= 5,800 B`）。
 
 ## v4.9.0 五百强高管汇报 × 旗舰发布会 Bento × 国赛金奖画面体系整合
 
