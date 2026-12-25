@@ -38,7 +38,7 @@ class V411DepthSandwichAndByCharMorphTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, check=True)
         parts = proc.stdout.strip().split()
         self.assertEqual(parts[0], "6")
-        self.assertEqual(parts[1], "3")
+        self.assertGreaterEqual(int(parts[1]), 3)
         self.assertGreaterEqual(int(parts[2]), 22)
         self.assertEqual(parts[3], "True")
 

@@ -197,39 +197,44 @@ def blend_dark_feather(
     sky_lum_lo: float = 12.0,
     sky_lum_hi: float = 36.0,
 ) -> dict[str, Any]:
-    """将暗夜/深色背景素材的四边与近黑天空平滑溶入深色画布，杜绝矩形黑框接缝。"""
+    """将暗夜/深色背景素材的四边与近黑天空平滑溶入深色画布，杜绝矩形黑框接缝（全分辨率 RGB + 快速平滑 Alpha 掩码）。"""
     Image, _ = _require_pil()
     src = Path(src_path)
     dst = Path(dst_path)
     im = Image.open(src).convert("RGB")
     w, h = im.size
-    px = im.load()
-    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    opx = out.load()
+    scale = min(1.0, 640.0 / max(1, w, h))
+    mw, mh = max(16, round(w * scale)), max(16, round(h * scale))
+    small = im.resize((mw, mh), Image.Resampling.BILINEAR) if scale < 0.99 else im
+    spx = small.load()
+    pl, pr, pt, pb = pad_l * scale, pad_r * scale, pad_t * scale, pad_b * scale
+    mask = Image.new("L", (mw, mh), 0)
+    mpx = mask.load()
 
-    for y in range(h):
-        ft = smoothstep(0.0, float(pad_t), float(y)) if pad_t > 0 else 1.0
-        fb = smoothstep(0.0, float(pad_b), float(h - 1 - y)) if pad_b > 0 else 1.0
+    for y in range(mh):
+        ft = smoothstep(0.0, pt, float(y)) if pt > 0 else 1.0
+        fb = smoothstep(0.0, pb, float(mh - 1 - y)) if pb > 0 else 1.0
         fv = ft * fb
-        for x in range(w):
-            fl = smoothstep(0.0, float(pad_l), float(x)) if pad_l > 0 else 1.0
-            fr = smoothstep(0.0, float(pad_r), float(w - 1 - x)) if pad_r > 0 else 1.0
+        for x in range(mw):
+            fl = smoothstep(0.0, pl, float(x)) if pl > 0 else 1.0
+            fr = smoothstep(0.0, pr, float(mw - 1 - x)) if pr > 0 else 1.0
             fe = fv * fl * fr
             if fe <= 0.002:
                 continue
-            r, g, b = px[x, y]
+            r, g, b = spx[x, y]
             lum = 0.299 * r + 0.587 * g + 0.114 * b
             sky_a = smoothstep(sky_lum_lo, sky_lum_hi, lum)
-            nx = (x - w * 0.5) / max(1.0, w * 0.48)
-            ny = (y - h * 0.56) / max(1.0, h * 0.48)
-            rad = math.hypot(nx, ny)
-            vig = 1.0 - smoothstep(0.86, 1.08, rad)
+            nx = (x - mw * 0.5) / max(1.0, mw * 0.48)
+            ny = (y - mh * 0.56) / max(1.0, mh * 0.48)
+            vig = 1.0 - smoothstep(0.86, 1.08, math.hypot(nx, ny))
             base_fe = fe * (0.35 + 0.65 * vig)
             a = base_fe * (0.15 + 0.85 * sky_a) if lum < sky_lum_hi else base_fe
-            if a <= 0.004:
-                continue
-            opx[x, y] = (r, g, b, int(round(max(0.0, min(1.0, a)) * 255)))
+            if a > 0.004:
+                mpx[x, y] = int(round(max(0.0, min(1.0, a)) * 255))
 
+    full_mask = mask.resize((w, h), Image.Resampling.BILINEAR) if (mw, mh) != (w, h) else mask
+    out = im.convert("RGBA")
+    out.putalpha(full_mask)
     dst.parent.mkdir(parents=True, exist_ok=True)
     out.save(dst, "PNG", optimize=True)
     return {
@@ -407,27 +412,29 @@ def extract_subject_cutout(
     pad_r: int = 48,
     pad_b: int = 24,
 ) -> dict[str, Any]:
-    """提取纯净天幕/统一底色实景中的前景主体剪影 RGBA，用于字图穿插 3 层景深（Text-Behind-Subject）。"""
+    """提取纯净天幕/统一底色实景中的前景主体剪影 RGBA，用于字图穿插 3 层景深（全分辨率 RGB + 高速抗锯齿掩码）。"""
     Image, _ = _require_pil()
     src = Path(src_path)
     dst = Path(dst_path)
     im = Image.open(src).convert("RGB")
     w, h = im.size
-    px = im.load()
+    scale = min(1.0, 720.0 / max(1, w, h))
+    mw, mh = max(24, round(w * scale)), max(24, round(h * scale))
+    small = im.resize((mw, mh), Image.Resampling.BILINEAR) if scale < 0.99 else im
+    spx = small.load()
 
     if bg_hex:
         br, bg, bb = parse_hex_rgb(bg_hex, (20, 20, 20))
     else:
-        # 采样顶部 8% 区域的中值作为天幕/背景色参考
         samples_r: list[int] = []
         samples_g: list[int] = []
         samples_b: list[int] = []
-        step_x = max(1, w // 40)
-        top_h = max(4, int(h * 0.08))
+        step_x = max(1, mw // 40)
+        top_h = max(4, int(mh * 0.08))
         step_y = max(1, top_h // 6)
         for y in range(0, top_h, step_y):
-            for x in range(0, w, step_x):
-                r, g, b = px[x, y]
+            for x in range(0, mw, step_x):
+                r, g, b = spx[x, y]
                 samples_r.append(r)
                 samples_g.append(g)
                 samples_b.append(b)
@@ -437,40 +444,37 @@ def extract_subject_cutout(
         mid = len(samples_r) // 2
         br, bg, bb = samples_r[mid], samples_g[mid], samples_b[mid]
 
-    top_cut = max(0.0, min(0.55, float(top_clear_ratio))) * h
-    top_fade = max(24.0, h * 0.08)
+    top_cut = max(0.0, min(0.55, float(top_clear_ratio))) * mh
+    top_fade = max(12.0, mh * 0.08)
+    pl, pr, pb = pad_l * scale, pad_r * scale, pad_b * scale
 
-    # 先构建浮点 Alpha 掩码，再做 1 次轻量 3x3 平滑消除毛刺，保证前景边缘如刀锋般干净
-    alpha_grid = [[0.0] * w for _ in range(h)]
-    for y in range(h):
+    alpha_grid = [[0.0] * mw for _ in range(mh)]
+    for y in range(mh):
         if y < top_cut:
             continue
         ft = smoothstep(top_cut, top_cut + top_fade, float(y))
-        fb = smoothstep(0.0, float(pad_b), float(h - 1 - y)) if pad_b > 0 else 1.0
+        fb = smoothstep(0.0, pb, float(mh - 1 - y)) if pb > 0 else 1.0
         fv = ft * fb
-        for x in range(w):
-            fl = smoothstep(0.0, float(pad_l), float(x)) if pad_l > 0 else 1.0
-            fr = smoothstep(0.0, float(pad_r), float(w - 1 - x)) if pad_r > 0 else 1.0
+        for x in range(mw):
+            fl = smoothstep(0.0, pl, float(x)) if pl > 0 else 1.0
+            fr = smoothstep(0.0, pr, float(mw - 1 - x)) if pr > 0 else 1.0
             fe = fv * fl * fr
             if fe <= 0.002:
                 continue
-            r, g, b = px[x, y]
-            dr = r - br
-            dg = g - bg
-            db = b - bb
-            dist = math.sqrt(dr * dr + dg * dg + db * db)
+            r, g, b = spx[x, y]
+            dist = math.sqrt((r - br) ** 2 + (g - bg) ** 2 + (b - bb) ** 2)
             a = smoothstep(dist_lo, dist_hi, dist) * fe
             if a > 0.005:
                 alpha_grid[y][x] = a
 
-    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    opx = out.load()
+    mask = Image.new("L", (mw, mh), 0)
+    mpx = mask.load()
     fg_pixels = 0
-    for y in range(1, h - 1):
+    for y in range(1, mh - 1):
         row_u = alpha_grid[y - 1]
         row_c = alpha_grid[y]
         row_d = alpha_grid[y + 1]
-        for x in range(1, w - 1):
+        for x in range(1, mw - 1):
             c = row_c[x]
             if c <= 0.002 and row_u[x] <= 0.002 and row_d[x] <= 0.002:
                 continue
@@ -481,12 +485,14 @@ def extract_subject_cutout(
             ) / 10.0
             if avg <= 0.01:
                 continue
-            r, g, b = px[x, y]
             ia = int(round(max(0.0, min(1.0, avg)) * 255))
             if ia >= 128:
                 fg_pixels += 1
-            opx[x, y] = (r, g, b, ia)
+            mpx[x, y] = ia
 
+    full_mask = mask.resize((w, h), Image.Resampling.BILINEAR) if (mw, mh) != (w, h) else mask
+    out = im.convert("RGBA")
+    out.putalpha(full_mask)
     dst.parent.mkdir(parents=True, exist_ok=True)
     out.save(dst, "PNG", optimize=True)
     return {
@@ -497,7 +503,7 @@ def extract_subject_cutout(
         "dst": str(dst),
         "size": [w, h],
         "bg_ref_rgb": [br, bg, bb],
-        "fg_coverage_ratio": round(fg_pixels / max(1, w * h), 4),
+        "fg_coverage_ratio": round(fg_pixels / max(1, mw * mh), 4),
         "edge_alpha_max": _edge_alpha_diagnostics(out),
     }
 

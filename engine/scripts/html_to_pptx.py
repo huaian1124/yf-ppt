@@ -961,6 +961,7 @@ def _add_picture_fit(
     alt: str | None = None,
     *,
     trim_opaque_padding: bool = False,
+    preserve_full_res: bool = False,
 ) -> Any:
     if not img_path.is_file() or w <= 0.2 or h <= 0.2:
         return None
@@ -996,8 +997,8 @@ def _add_picture_fit(
                                 eff_path = tpath
         except Exception:
             pass
-    # 非全幅小槽图自动按 1.5x 上限安全收敛像素，全幅底图保持原分辨率
-    max_px = None if (eff_w >= 1760 and eff_h >= 980) else (max(240, round(eff_w * 1.5)), max(240, round(eff_h * 1.5)))
+    # 非全幅小槽图自动按 1.5x 上限安全收敛像素；全幅底图与镜窗变焦图（data-yf-lens）保持原分辨率共享 Blob
+    max_px = None if (preserve_full_res or (eff_w >= 1760 and eff_h >= 980)) else (max(240, round(eff_w * 1.5)), max(240, round(eff_h * 1.5)))
     safe_path = _ensure_pptx_safe_image(eff_path, tmp_dir, max_px=max_px)
     photo = slide.shapes.add_picture(
         str(safe_path), px_emu(eff_x), px_emu(eff_y), width=max(1, px_emu(eff_w)), height=max(1, px_emu(eff_h))
@@ -1008,8 +1009,21 @@ def _add_picture_fit(
 
 
 def _apply_optional_crop_mask(pic: Any, item: dict[str, Any]) -> None:
+    if pic is None:
+        return
+    lens = item.get("lensCrop")
+    if isinstance(lens, (list, tuple)) and len(lens) == 4:
+        try:
+            cl, ct, cr, cb = (max(0.0, min(0.95, float(v))) for v in lens)
+            if cl + cr < 0.98 and ct + cb < 0.98:
+                pic.crop_left = cl
+                pic.crop_top = ct
+                pic.crop_right = cr
+                pic.crop_bottom = cb
+        except (TypeError, ValueError):
+            pass
     mask = str(item.get("cropMask") or "").strip().lower()
-    if not mask or pic is None:
+    if not mask:
         return
     if str(_SCRIPTS_DIR) not in sys.path:
         sys.path.insert(0, str(_SCRIPTS_DIR))
@@ -1032,6 +1046,7 @@ def _emit_direct_picture_with_borders(
     tmp_dir: Path | None = None,
 ) -> Any:
     """Embed a direct local picture and preserve any visible CSS borders natively in PPTX."""
+    keep_full = bool(item.get("lensCrop"))
     parsed_edges, uniform = _parse_item_borders(item)
     if uniform:
         bw, b_rgb, b_alpha, b_style = parsed_edges["top"]
@@ -1046,6 +1061,7 @@ def _emit_direct_picture_with_borders(
             max(0.5, h - 2.0 * inset),
             tmp_dir=tmp_dir,
             alt=item.get("alt"),
+            preserve_full_res=keep_full,
         )
         if pic is not None:
             pic.line.color.rgb = b_rgb
@@ -1073,6 +1089,7 @@ def _emit_direct_picture_with_borders(
         max(0.5, h - bt - bb),
         tmp_dir=tmp_dir,
         alt=item.get("alt"),
+        preserve_full_res=keep_full,
     )
     if pic is not None and parsed_edges:
         for side, (bw_f, b_rgb, b_alpha, b_style) in parsed_edges.items():

@@ -66,6 +66,7 @@ REQUIRED_TEST_GROUPS: tuple[str, ...] = (
     "test_v490_fortune500_bento_and_competition_visuals",
     "test_v410_ink_blend_and_morph_fade_rhythm",
     "test_v411_depth_sandwich_and_bychar_morph",
+    "test_v412_lens_zoom_and_director_engine",
     "test_verify_summary",
     "dsh_plugin.test.mjs",
 )
@@ -267,6 +268,8 @@ def _select_changed_test_stems(changed_files: list[str], all_stems: set[str]) ->
             selected.add("test_v410_ink_blend_and_morph_fade_rhythm")
         if "ink_blend" in stem or "_recipes_v411" in stem or "_motion_rules" in stem or "_slide_motion_emit" in stem or "deck_shell" in stem or "scene_recipes" in stem:
             selected.add("test_v411_depth_sandwich_and_bychar_morph")
+        if "director_engine" in stem or "extract_slide_dom" in stem or "html_to_pptx" in stem or "build" == stem or "_recipes_v411" in stem:
+            selected.add("test_v412_lens_zoom_and_director_engine")
         if "verify_deck" in stem or stem.startswith("_verify_"):
             selected.update({"test_v2150_bg_browser", "test_verify_summary", "test_v300_wave3_stage_verify", "test_v440_playback_probe_and_verify_split"})
         if "playback_probe" in stem:

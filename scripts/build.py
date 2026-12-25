@@ -1149,9 +1149,13 @@ def export_html_to_pdf(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="组装、预览、脚手架初始化或导出 yf-PPT 本地演示项目。")
-    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "style-preview", "ingest", "data-deck", "repair", "brand-audit"))
+    parser.add_argument("action", choices=("preview", "export", "first-draft", "scaffold", "direct", "style-preview", "ingest", "data-deck", "repair", "brand-audit"))
     parser.add_argument("deck", type=Path)
     parser.add_argument("--plan", type=Path, default=None, help="配合 scaffold：输入版式配方计划 JSON 路径")
+    parser.add_argument("--brief", type=Path, default=None, help="配合 direct：输入电影导演级极简大纲 brief.json 路径")
+    parser.add_argument("--media-dir", dest="media_dir", type=Path, default=None, help="配合 direct：可选原始高清素材目录")
+    parser.add_argument("--style", default=None, help="配合 direct：导演风格预设（flagship-launch/cinema-dark/ink-museum/executive-editorial）")
+    parser.add_argument("--build", dest="run_build", action="store_true", help="配合 direct：生成工程后直接串联 first-draft 编译成品")
     parser.add_argument("--data", type=Path, default=None, help="配合 data-deck：输入多 Sheet .xlsx、.csv/.tsv 或数据目录")
     parser.add_argument("--brand-spec", "--spec", dest="brand_spec", type=Path, default=None, help="配合 brand-audit/repair/first-draft：输入企业品牌规范 JSON 路径")
     parser.add_argument("--brand-audit-json", dest="brand_audit_json", type=Path, default=None, help="配合 repair：显式指定 brand-audit.json 路径")
@@ -1196,6 +1200,33 @@ def main(argv: list[str] | None = None) -> None:
         plan_data = json.loads(args.plan.read_text(encoding="utf-8-sig"))
         summary = scaffold_deck(deck, plan_data, overwrite=args.overwrite)
         print(json.dumps(summary, ensure_ascii=False))
+        return
+    if args.action == "direct":
+        if args.brief is None:
+            parser.error("direct 需要提供 --brief <brief.json>。")
+        _ensure_scripts_path()
+        from director_engine import direct_deck
+
+        brief_data = json.loads(args.brief.read_text(encoding="utf-8-sig"))
+        summary = direct_deck(
+            deck,
+            brief_data,
+            media_dir=args.media_dir,
+            style=args.style,
+            overwrite=args.overwrite,
+        )
+        print(json.dumps(summary, ensure_ascii=False))
+        if args.run_build:
+            next_argv = ["first-draft", str(deck)]
+            if args.pdf:
+                next_argv.append("--pdf")
+            if args.visual_audit:
+                next_argv.append("--visual-audit")
+            if args.out_name:
+                next_argv.extend(["--out-name", args.out_name])
+            if args.no_strict_aesthetic:
+                next_argv.append("--no-strict-aesthetic")
+            main(next_argv)
         return
     if args.action == "style-preview":
         _ensure_scripts_path()

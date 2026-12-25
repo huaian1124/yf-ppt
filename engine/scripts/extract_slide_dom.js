@@ -791,23 +791,54 @@
               const hasFilter = cs.filter && cs.filter !== 'none';
               const hasClip = (cs.clipPath && cs.clipPath !== 'none') || isClippedByAncestor(el, r);
               const cropMask = (el.getAttribute('data-yf-crop') || '').trim().toLowerCase();
+              const lensAttr = (el.getAttribute('data-yf-lens') || '').trim();
+              let lensCrop = null;
+              if (lensAttr) {
+                const lp = lensAttr.split(/[,\s]+/).map((v) => parseFloat(v));
+                if (
+                  lp.length === 4 &&
+                  lp.every((v) => Number.isFinite(v)) &&
+                  lp[0] >= 0 && lp[1] >= 0 &&
+                  lp[2] > 1 && lp[3] > 1 &&
+                  lp[0] + lp[2] <= 100.1 &&
+                  lp[1] + lp[3] <= 100.1
+                ) {
+                  lensCrop = [
+                    Math.max(0, Math.min(0.95, lp[0] / 100.0)),
+                    Math.max(0, Math.min(0.95, lp[1] / 100.0)),
+                    Math.max(0, Math.min(0.95, (100.0 - lp[0] - lp[2]) / 100.0)),
+                    Math.max(0, Math.min(0.95, (100.0 - lp[1] - lp[3]) / 100.0)),
+                  ];
+                }
+              }
               const hasMorphZoomImg = Boolean(
                 motion && motion.morphId && !tf.hasTransform && !hasTransformedAncestor(el) &&
                 !ratioMismatch && !hasFilter && r.w >= canvasW - 4 && r.h >= canvasH - 4
               );
-              const needsCapture = Boolean(
-                tf.hasTransform ||
-                hasTransformedAncestor(el) ||
-                (!cropMask && radiusPx >= 1.5) ||
-                ratioMismatch ||
-                hasFilter ||
-                (!cropMask && hasClip) ||
-                effOpacity < 0.99 ||
-                (cs.objectFit === 'cover' && ratioMismatch) ||
-                (!hasMorphZoomImg && (r.x < -1 || r.y < -1 || r.x + r.w > canvasW + 1 || r.y + r.h > canvasH + 1))
-              );
+              const needsCapture = lensCrop
+                ? false
+                : Boolean(
+                    tf.hasTransform ||
+                    hasTransformedAncestor(el) ||
+                    (!cropMask && radiusPx >= 1.5) ||
+                    ratioMismatch ||
+                    hasFilter ||
+                    (!cropMask && hasClip) ||
+                    effOpacity < 0.99 ||
+                    (cs.objectFit === 'cover' && ratioMismatch) ||
+                    (!hasMorphZoomImg && (r.x < -1 || r.y < -1 || r.x + r.w > canvasW + 1 || r.y + r.h > canvasH + 1))
+                  );
+              let effRect = r;
+              let effMotion = motion;
+              if (lensCrop && el.parentElement && el.parentElement.classList && el.parentElement.classList.contains('yf-lens-frame')) {
+                effRect = toStageRect(el.parentElement.getBoundingClientRect());
+                const parentMid = (el.parentElement.getAttribute('data-morph-id') || '').trim();
+                if (parentMid && (!effMotion || !effMotion.morphId)) {
+                  effMotion = Object.assign({}, effMotion || {}, { morphId: parentMid });
+                }
+              }
               const isFullBleedImg = (
-                r.x <= 2 && r.y <= 2 && r.w >= canvasW - 4 && r.h >= canvasH - 4
+                effRect.x <= 2 && effRect.y <= 2 && effRect.w >= canvasW - 4 && effRect.h >= canvasH - 4
               );
               if (isFullBleedImg) fullBleedImgCount++;
               const cid = (needsCapture || isFullBleedImg) ? tagForCapture(el) : null;
@@ -819,13 +850,14 @@
                 naturalWidth: el.naturalWidth,
                 naturalHeight: el.naturalHeight,
                 opacity: effOpacity,
-                rect: r,
+                rect: effRect,
                 needsCapture,
                 stackPath,
                 domOrder: ++domOrder,
-                motion,
+                motion: effMotion,
               };
               if (cropMask) imgItem.cropMask = cropMask;
+              if (lensCrop) imgItem.lensCrop = lensCrop;
               if (hasAnyBorder) {
                 imgItem.borders = {
                   top: [bt, btc],

@@ -1,4 +1,9 @@
-# yf-PPT v4.11.0
+# yf-PPT v4.12.0
+
+## v4.12.0 原生 2K 镜窗推拉变焦（`<a:srcRect>`）× 电影导演级一键零手写编舞引擎
+
+- **原生 2K 镜窗推拉变焦（`data-yf-lens="x,y,w,h"` → OOXML `<a:srcRect>`，双端同步）**：打通 `extract_slide_dom.js`、`html_to_pptx.py` 与 `deck_shell.js`，对标注 `data-yf-lens` 的 2K 实景豁免降采样与重栅格化，确保相邻页共享同一张原图 SHA-1 Blob 并直出原生 OOXML `crop_left/top/right/bottom`，在 PowerPoint 桌面实现 60fps 镜头推进/摇镜特写（离线 `deck.html` 同步 `1:1` 局部取景），同步新增第 23 套配方 **`macro-lens-zoom`**。
+- **电影导演级一键全自动编舞引擎（`scripts/director_engine.py` + `build.py direct`）**：顶层 100% 纯标准库（兼容 `python -S`），内置 `flagship-launch`、`cinema-dark`、`ink-museum`、`executive-editorial` 4 套导演预设；用户只需一份极简 `brief.json`（可选原始图片目录，零图片自动调用 `procedural_art.py`），**零手写一行 HTML** 自动串联 `ink_blend.py` 前景抠图/零接缝溶边/天仪环生成与「3 层景深 → 2K 原生镜窗推近 → 0 黑闪纯光学淡入 → 画廊聚焦 → 极克制 2 字短词平移 → 旋环对比 → 0 黑闪静谧收官」全自动 8 页波浪编舞（55 组强门禁 `< 15s`，首稿入口稳守 `5,770 B <= 5,800 B`）。
 
 ## v4.11.0 字图穿插 3 层景深 × 原生 `byChar` 字符飞组 × 电影 2.39:1 宽银幕三配方
 

@@ -30,16 +30,90 @@
         const rotEls = stage.querySelectorAll('[data-pptx-rot]');
         for (let i = 0; i < rotEls.length; i++) {
           const el = rotEls[i];
+          if (el.dataset.yfRotApplied === '1') continue;
           const deg = parseFloat(el.getAttribute('data-pptx-rot') || '');
           if (!Number.isFinite(deg)) continue;
           const inlineTf = (el.style.transform || '').trim();
           if (!/\brotate\(/i.test(inlineTf)) {
+            el.dataset.yfOrigTransform = el.style.transform || '';
+            el.dataset.yfOrigOrigin = el.style.transformOrigin || '';
             el.style.transform = (inlineTf ? inlineTf + ' ' : '') + `rotate(${deg}deg)`;
             el.style.transformOrigin = el.style.transformOrigin || 'center center';
+            el.dataset.yfRotApplied = '1';
           }
         }
       }
       syncLivePptxRotations();
+
+      // 非截图态下将 data-yf-lens="x,y,w,h" 映射为与 PowerPoint <a:srcRect> 1:1 一致的局部镜窗取景
+      function syncLiveLensWindows() {
+        if (document.body.classList.contains('capture-mode')) return;
+        const lensImgs = stage.querySelectorAll('img[data-yf-lens]');
+        for (let i = 0; i < lensImgs.length; i++) {
+          const img = lensImgs[i];
+          if (img.dataset.yfLensWrapped === '1') continue;
+          const raw = (img.getAttribute('data-yf-lens') || '').trim();
+          const p = raw.split(/[,\s]+/).map((v) => parseFloat(v));
+          if (p.length !== 4 || !p.every(Number.isFinite)) continue;
+          const [lx, ly, lw, lh] = p;
+          if (lx < 0 || ly < 0 || lw <= 1 || lh <= 1 || lx + lw > 100.1 || ly + lh > 100.1) continue;
+          const origCss = img.style.cssText;
+          const wrap = document.createElement('div');
+          wrap.className = 'yf-lens-frame';
+          wrap.style.cssText = origCss;
+          wrap.style.overflow = 'hidden';
+          const mid = img.getAttribute('data-morph-id');
+          if (mid) {
+            wrap.setAttribute('data-morph-id', mid);
+            img.removeAttribute('data-morph-id');
+          }
+          const cropAttr = (img.getAttribute('data-yf-crop') || '').trim().toLowerCase();
+          if (cropAttr === 'circle') wrap.style.borderRadius = '50%';
+          img.parentNode.insertBefore(wrap, img);
+          wrap.appendChild(img);
+          img.dataset.yfOrigStyle = origCss;
+          img.dataset.yfLensWrapped = '1';
+          img.style.cssText =
+            `position:absolute;left:${(-lx * 100 / lw).toFixed(3)}%;top:${(-ly * 100 / lh).toFixed(3)}%;` +
+            `width:${(10000 / lw).toFixed(3)}%;height:${(10000 / lh).toFixed(3)}%;object-fit:fill;max-width:none;pointer-events:none;`;
+        }
+      }
+      syncLiveLensWindows();
+
+      // 进入 Playwright 编译 capture-mode 时立即无损还原镜窗包裹与实时旋转，防止提取放大后的内图几何
+      function restoreDomForCapture() {
+        const frames = stage.querySelectorAll('.yf-lens-frame');
+        for (let i = 0; i < frames.length; i++) {
+          const wrap = frames[i];
+          const img = wrap.querySelector('img[data-yf-lens]');
+          if (!img || !wrap.parentNode) continue;
+          const mid = wrap.getAttribute('data-morph-id');
+          if (mid && !img.getAttribute('data-morph-id')) {
+            img.setAttribute('data-morph-id', mid);
+          }
+          if (typeof img.dataset.yfOrigStyle === 'string') {
+            img.style.cssText = img.dataset.yfOrigStyle;
+          }
+          delete img.dataset.yfLensWrapped;
+          wrap.parentNode.insertBefore(img, wrap);
+          wrap.remove();
+        }
+        const rotEls = stage.querySelectorAll('[data-yf-rot-applied="1"]');
+        for (let i = 0; i < rotEls.length; i++) {
+          const el = rotEls[i];
+          el.style.transform = el.dataset.yfOrigTransform || '';
+          el.style.transformOrigin = el.dataset.yfOrigOrigin || '';
+          delete el.dataset.yfRotApplied;
+        }
+      }
+      if (typeof MutationObserver === 'function') {
+        const _capObs = new MutationObserver(() => {
+          if (document.body.classList.contains('capture-mode')) {
+            restoreDomForCapture();
+          }
+        });
+        _capObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      }
 
       let activeAnimations = [];
       let cleanupCallbacks = [];

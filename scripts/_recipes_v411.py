@@ -34,6 +34,14 @@ V411_RECIPE_CATALOG: dict[str, dict[str, Any]] = {
         "description": "电影 2.39:1 宽银幕分镜切片页：超宽主镜头 + 不对称副画幅特写 + 极简胶片级角标，零卡片套娃",
         "requires_image": False,
     },
+    "macro-lens-zoom": {
+        "name": "macro-lens-zoom",
+        "role": "macro_zoom",
+        "default_palette": "obsidian-silver",
+        "morph_anchors": ["lens-hero", "accent-rule"],
+        "description": "原生 2K 镜窗推拉特写页：复用前页同一 2K 原图并通过 data-yf-lens 输出原生 OOXML <a:srcRect> 60fps 镜头推进 + 侧栏微距注解",
+        "requires_image": False,
+    },
 }
 
 
@@ -256,8 +264,73 @@ def build_v411_renderers(h: dict[str, Any]) -> dict[str, Any]:
         ])
         return body, ["lens-wide", "lens-detail", headline_mid, "accent-rule"]
 
+    def _render_macro_lens_zoom(
+        spec: dict[str, Any],
+        palette: dict[str, Any],
+        page: int,
+        total: int,
+        deck_meta: dict[str, Any],
+    ) -> tuple[str, list[str]]:
+        title = str(spec.get("title") or "微距镜窗 · 细节即秩序").strip()
+        eyebrow = str(spec.get("eyebrow") or "MACRO LENS ZOOM · 2K 原生镜窗推近").strip()
+        footer_text = str(spec.get("footer") or deck_meta.get("footer") or "精密光学工程档案").strip()
+        img_src = str(spec.get("image") or "").strip()
+        lens_box = str(spec.get("lens") or "28,20,44,58").strip()
+        hero_mid = str(spec.get("hero_morph_id") or "lens-hero").strip() or "lens-hero"
+        metric = str(spec.get("metric") or "f / 1.4").strip()
+        metric_label = str(spec.get("metric_label") or "非球面蓝宝石主镜片组").strip()
+        items = _normalize_items(
+            spec.get("items"),
+            defaults=[
+                {"title": "微米级镜筒公差", "body": "五轴 CNC 整块钛合金切削，杜绝长焦微位移", "meta": ""},
+                {"title": "14 层纳米镀膜", "body": "逆光反射率压低至 0.15%，暗部层次完整保留", "meta": ""},
+            ],
+            limit=2,
+        )
+
+        if img_src:
+            lens_node = (
+                f'<img data-morph-id="{_esc_attr(hero_mid)}" data-yf-lens="{_esc_attr(lens_box)}" '
+                f'src="{_esc_attr(img_src)}" alt="2K 原生镜窗微距特写" '
+                f'style="position:absolute;left:108px;top:156px;width:960px;height:760px;object-fit:cover;"/>'
+            )
+        else:
+            lens_node = (
+                f'<div data-morph-id="{_esc_attr(hero_mid)}" '
+                f'style="position:absolute;left:108px;top:156px;width:960px;height:760px;'
+                f'background:{palette["fallback_gradient"]};border-top:2px solid {palette["accent"]};"></div>'
+            )
+
+        spec_nodes: list[str] = []
+        for idx, it in enumerate(items[:2]):
+            sy = 576 + idx * 172
+            spec_nodes.append(
+                f'<div style="position:absolute;left:1144px;top:{sy}px;width:668px;height:152px;'
+                f'border-top:1px solid {palette["hairline"]};padding-top:20px;box-sizing:border-box;">'
+                f'<div style="font-family:{FONT_DISPLAY};font-size:32px;font-weight:700;color:{palette["text"]};">{_esc(it["title"])}</div>'
+                f'<p style="font-family:{FONT_SANS};font-size:28px;line-height:1.48;margin:10px 0 0 0;color:{palette["text_secondary"]};">{_esc(it["body"])}</p>'
+                f'</div>'
+            )
+
+        body = "\n  ".join([
+            lens_node,
+            f'<div style="position:absolute;left:1144px;top:156px;width:668px;font-family:{FONT_SANS};'
+            f'font-size:28px;font-weight:700;letter-spacing:0.16em;color:{palette["accent"]};white-space:nowrap;">{_esc(eyebrow)}</div>',
+            f'<h1 class="slide-title" style="position:absolute;left:1144px;top:214px;width:668px;margin:0;'
+            f'font-family:{FONT_DISPLAY};font-size:54px;line-height:1.22;font-weight:700;color:{palette["text"]};">{_esc(title)}</h1>',
+            f'<div data-morph-id="accent-rule" style="position:absolute;left:1144px;top:360px;width:120px;height:3px;background:{palette["accent"]};"></div>',
+            f'<div style="position:absolute;left:1144px;top:396px;width:668px;font-family:{FONT_NUM};'
+            f'font-size:92px;line-height:1.0;font-weight:700;letter-spacing:-0.02em;color:{palette["accent"]};">{_esc(metric)}</div>',
+            f'<div style="position:absolute;left:1144px;top:504px;width:668px;font-family:{FONT_SANS};'
+            f'font-size:28px;color:{palette["text_muted"]};">{_esc(metric_label)}</div>',
+            *spec_nodes,
+            _render_footer(palette=palette, footer_text=footer_text, page=page, total=total),
+        ])
+        return body, [hero_mid, "accent-rule"]
+
     return {
         "depth-sandwich-hero": _render_depth_sandwich_hero,
         "kinetic-type-manifesto": _render_kinetic_type_manifesto,
         "cinematic-split-lens": _render_cinematic_split_lens,
+        "macro-lens-zoom": _render_macro_lens_zoom,
     }
