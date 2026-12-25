@@ -1,4 +1,10 @@
-# yf-PPT v4.10.0
+# yf-PPT v4.11.0
+
+## v4.11.0 字图穿插 3 层景深 × 原生 `byChar` 字符飞组 × 电影 2.39:1 宽银幕三配方
+
+- **原生字符级平滑飞字重组（`morph-char` / `morph-word`，双端 0 黑闪）**：打通 `_slide_motion_emit.py`、`deck_shell.py`、`html_to_pptx.py`、`_motion_rules.py` 与 `verify_first_draft.py`，原生输出 `<p159:morph option="byChar"/>` / `option="byWord"`（老版回退 `<p:fade thruBlk="0"/>`）；离线 `deck.html`（`deck_shell.js`）同步支持 `morph-char` 逐字符 FLIP 飞移重组（非 `capture-mode` 零污染还原），将翻页从“单纯搬图”升级为 **「图动 + 字动 + 0 黑闪淡入淡出呼吸」** 三维多元编舞。
+- **字图穿插 3 层视差景深与前景分层引擎（`scripts/ink_blend.py --mode subject-cutout`）**：新增第 6 模式 `subject-cutout`（顶层仍 100% 兼容 `python -S`），自动从纯净天幕/统一底色实景中提取抗锯齿前景建筑/山峰/静物剪影 RGBA，支撑 Z0 远景 + Z1 `168px` 原生可编辑巨字 + Z2 前景局部遮字的 3 层错速视差景深。
+- **3 套全风格通用电影感配方（`scripts/_recipes_v411.py` + `scene_recipes.py`，总配方 19 → 22）**：新增 **`depth-sandwich-hero`（字图穿插 3 层景深封面/章节）**、**`kinetic-type-manifesto`（原生 `morph-char` 汉字飞字重组宣言页）** 与 **`cinematic-split-lens`（电影 2.39:1 宽银幕分镜切片页）**，21 套非 Tailwind 色板通用（54 组全量强门禁 `< 15s`，首稿入口稳守 `5,770 B <= 5,800 B`）。
 
 ## v4.10.0 零黑闪淡入淡出呼吸编舞、透明溶图羽化引擎与美术馆展陈三配方
 

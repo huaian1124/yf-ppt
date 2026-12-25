@@ -84,6 +84,12 @@ def _hex(raw: str | None, fallback: str) -> str:
     return s.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", s) else fallback
 
 
+def _hex_luma(raw: str | None) -> float:
+    h = _hex(raw, "F6F2EA")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+
 def _require_finite_num(val: Any, label: str) -> float:
     if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
         raise ValueError(f"{label} 必须为有限数字（收到 {val!r}）。")
@@ -353,27 +359,32 @@ def render_advanced_chart_svg(
         row_h = (h - top_y - 42.0) / max(1, len(items))
         s_lbl = _clean_text(spec.get("start_label") or "优化前")
         e_lbl = _clean_text(spec.get("end_label") or "优化后")
+        is_dark_tok = _hex_luma(tok["bg"]) < 0.45
+        base_dot = "727986" if is_dark_tok else "9A968E"
         leg2_x = x_l + max(130.0, len(s_lbl) * 18.0 + 48.0)
-        parts.append(f'<circle cx="{x_l:.1f}" cy="{top_y + 10:.1f}" r="5" fill="#{tok["muted"]}"/><text x="{x_l + 12:.1f}" y="{top_y + 15:.1f}" fill="#{tok["muted"]}" font-size="14">{_esc(s_lbl)}</text>')
-        parts.append(f'<circle cx="{leg2_x:.1f}" cy="{top_y + 10:.1f}" r="5" fill="#{tok["accent"]}"/><text x="{leg2_x + 12:.1f}" y="{top_y + 15:.1f}" fill="#{tok["ink"]}" font-size="14" font-weight="700">{_esc(e_lbl)}</text>')
+        parts.append(f'<circle cx="{x_l:.1f}" cy="{top_y + 10:.1f}" r="5.5" fill="#{base_dot}"/><text x="{x_l + 12:.1f}" y="{top_y + 15:.1f}" fill="#{tok["muted"]}" font-size="14">{_esc(s_lbl)}</text>')
+        parts.append(f'<circle cx="{leg2_x:.1f}" cy="{top_y + 10:.1f}" r="6" fill="#{tok["accent"]}"/><text x="{leg2_x + 12:.1f}" y="{top_y + 15:.1f}" fill="#{tok["ink"]}" font-size="14" font-weight="700">{_esc(e_lbl)}</text>')
 
         def _sx(v: float) -> float:
             return x_l + ((v - v_min) / (v_max - v_min)) * (x_r - x_l)
 
         for idx, it in enumerate(items):
-            cy = top_y + 36.0 + idx * row_h + row_h * 0.45
+            cy = top_y + 42.0 + idx * row_h + row_h * 0.45
             v0, v1 = float(it["start"]), float(it["end"])
             px0, px1 = _sx(v0), _sx(v1)
             hl = bool(it.get("highlight"))
+            row_lbl = _clean_text(it.get("label") or it.get("name") or "")
             parts.append(f'<line x1="{x_l:.1f}" y1="{cy:.1f}" x2="{x_r:.1f}" y2="{cy:.1f}" stroke="#{tok["hairline"]}" stroke-width="1" stroke-dasharray="4 4"/>')
             if abs(px1 - px0) > 1.0:
                 parts.append(f'<line x1="{px0:.1f}" y1="{cy:.1f}" x2="{px1:.1f}" y2="{cy:.1f}" stroke="#{tok["accent"] if hl else tok["ink"]}" stroke-width="3.5"/>')
-            parts.append(f'<circle cx="{px0:.1f}" cy="{cy:.1f}" r="6.5" fill="#{tok["muted"]}"/>')
-            parts.append(f'<circle cx="{px1:.1f}" cy="{cy:.1f}" r="7.5" fill="#{tok["accent"]}"/>')
-            parts.append(f'<text x="{x_l - 16:.1f}" y="{cy + 5:.1f}" text-anchor="end" fill="#{tok["ink"]}" font-size="15" font-weight="{"700" if hl else "500"}">{_esc(it.get("label") or "")}</text>')
+            parts.append(f'<circle cx="{px0:.1f}" cy="{cy:.1f}" r="6.5" fill="#{base_dot}"/>')
+            parts.append(f'<circle cx="{px1:.1f}" cy="{cy:.1f}" r="8" fill="#{tok["accent"]}"/>')
+            parts.append(f'<text x="{px0:.1f}" y="{cy - 14:.1f}" text-anchor="middle" fill="#{tok["muted"]}" font-size="14">{_esc(_fmt_num(v0))}</text>')
+            parts.append(f'<text x="{px1:.1f}" y="{cy - 14:.1f}" text-anchor="middle" fill="#{tok["ink"]}" font-size="14" font-weight="700">{_esc(_fmt_num(v1))}</text>')
+            parts.append(f'<text x="{x_l - 16:.1f}" y="{cy + 5:.1f}" text-anchor="end" fill="#{tok["ink"]}" font-size="15" font-weight="{"700" if hl else "500"}">{_esc(row_lbl)}</text>')
             delta = v1 - v0
             sign = "+" if delta > 0 else ""
-            parts.append(f'<text x="{x_r + 14:.1f}" y="{cy + 5:.1f}" fill="#{tok["accent_text"] if hl else tok["muted"]}" font-size="14" font-weight="700">{_esc(sign + _fmt_num(delta, unit))}</text>')
+            parts.append(f'<text x="{x_r + 14:.1f}" y="{cy + 5:.1f}" fill="#{tok["accent_text"] if hl else tok["accent"]}" font-size="14" font-weight="700">{_esc(sign + _fmt_num(delta, unit))}</text>')
 
     elif kind == "waterfall":
         bars = _compute_waterfall_bars(spec["items"])
@@ -686,47 +697,54 @@ def add_advanced_chart(
         items = spec["items"]
         vals = [float(it["start"]) for it in items] + [float(it["end"]) for it in items]
         v_min, v_max = _scale_range(vals)
-        xl, xr = x + w * 0.26, x + w * 0.80
-        # 补齐 start_label / end_label 顶置图例（与 SVG 双端同步）
+        xl, xr = x + w * 0.27, x + w * 0.81
+        # 补齐 start_label / end_label 顶置图例（与 SVG 双端同步，基线暗灰 / 目标高亮主次分明）
         s_lbl = _clean_text(spec.get("start_label") or "优化前")
         e_lbl = _clean_text(spec.get("end_label") or "优化后")
+        is_dark_tok = _hex_luma(tok["bg"]) < 0.45
+        base_dot = "727986" if is_dark_tok else "9A968E"
         leg_y = top_y + 4.0
-        for lx, col, txt_l, suf in ((xl, tok["muted"], s_lbl, "s"), (xl + 180.0, tok["accent"], e_lbl, "e")):
-            ldot = slide.shapes.add_shape(MSO_SHAPE.OVAL, round(lx * px), round((leg_y + 8) * py), max(1, round(12 * px)), max(1, round(12 * py)))
+        for lx, col, txt_l, suf in ((xl, base_dot, s_lbl, "s"), (xl + 190.0, tok["accent"], e_lbl, "e")):
+            ldot = slide.shapes.add_shape(MSO_SHAPE.OVAL, round(lx * px), round((leg_y + 8) * py), max(1, round(13 * px)), max(1, round(13 * py)))
             ldot.name = f"{prefix}leg-{suf}"
             ldot.fill.solid()
             ldot.fill.fore_color.rgb = RGBColor.from_string(col)
             ldot.line.fill.background()
             _clear_shadow(ldot)
             created.append(ldot)
-            created.append(_add_tb(slide, lx + 18, leg_y, 150, 28, px, py, txt_l, size_pt=14.0, color_hex=tok["ink"] if suf == "e" else tok["muted"], bold=(suf == "e"), font_name=font_name, name=f"{prefix}leg-txt-{suf}"))
-        body_top = top_y + 38.0
-        row_h = max(24.0, (y + h - body_top - 8.0) / max(1, len(items)))
+            created.append(_add_tb(slide, lx + 20, leg_y, 160, 28, px, py, txt_l, size_pt=14.0, color_hex=tok["ink"] if suf == "e" else tok["muted"], bold=(suf == "e"), font_name=font_name, name=f"{prefix}leg-txt-{suf}"))
+        body_top = top_y + 46.0
+        row_h = max(36.0, (y + h - body_top - 8.0) / max(1, len(items)))
 
         def _sx(v: float) -> float:
             return xl + ((v - v_min) / (v_max - v_min)) * (xr - xl)
 
         for idx, it in enumerate(items):
-            cy = body_top + idx * row_h + row_h * 0.5
+            cy = body_top + idx * row_h + row_h * 0.56
             v0, v1 = float(it["start"]), float(it["end"])
             px0, px1 = _sx(v0), _sx(v1)
             hl = bool(it.get("highlight"))
+            row_lbl = _clean_text(it.get("label") or it.get("name") or "")
             created.append(_add_line(slide, xl, cy, xr, cy, px, py, tok["hairline"], 0.75, f"{prefix}track-{idx}", dashed=True))
             if abs(px1 - px0) > 1.0:
                 created.append(_add_line(slide, px0, cy, px1, cy, px, py, tok["accent"] if hl else tok["ink"], 2.8, f"{prefix}span-{idx}"))
-            for dx, col, suf in ((px0, tok["muted"], "s"), (px1, tok["accent"], "e")):
-                dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, round((dx - 7) * px), round((cy - 7) * py), max(1, round(14 * px)), max(1, round(14 * py)))
+            for dx, col, r_px, suf in ((px0, base_dot, 7.0, "s"), (px1, tok["accent"], 8.5, "e")):
+                dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, round((dx - r_px) * px), round((cy - r_px) * py), max(1, round(r_px * 2 * px)), max(1, round(r_px * 2 * py)))
                 dot.name = f"{prefix}dot-{idx}-{suf}"
                 dot.fill.solid()
                 dot.fill.fore_color.rgb = RGBColor.from_string(col)
                 dot.line.fill.background()
                 _clear_shadow(dot)
                 created.append(dot)
-            lbl_h = min(30.0, row_h)
-            created.append(_add_tb(slide, x, cy - lbl_h / 2, xl - x - 12, lbl_h, px, py, _clean_text(it.get("label") or ""), size_pt=14.0, color_hex=tok["ink"], bold=hl, align="right", font_name=font_name, name=f"{prefix}cat-{idx}"))
+            # 端点上方起止分值直标（间距充足时双标）
+            val_y = cy - 38.0
+            created.append(_add_tb(slide, px0 - 34, val_y, 68, 28, px, py, _fmt_num(v0), size_pt=14.0, color_hex=tok["muted"], bold=False, align="center", font_name=font_name, name=f"{prefix}val-{idx}-s"))
+            created.append(_add_tb(slide, px1 - 34, val_y, 68, 28, px, py, _fmt_num(v1), size_pt=14.0, color_hex=tok["ink"], bold=True, align="center", font_name=font_name, name=f"{prefix}val-{idx}-e"))
+            lbl_h = min(32.0, row_h)
+            created.append(_add_tb(slide, x, cy - lbl_h / 2, xl - x - 16, lbl_h, px, py, row_lbl, size_pt=14.0, color_hex=tok["ink"], bold=hl, align="right", font_name=font_name, name=f"{prefix}cat-{idx}"))
             delta = v1 - v0
             sign = "+" if delta > 0 else ""
-            created.append(_add_tb(slide, xr + 12, cy - lbl_h / 2, x + w - xr - 12, lbl_h, px, py, f"{sign}{_fmt_num(delta, unit)}", size_pt=14.0, color_hex=tok["accent_text"] if hl else tok["muted"], bold=True, align="left", font_name=font_name, name=f"{prefix}delta-{idx}"))
+            created.append(_add_tb(slide, xr + 14, cy - lbl_h / 2, x + w - xr - 14, lbl_h, px, py, f"{sign}{_fmt_num(delta, unit)}", size_pt=14.0, color_hex=tok["accent_text"] if hl else tok["accent"], bold=True, align="left", font_name=font_name, name=f"{prefix}delta-{idx}"))
 
     elif kind == "waterfall":
         bars = _compute_waterfall_bars(spec["items"])

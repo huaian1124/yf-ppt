@@ -369,8 +369,9 @@
         const customDur = Number.isFinite(rawDur) ? Math.max(150, Math.min(2500, rawDur)) : null;
 
         if (rawType === 'none') return { type: 'none', dur: 0, pairs: [] };
-        if (rawType === 'morph' || (rawType === 'auto' && pairs.length > 0)) {
+        if (rawType === 'morph' || rawType === 'morph-char' || rawType === 'morph-word' || (rawType === 'auto' && pairs.length > 0)) {
           if (pairs.length > 0) {
+            const effType = (rawType === 'morph-char' || rawType === 'morph-word') ? rawType : 'morph';
             let load = 0;
             if (customDur === null) {
               for (const pair of pairs) {
@@ -382,8 +383,9 @@
                   Math.abs(Math.log2(a.w/b.w))/4, Math.abs(Math.log2(a.h/b.h))/4);
               }
             }
-            const autoDur = load ? Math.round((cfg.morph - 80 + Math.min(570, 1200*load))/10)*10 : cfg.morph;
-            return { type: 'morph', dur: customDur || autoDur, pairs };
+            const baseMs = effType === 'morph-char' ? Math.round(cfg.morph * 1.1) : cfg.morph;
+            const autoDur = load ? Math.round((baseMs - 80 + Math.min(570, 1200*load))/10)*10 : baseMs;
+            return { type: effType, dur: customDur || autoDur, pairs };
           }
           return { type: 'fade', dur: customDur || cfg.fade, pairs: [] };
         }
@@ -453,9 +455,10 @@
         const morphMatchedSet = new Set(plan.pairs.map((p) => p.toEl));
         let totalMs = plan.dur;
 
-        if (plan.type === 'morph' && plan.pairs.length > 0) {
-          // 3-layer zero-clone Keynote Magic Move:
+        if ((plan.type === 'morph' || plan.type === 'morph-char' || plan.type === 'morph-word') && plan.pairs.length > 0) {
+          // 3-layer zero-clone Keynote Magic Move (with optional per-char FLIP for morph-char):
           // z0: toSlide background underlay | z1: fromSlide fading out (fromEls hidden) | z2: toSlide transparent bg with real toEls FLIP-gliding
+          const isCharMorph = plan.type === 'morph-char';
           const underlay = document.createElement('div');
           underlay.className = 'deck-morph-underlay';
           underlay.style.background = toSlide.style.background || getComputedStyle(toSlide).background;
@@ -468,7 +471,84 @@
             underlay.remove();
           });
 
+          const animateCharMorphPair = (pair) => {
+            const fromTxt = (pair.fromEl.textContent || '').trim();
+            const toTxt = (pair.toEl.textContent || '').trim();
+            if (!fromTxt || !toTxt || fromTxt === toTxt) return false;
+            if (pair.fromEl.children.length > 0 || pair.toEl.children.length > 0) return false;
+            const measureChars = (el) => {
+              const saved = el.innerHTML;
+              const chars = Array.from(el.textContent || '');
+              const frag = document.createDocumentFragment();
+              const spans = [];
+              for (let i = 0; i < chars.length; i++) {
+                const sp = document.createElement('span');
+                sp.textContent = chars[i];
+                sp.style.display = 'inline-block';
+                sp.style.willChange = 'transform, opacity';
+                frag.appendChild(sp);
+                spans.push(sp);
+              }
+              el.textContent = '';
+              el.appendChild(frag);
+              const rects = spans.map((sp) => getStageCoords(sp));
+              return { saved, chars, spans, rects };
+            };
+            const fData = measureChars(pair.fromEl);
+            const tData = measureChars(pair.toEl);
+            const buckets = new Map();
+            for (let i = 0; i < fData.chars.length; i++) {
+              const ch = fData.chars[i];
+              if (!ch.trim()) continue;
+              if (!buckets.has(ch)) buckets.set(ch, []);
+              buckets.get(ch).push(fData.rects[i]);
+            }
+            const prevFromVis = pair.fromEl.style.visibility;
+            pair.fromEl.style.visibility = 'hidden';
+            addCleanup(() => {
+              pair.fromEl.innerHTML = fData.saved;
+              pair.toEl.innerHTML = tData.saved;
+              pair.fromEl.style.visibility = prevFromVis;
+            });
+            for (let j = 0; j < tData.spans.length; j++) {
+              const sp = tData.spans[j];
+              const ch = tData.chars[j];
+              if (!ch.trim()) continue;
+              const q = buckets.get(ch);
+              const srcR = q && q.length > 0 ? q.shift() : null;
+              const dstR = tData.rects[j];
+              if (srcR && dstR.w > 0.5 && dstR.h > 0.5) {
+                const cdx = srcR.cx - dstR.cx;
+                const cdy = srcR.cy - dstR.cy;
+                const cs = Math.max(0.35, Math.min(3.0, srcR.h / dstR.h));
+                trackAnim(
+                  sp.animate(
+                    [
+                      { transform: `translate3d(${cdx.toFixed(2)}px, ${cdy.toFixed(2)}px, 0) scale(${cs.toFixed(3)})`, opacity: 0.92 },
+                      { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+                    ],
+                    { duration: plan.dur, easing: EASE_MORPH, fill: 'both' }
+                  )
+                );
+              } else {
+                trackAnim(
+                  sp.animate(
+                    [
+                      { transform: 'translate3d(0, 14px, 0)', opacity: 0 },
+                      { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+                    ],
+                    { duration: Math.round(plan.dur * 0.72), delay: Math.round(plan.dur * 0.2), easing: EASE_OUT_EXPO, fill: 'both' }
+                  )
+                );
+              }
+            }
+            return true;
+          };
+
           plan.pairs.forEach((pair) => {
+            if (isCharMorph && isPureTextElement(pair.toEl) && isPureTextElement(pair.fromEl)) {
+              if (animateCharMorphPair(pair)) return;
+            }
             const rFrom = getStageCoords(pair.fromEl);
             const rTo = getStageCoords(pair.toEl);
             if (rFrom.w < 1 || rFrom.h < 1 || rTo.w < 1 || rTo.h < 1) return;

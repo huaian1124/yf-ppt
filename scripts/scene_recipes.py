@@ -28,6 +28,7 @@ from _motion_rules import plan_morph_fade_rhythm
 from _recipes_extended import EXTENDED_RECIPE_CATALOG, build_extended_renderers
 from _recipes_v49 import V49_RECIPE_CATALOG, build_v49_renderers
 from _recipes_v410 import V410_RECIPE_CATALOG, build_v410_renderers
+from _recipes_v411 import V411_RECIPE_CATALOG, build_v411_renderers
 
 # ---------------------------------------------------------------------------
 # 字体栈与全局画布常量（严格遵守 1920x1080 基准与字号底线）
@@ -260,6 +261,7 @@ RECIPE_CATALOG: dict[str, dict[str, Any]] = {
     **EXTENDED_RECIPE_CATALOG,
     **V49_RECIPE_CATALOG,
     **V410_RECIPE_CATALOG,
+    **V411_RECIPE_CATALOG,
 }
 
 
@@ -1377,6 +1379,7 @@ _SHARED_RECIPE_HELPERS = {
 _EXTENDED_RENDERERS = build_extended_renderers(_SHARED_RECIPE_HELPERS)
 _V49_RENDERERS = build_v49_renderers(_SHARED_RECIPE_HELPERS)
 _V410_RENDERERS = build_v410_renderers(_SHARED_RECIPE_HELPERS)
+_V411_RENDERERS = build_v411_renderers(_SHARED_RECIPE_HELPERS)
 _render_swiss_data_poster = _EXTENDED_RENDERERS["swiss-data-poster"]
 _render_swiss_split_grid = _EXTENDED_RENDERERS["swiss-split-grid"]
 _render_dual_visual_compare = _EXTENDED_RENDERERS["dual-visual-compare"]
@@ -1394,6 +1397,7 @@ _RENDERERS = {
     **_EXTENDED_RENDERERS,
     **_V49_RENDERERS,
     **_V410_RENDERERS,
+    **_V411_RENDERERS,
 }
 
 
@@ -1554,10 +1558,12 @@ def scaffold_deck(
         rhythm_inputs.append({
             "recipe": rname,
             "role": slide_spec.get("role") or centry.get("role") or "",
+            "title": str(slide_spec.get("title") or ""),
             "bg": pal_obj["bg"],
             "is_dark": bool(pal_obj.get("is_dark")),
             "transition": slide_spec.get("transition") or "",
             "transition_dur": slide_spec.get("transition_dur"),
+            "kinetic_chars": bool(slide_spec.get("kinetic_chars")),
         })
     rhythm_plan = plan_morph_fade_rhythm(rhythm_inputs, motion=motion)
 

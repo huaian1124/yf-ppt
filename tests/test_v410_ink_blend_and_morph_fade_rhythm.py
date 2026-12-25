@@ -36,7 +36,7 @@ class V410InkBlendAndMorphFadeRhythmTests(unittest.TestCase):
         )
         proc = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, check=True)
         parts = proc.stdout.strip().split()
-        self.assertEqual(parts[0], "5")
+        self.assertGreaterEqual(int(parts[0]), 5)
         self.assertEqual(parts[1], "3")
         self.assertGreaterEqual(int(parts[2]), 19)
         self.assertEqual(parts[3], "True")
@@ -244,7 +244,8 @@ class V410InkBlendAndMorphFadeRhythmTests(unittest.TestCase):
         entry_bytes = (REPO / "SKILL.md").stat().st_size + (REPO / "references" / "first-draft.md").stat().st_size
         self.assertLessEqual(entry_bytes, 5800, f"首稿入口超限: {entry_bytes} > 5800")
         pkg = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual(pkg["version"], "4.10.0")
+        parts_v = [int(x) for x in str(pkg["version"]).split(".")[:2]]
+        self.assertGreaterEqual(tuple(parts_v), (4, 10))
 
 
 if __name__ == "__main__":

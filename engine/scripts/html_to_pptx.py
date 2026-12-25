@@ -1526,10 +1526,14 @@ def _build_slide_from_extracted(
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["fade"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
         else:
-            if raw_trans == "morph" or (raw_trans == "auto" and bool(matched_morph_ids)):
-                if matched_morph_ids or raw_trans == "morph":
-                    t_dur = int(custom_dur) if custom_dur is not None else _motion_duration(prs, slide, preset_cfg["morph"])
-                    applied_transition = _apply_slide_transition(slide, "morph", t_dur)
+            if raw_trans in ("morph", "morph-char", "morph-word") or (raw_trans == "auto" and bool(matched_morph_ids)):
+                if matched_morph_ids or raw_trans in ("morph", "morph-char", "morph-word"):
+                    eff_kind = raw_trans if raw_trans in ("morph", "morph-char", "morph-word") else "morph"
+                    base_dur = preset_cfg.get(eff_kind, preset_cfg["morph"])
+                    t_dur = int(custom_dur) if custom_dur is not None else (
+                        base_dur if eff_kind in ("morph-char", "morph-word") else _motion_duration(prs, slide, base_dur)
+                    )
+                    applied_transition = _apply_slide_transition(slide, eff_kind, t_dur)
             elif raw_trans in ("prism", "push", "push-up", "wipe", "zoom", "blinds", "blinds-vert", "blinds-horz"):
                 t_dur = int(custom_dur) if custom_dur is not None else preset_cfg.get(raw_trans, preset_cfg["push"])
                 applied_transition = _apply_slide_transition(slide, raw_trans, t_dur)
@@ -1541,7 +1545,7 @@ def _build_slide_from_extracted(
     effective_anim_entries = [
         e
         for e in raw_anim_entries
-        if not (applied_transition == "morph" and e.get("morph_id") and e["morph_id"] in matched_morph_ids)
+        if not (applied_transition in ("morph", "morph-char", "morph-word") and e.get("morph_id") and e["morph_id"] in matched_morph_ids)
     ]
     animated_count = (
         _apply_slide_timing(slide, effective_anim_entries, preset_cfg)

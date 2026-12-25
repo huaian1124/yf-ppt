@@ -64,6 +64,7 @@ def plan_morph_fade_rhythm(
     limit = max(2, int(max_morph_run))
     plan: list[dict[str, Any]] = []
     morph_streak = 0
+    char_morph_used = 0
     prev_dark: bool | None = None
 
     for idx, entry in enumerate(slides_meta):
@@ -80,6 +81,8 @@ def plan_morph_fade_rhythm(
         explicit_dur = meta.get("transition_dur")
         role = str(meta.get("role") or "").strip().lower()
         recipe = str(meta.get("recipe") or "").strip().lower()
+        title_clean = "".join(ch for ch in str(meta.get("title") or "") if not ch.isspace())
+        is_short_kinetic_title = 2 <= len(title_clean) <= 6
 
         if idx == 0:
             chosen = explicit_raw if explicit_raw and explicit_raw != "auto" else "none"
@@ -103,6 +106,15 @@ def plan_morph_fade_rhythm(
                 chosen = "fade"
                 dur = fade_dur_ms
                 reason = "polarity-breath"
+            elif (
+                (recipe == "kinetic-type-manifesto" or bool(meta.get("kinetic_chars")))
+                and is_short_kinetic_title
+                and char_morph_used < 1
+            ):
+                # 严控飞字克制底线：仅 2–6 字短标题且全稿最多 1 次自动触发 morph-char，长句自动走稳重淡入或整体平滑
+                chosen = "morph-char"
+                dur = explicit_dur or 1040
+                reason = "kinetic-char-morph"
             elif total >= 5 and is_breath_role and morph_streak >= 2:
                 chosen = "fade"
                 dur = fade_dur_ms
@@ -116,7 +128,9 @@ def plan_morph_fade_rhythm(
                 dur = explicit_dur
                 reason = "morph-cluster"
 
-        morph_streak = morph_streak + 1 if chosen == "morph" else 0
+        if chosen == "morph-char":
+            char_morph_used += 1
+        morph_streak = morph_streak + 1 if chosen in ("morph", "morph-char", "morph-word") else 0
         plan.append({"transition": chosen, "transition_dur": dur, "reason": reason})
         prev_dark = cur_dark
 
@@ -193,6 +207,7 @@ def _motion_review(pairs, flag):
     issues = []
     photo_pages = []
     fade_pages = []
+    char_morph_pages = []
     streak = longest_photo = 0
     morph_run = longest_morph_run = 0
     styles = []
@@ -206,7 +221,9 @@ def _motion_review(pairs, flag):
         if trans == "fade":
             fade_pages.append(pair["to"])
             morph_run = 0
-        elif trans == "morph":
+        elif trans in ("morph", "morph-char", "morph-word"):
+            if trans in ("morph-char", "morph-word"):
+                char_morph_pages.append(pair["to"])
             morph_run += 1
             longest_morph_run = max(longest_morph_run, morph_run)
         else:
@@ -256,9 +273,15 @@ def _motion_review(pairs, flag):
             f"全稿连续 {longest_morph_run} 次平滑且缺少淡入淡出呼吸停顿，"
             "建议在明暗极性反转、章节金句或尾页插入纯交叉淡化（fade, thruBlk=0）拉开节奏。"
         )
+    if len(char_morph_pages) >= 2:
+        issues.append(
+            f"全稿在 {char_morph_pages} 页多次使用按字符飞组（morph-char），字飞过多易显凌乱；"
+            "建议全稿最多保留 1 处 2–6 字极简短词飞组，其余改为整体平移（morph）或 0 黑闪淡入淡出（fade）。"
+        )
     return {"advice": issues, "longest_picture_swap_run": longest,
             "picture_motion_pages": photo_pages, "longest_picture_run": longest_photo,
-            "fade_breath_pages": fade_pages, "longest_morph_run": longest_morph_run,
+            "fade_breath_pages": fade_pages, "char_morph_pages": char_morph_pages,
+            "longest_morph_run": longest_morph_run,
             "turns": styles,
             "picture_swaps": sum(bool(p["focus"] and p["focus"]["action"] == "换图") for p in pairs)}
 
@@ -271,9 +294,14 @@ def _detect_transition(slide_el) -> str:
     c_sld = slide_el.find("p:cSld", NS)
     if c_sld is not None and (c_sld.get("name") or "").startswith("yf-crossfade"):
         return "fade"
-    if any(m.get("option", "byObject") == "byObject"
-           for m in slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p159:morph", NS)):
-        return "morph"
+    for m in slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p159:morph", NS):
+        opt = (m.get("option") or "byObject").strip()
+        if opt == "byChar":
+            return "morph-char"
+        if opt == "byWord":
+            return "morph-word"
+        if opt == "byObject":
+            return "morph"
     if slide_el.findall("mc:AlternateContent/mc:Choice/p:transition/p14:prism", NS):
         return "prism"
     trans = slide_el.find("p:transition", NS)

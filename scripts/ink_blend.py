@@ -27,6 +27,7 @@ BLEND_MODES: tuple[str, ...] = (
     "edge-feather",
     "soft-halo",
     "celestial-ring",
+    "subject-cutout",
 )
 
 
@@ -83,6 +84,12 @@ def list_blend_modes() -> list[dict[str, Any]]:
             "title": "可旋转缺口天仪环",
             "requires_source": False,
             "description": "生成带 280° 精致缺口与星点的 RGBA 透明金环，专供 data-pptx-rot 原生旋转 Morph 使用。",
+        },
+        {
+            "mode": "subject-cutout",
+            "title": "字图穿插前景主体分层",
+            "requires_source": True,
+            "description": "从纯净天幕/统一底色实景中提取中下部前景建筑/山峰/静物剪影 RGBA，用于 Text-Behind-Subject 三层视差景深。",
         },
     ]
 
@@ -388,6 +395,113 @@ def generate_celestial_ring(
     }
 
 
+def extract_subject_cutout(
+    src_path: str | Path,
+    dst_path: str | Path,
+    *,
+    bg_hex: str | None = None,
+    dist_lo: float = 16.0,
+    dist_hi: float = 42.0,
+    top_clear_ratio: float = 0.24,
+    pad_l: int = 48,
+    pad_r: int = 48,
+    pad_b: int = 24,
+) -> dict[str, Any]:
+    """提取纯净天幕/统一底色实景中的前景主体剪影 RGBA，用于字图穿插 3 层景深（Text-Behind-Subject）。"""
+    Image, _ = _require_pil()
+    src = Path(src_path)
+    dst = Path(dst_path)
+    im = Image.open(src).convert("RGB")
+    w, h = im.size
+    px = im.load()
+
+    if bg_hex:
+        br, bg, bb = parse_hex_rgb(bg_hex, (20, 20, 20))
+    else:
+        # 采样顶部 8% 区域的中值作为天幕/背景色参考
+        samples_r: list[int] = []
+        samples_g: list[int] = []
+        samples_b: list[int] = []
+        step_x = max(1, w // 40)
+        top_h = max(4, int(h * 0.08))
+        step_y = max(1, top_h // 6)
+        for y in range(0, top_h, step_y):
+            for x in range(0, w, step_x):
+                r, g, b = px[x, y]
+                samples_r.append(r)
+                samples_g.append(g)
+                samples_b.append(b)
+        samples_r.sort()
+        samples_g.sort()
+        samples_b.sort()
+        mid = len(samples_r) // 2
+        br, bg, bb = samples_r[mid], samples_g[mid], samples_b[mid]
+
+    top_cut = max(0.0, min(0.55, float(top_clear_ratio))) * h
+    top_fade = max(24.0, h * 0.08)
+
+    # 先构建浮点 Alpha 掩码，再做 1 次轻量 3x3 平滑消除毛刺，保证前景边缘如刀锋般干净
+    alpha_grid = [[0.0] * w for _ in range(h)]
+    for y in range(h):
+        if y < top_cut:
+            continue
+        ft = smoothstep(top_cut, top_cut + top_fade, float(y))
+        fb = smoothstep(0.0, float(pad_b), float(h - 1 - y)) if pad_b > 0 else 1.0
+        fv = ft * fb
+        for x in range(w):
+            fl = smoothstep(0.0, float(pad_l), float(x)) if pad_l > 0 else 1.0
+            fr = smoothstep(0.0, float(pad_r), float(w - 1 - x)) if pad_r > 0 else 1.0
+            fe = fv * fl * fr
+            if fe <= 0.002:
+                continue
+            r, g, b = px[x, y]
+            dr = r - br
+            dg = g - bg
+            db = b - bb
+            dist = math.sqrt(dr * dr + dg * dg + db * db)
+            a = smoothstep(dist_lo, dist_hi, dist) * fe
+            if a > 0.005:
+                alpha_grid[y][x] = a
+
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    opx = out.load()
+    fg_pixels = 0
+    for y in range(1, h - 1):
+        row_u = alpha_grid[y - 1]
+        row_c = alpha_grid[y]
+        row_d = alpha_grid[y + 1]
+        for x in range(1, w - 1):
+            c = row_c[x]
+            if c <= 0.002 and row_u[x] <= 0.002 and row_d[x] <= 0.002:
+                continue
+            avg = (
+                row_u[x - 1] + row_u[x] + row_u[x + 1]
+                + row_c[x - 1] + c * 2.0 + row_c[x + 1]
+                + row_d[x - 1] + row_d[x] + row_d[x + 1]
+            ) / 10.0
+            if avg <= 0.01:
+                continue
+            r, g, b = px[x, y]
+            ia = int(round(max(0.0, min(1.0, avg)) * 255))
+            if ia >= 128:
+                fg_pixels += 1
+            opx[x, y] = (r, g, b, ia)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    out.save(dst, "PNG", optimize=True)
+    return {
+        "ok": True,
+        "schema": SCHEMA_VERSION,
+        "mode": "subject-cutout",
+        "src": str(src),
+        "dst": str(dst),
+        "size": [w, h],
+        "bg_ref_rgb": [br, bg, bb],
+        "fg_coverage_ratio": round(fg_pixels / max(1, w * h), 4),
+        "edge_alpha_max": _edge_alpha_diagnostics(out),
+    }
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ink_blend.py", description="yf-ppt v4.10.0 零接缝透明溶图与天仪环素材工具")
     p.add_argument("--list", action="store_true", help="输出全部支持的溶图与光环模式 JSON")
@@ -410,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.mode or not args.dst:
         parser.print_help(sys.stderr)
         return 1
-    if args.mode in ("paper-strip", "dark-feather", "edge-feather") and not args.src:
+    if args.mode in ("paper-strip", "dark-feather", "edge-feather", "subject-cutout") and not args.src:
         print(json.dumps({"ok": False, "error": f"模式 {args.mode} 需要 --src 参数"}, ensure_ascii=False), file=sys.stderr)
         return 1
 
@@ -420,6 +534,8 @@ def main(argv: list[str] | None = None) -> int:
         res = blend_dark_feather(args.src, args.dst, pad_l=args.pad, pad_r=args.pad, pad_t=int(args.pad * 1.4), pad_b=args.pad)
     elif args.mode == "edge-feather":
         res = blend_edge_feather(args.src, args.dst, pad_l=args.pad, pad_r=args.pad, pad_t=args.pad, pad_b=args.pad, elliptical=args.elliptical)
+    elif args.mode == "subject-cutout":
+        res = extract_subject_cutout(args.src, args.dst, pad_l=args.pad // 2, pad_r=args.pad // 2)
     elif args.mode == "soft-halo":
         res = generate_soft_halo(args.dst, size=args.size, halo_hex=args.color)
     else:

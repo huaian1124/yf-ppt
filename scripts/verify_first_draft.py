@@ -239,7 +239,7 @@ def audit(
     visible_list = [s for s in deck.slides if s._element.get("show") not in ("0", "false")]
     total_visible = len(visible_list)
     _visible_trans = [_detect_transition(s._element) for s in visible_list[1:]]
-    _deck_has_morph = "morph" in _visible_trans
+    _deck_has_morph = any(t in ("morph", "morph-char", "morph-word") for t in _visible_trans)
     _deck_fade_count = sum(1 for t in _visible_trans if t == "fade")
     transition_kinds: set[str] = set()
     organic_primitives: set[str] = set()
@@ -808,13 +808,16 @@ def audit(
                             and total_visible >= 4) or trans_kind == "fade")
                 if strict_aesthetic and not special and not allow_static:
                     errors.append(f"第 {prior_page}→{page} 页为 {trans_kind}，默认首稿要求原生对象平滑转换。")
-            elif trans_kind != "morph":
+            elif trans_kind not in ("morph", "morph-char", "morph-word"):
                 if not allow_static:
                     errors.append(f"第 {prior_page}→{page} 页缺少原生对象平滑转换。")
                 transition_kinds.add(trans_kind)
             else:
                 morph_pairs += 1
-                transition_kinds.add("morph")
+                is_char_or_word_morph = trans_kind in ("morph-char", "morph-word")
+                transition_kinds.add(trans_kind)
+                if is_char_or_word_morph:
+                    transition_kinds.add("morph")
                 page_rotated = False
                 for name in sorted(current.keys() & prior.keys()):
                     m = _anchor_metrics(prior[name], current[name], deck.slide_width, deck.slide_height)
@@ -829,7 +832,13 @@ def audit(
                         if sem["kind"] == "unit_mismatch":
                             pending.add(sem["note"])
                             warnings.append(f"第 {prior_page}→{page} 页 {sem['note']}。")
-                        elif sem["kind"] == "text_changed" and text_changed and before.text.strip() and after.text.strip():
+                        elif (
+                            not is_char_or_word_morph
+                            and sem["kind"] == "text_changed"
+                            and text_changed
+                            and before.text.strip()
+                            and after.text.strip()
+                        ):
                             pending.add(f"{name} 文字发生变化，请核对主体是否一致")
                         only_box = (before.shape_type == MSO_SHAPE_TYPE.TEXT_BOX and not text_changed
                                     and before.left == after.left and before.top == after.top
@@ -837,7 +846,7 @@ def audit(
                                     and before._element.txBody.xml == after._element.txBody.xml)
                         if only_box:
                             pending.add(f"{name} 仅文字框尺寸变化，请确认实际字形移动")
-                        elif m["hero"] and sem["kind"] != "unit_mismatch":
+                        elif (m["hero"] or (is_char_or_word_morph and before.has_text_frame and after.has_text_frame)) and sem["kind"] != "unit_mismatch":
                             hero_anchors.append(name)
                             movement.append({"name": name, **m})
                         if m["rotated"]:
@@ -845,10 +854,10 @@ def audit(
                             transition_kinds.add("morph+rotate")
                         if m["reshaped"]:
                             transition_kinds.add("morph+reshape")
-                if not transitions:
+                if not transitions and not is_char_or_word_morph:
                     if not allow_static:
                         errors.append(f"第 {prior_page}→{page} 页缺少同名、同类型且发生位移、缩放、旋转或裁剪的可见对象。")
-                elif hero_anchors:
+                elif hero_anchors or is_char_or_word_morph:
                     hero_morph_count += 1
                 else:
                     weak_text = all(current[n].shape_type == MSO_SHAPE_TYPE.TEXT_BOX for n in transitions)
